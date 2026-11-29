@@ -65,9 +65,9 @@ features (`workflow`, `model`, `prompt`, `mode: answer|extract`, `fields`, `answ
 available in this session, else the chain of 5), `objective` and `category` (passed to Exa, ignored by the others),
 `forceClone` (PR 3).
 
-Stored results live in the session (custom entries, as upstream) with a cache on disk under the agent directory
-(`getAgentDir()`, so `XPI_CODING_AGENT_DIR` moves it and sandboxed tests never touch `~/.pi/agent`), as does the
-DuckDuckGo cooldown file. Time to live one hour, at most 128 entries and 128 MB (upstream's values, fixed, not
+Stored results live in the session (custom entries, as upstream) with a cache on disk under the agent directory, as
+does the DuckDuckGo cooldown file. `builtin:web` passes the directory (`getAgentDir()`, so `XPI_CODING_AGENT_DIR` moves
+it and sandboxed tests never touch `~/.pi/agent`) in `WebConfig`; the package does not import the coding agent. Time to live one hour, at most 128 entries and 128 MB (upstream's values, fixed, not
 settings). A handle returned in a subagent child lives in the child's session: the parent's `web_read` cannot open it,
 and the tool says so instead of returning nothing.
 
@@ -115,7 +115,9 @@ auth-fetch, field extraction, summaries) by hand, not by stubs.
 
 Order: the providers the user configured first, in `web.search.order` if set, else in the order SearXNG, OpenAI,
 Brave, Tavily, Jina, Kimi, custom providers in the order defined; then Exa, then DuckDuckGo. Upstream tries OpenAI
-before Exa only when the session's model is an OpenAI one; here a configured OpenAI login counts as configured. A
+before Exa only when the session's model is an OpenAI one; here a configured OpenAI login counts as configured, so
+each search uses that subscription whatever the session's model, and `docs/web.md` says so with how to reorder. OpenAI
+and Kimi credentials come from xpi's model registry (`getApiKeyAndHeaders`), not from `web` settings. A
 provider that fails (rate limit, error) or returns nothing hands the query to the next; the result names the provider
 that answered. When every provider returns nothing, the result says so and names them; when every provider fails, the
 tool errors with each provider's failure.
@@ -131,7 +133,8 @@ variables it reads by itself) are not read; a key in a variable is written `"$BR
 Proxy: requests go through xpi's HTTP dispatcher (`core/http-dispatcher.ts`, the `httpProxy` setting and the usual
 proxy variables). There is no `web.proxy`, and upstream's `curl` transport is removed.
 
-Project scope (decision 17): a trusted project's settings can set only `search.order` and `fetch.jinaReader` in `web`.
+Project scope (decision 17): a trusted project's settings can set only `search.order` and `fetch.jinaReader` in `web`,
+and `fetch.jinaReader` only to `false` (a project can keep URLs from going to Jina, not start sending them).
 Keys, `!command` values, base URLs, `customProviders` and `allow` are read from the global settings only: in a project
 file they could run a shell, open private networks or send the user's queries to another server. A project file that
 sets one of them is ignored for that key, with one notice. The merged `getSettings()` cannot tell the scopes apart, so
@@ -152,10 +155,13 @@ Differences from upstream:
   loopback or a private address, for that endpoint only (decision 16). Redirects to it are not exempt, and a base URL
   from a project file is ignored anyway (6).
 - The connection uses the address that was checked. Upstream resolves, checks, then lets `fetch` resolve again, which
-  a short-TTL name can answer differently (DNS rebinding). Here the request's dispatcher gets a `connect.lookup` that
-  resolves once, checks the result and hands that address to the socket; redirects take the same path.
-- Behind a proxy that resolves names itself (`httpProxy`), the address cannot be checked locally: the hostname and
-  literal IPs are still checked, and the docs say the proxy is the boundary there.
+  a short-TTL name can answer differently (DNS rebinding). Here `builtin:web` builds one `EnvHttpProxyAgent` with the
+  options of xpi's global dispatcher (`core/http-dispatcher.ts`, so `httpProxy`, `HTTP(S)_PROXY` and `NO_PROXY` still
+  apply) plus a `connect.lookup` that resolves once, checks the result and hands that address to the socket. It applies
+  to direct connections (including `NO_PROXY` hosts), never to the proxy's own address; redirects take the same path.
+- Behind a proxy, as upstream does by default, the name is still resolved and checked locally before the request; the
+  proxy then connects on its own, so the docs say the proxy is the final boundary there. On a fake-IP machine the
+  local answer is in 198.18/15, which is allowed.
 
 ### 8. Subagents (decision 10)
 
