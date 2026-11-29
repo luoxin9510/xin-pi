@@ -131,8 +131,9 @@ for platform in "${PLATFORMS[@]}"; do
     # project env files do not leak into pi's environment (see #10473).
     #
     # `--external canvas`: linkedom (xpi-web) does `try { require("canvas") } catch { <its shim> }`. Bun would
-    # follow the optional native `canvas` package into its `.node` bindings and fail; left external, the require
-    # throws at runtime and linkedom takes its shim (as `canvasShimPlugin` does for the Node bundle).
+    # follow the optional native `canvas` package into its `.node` bindings and fail. Left external, the require
+    # throws at runtime and linkedom takes its shim (as `canvasShimPlugin` does for the Node bundle); if a real
+    # canvas resolves, linkedom uses it, which is harmless.
     if [[ "$platform" == windows-* ]]; then
         bun build --compile --no-compile-autoload-bunfig --no-compile-autoload-dotenv --external canvas --target="$bun_target" ./dist/bun/cli.js ./src/utils/image-resize-worker.ts ./src/extensions/codemode/worker.ts --outfile "$OUTPUT_DIR/$platform/xpi.exe"
     else

@@ -158,7 +158,8 @@ stays reachable; the other NAT64 ranges (`64:ff9b:1::/48`) are refused whole. Th
   dispatcher. Every URL and every redirect is still resolved and checked before the request, as upstream pi-web-access
   does, but a name that answers differently at connect time is not caught. The npm package (Node) has the full check.
 
-Requests use xpi's HTTP dispatcher settings (`httpProxy`, the proxy variables, `NO_PROXY`). There is no `web.proxy` and
+Requests use xpi's HTTP dispatcher settings (`httpProxy`, the proxy variables, `NO_PROXY`; in the binaries Bun's own
+`fetch` applies the proxy variables, and `httpIdleTimeoutMs` does not apply). There is no `web.proxy` and
 no per-call `proxy` parameter: a proxy the model could choose (for example one on `127.0.0.1`) would bypass these rules.
 
 ## Jina Reader fallback

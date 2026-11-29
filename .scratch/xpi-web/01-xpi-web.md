@@ -160,6 +160,9 @@ Differences from upstream:
   options of xpi's global dispatcher (`core/http-dispatcher.ts`, so `httpProxy`, `HTTP(S)_PROXY` and `NO_PROXY` still
   apply) plus a `connect.lookup` that resolves once, checks the result and hands that address to the socket. It applies
   to direct connections (including `NO_PROXY` hosts), never to the proxy's own address; redirects take the same path.
+- Under Bun (the standalone binaries) `undici` is Bun's stub: its `fetch` ignores the dispatcher, so the connect-time
+  check above does not run and Bun's own `fetch` applies the proxy variables. The binaries keep the pre-request and
+  per-redirect checks (including the configured-endpoint exemption, which is applied before the request), as upstream.
 - Behind a proxy, as upstream does by default, the name is still resolved and checked locally before the request; the
   proxy then connects on its own, so the docs say the proxy is the final boundary there. On a fake-IP machine the
   local answer is in 198.18/15, which is allowed.
