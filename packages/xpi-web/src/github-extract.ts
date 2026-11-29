@@ -382,6 +382,8 @@ export class GitHubClones {
 	private readonly parent: string;
 	private runtime: string | null = null;
 	private readonly clones = new Map<string, CachedClone>();
+	/** Makes each clone's directory unique: an aborted clone still closing must not delete its successor's directory. */
+	private cloneCount = 0;
 	private tools: { gh: boolean; git: boolean } | undefined;
 	private readonly hooks: Pick<CommandRuntime, "trackChild" | "untrackChild">;
 
@@ -445,7 +447,7 @@ export class GitHubClones {
 		const digest = createHash("sha256")
 			.update(JSON.stringify([info.owner, info.repo, info.ref ?? null]))
 			.digest("hex");
-		return join(root, digest);
+		return join(root, `${digest}-${this.cloneCount++}`);
 	}
 
 	private removeClone(localPath: string): void {
@@ -602,6 +604,8 @@ export class GitHubClones {
 		api: GitHubApiContext,
 	): Promise<GitHubResult> {
 		const key = `${info.owner}/${info.repo}@${info.ref ?? ""}`;
+		// A caller that is already aborted must not touch the shared clone: it takes no part in the waiter count.
+		if (api.signal?.aborted) return { content: null };
 		const path = await this.waitFor(entry, api.signal);
 		if (api.signal?.aborted) {
 			if (!path && this.clones.get(key) === entry) this.clones.delete(key);

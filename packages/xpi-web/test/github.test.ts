@@ -826,6 +826,58 @@ describe("tracking git and gh children, dispose", () => {
 	});
 });
 
+describe("aborted callers and a shared clone", () => {
+	test("a new clone of the same repository survives the old aborted clone's exit", async () => {
+		let release!: () => void;
+		const exit = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let repoCommands = 0;
+		const base = setup((command) => {
+			if (isVersion(command)) return installed;
+			if (command.args[0] === "api") return { stdout: JSON.stringify({ size: 1, default_branch: "main" }) };
+			return repoCommands++ === 0 ? { hang: true } : cloneInto(command);
+		});
+		// The first git ignores the kill until `exit`: it is aborted but still running.
+		const kill: CommandRuntime["kill"] = (child) => {
+			void exit.then(() => child.emit("close", null));
+		};
+		const options = { ...base.options, runtime: { ...base.fake.runtime, kill } };
+		const a = new AbortController();
+		const first = extractContent("https://github.com/acme/widgets", a.signal, options);
+		while (!base.fake.commands.some((c) => c.args[0] === "repo"))
+			await new Promise((resolve) => setImmediate(resolve));
+		a.abort();
+		const second = extractContent("https://github.com/acme/widgets", undefined, options);
+		while (base.fake.commands.filter((c) => c.args[0] === "repo").length < 2)
+			await new Promise((resolve) => setImmediate(resolve));
+		const [old, fresh] = base.fake.commands.filter((c) => c.args[0] === "repo").map(localPathOf);
+		assert.notEqual(old, fresh);
+		const result = await second;
+		assert.match(result.content, /Repository cloned to:/);
+		release();
+		assert.equal((await first).error, "Aborted");
+		assert.equal(existsSync(join(fresh, "README.md")), true);
+		base.github.dispose();
+	});
+
+	test("joining a finished clone with an already aborted signal leaves it cached", async () => {
+		const { fake, github, options } = setup((command) => {
+			if (isVersion(command)) return installed;
+			if (command.args[0] === "api") return { stdout: JSON.stringify({ size: 1, default_branch: "main" }) };
+			return cloneInto(command);
+		});
+		const url = "https://github.com/acme/widgets";
+		assert.match((await extractContent(url, undefined, options)).content, /Repository cloned to:/);
+		const joined = await extractContent(url, AbortSignal.abort(), options);
+		assert.equal(joined.error, "Aborted");
+		const again = await extractContent(url, undefined, options);
+		assert.match(again.content, /Repository cloned to:/);
+		assert.equal(fake.commands.filter((c) => c.args[0] === "repo").length, 1);
+		github.dispose();
+	});
+});
+
 describe("apiOnly", () => {
 	test("a GitHub repository URL gets the API view and no clone", async () => {
 		const answer = (command: Command): Reply => {
