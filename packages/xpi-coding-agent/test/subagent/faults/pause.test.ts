@@ -72,6 +72,7 @@ test("stop while paused and the first agent is still running: a call reaching th
 	const script = scripts.list("pause-5")[0]!;
 	await until("the first agent", () => starts() === 1);
 	scripts.togglePause(script.id);
+	// Relies on the codemode stand-in not ending the script on abort (the real runtime ends it, which releases the waiter).
 	// Stopped at once: the first agent ends "stopped by user", then the script's next call reaches the gate, after the stop.
 	assert.equal(await scripts.stop(script.id), true);
 	await until("the stopped message", () => w.delivered.length === 1);
