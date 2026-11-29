@@ -374,9 +374,23 @@ const MAX_LISTED_PARAMETERS = 6;
  * only, optional ones with `?`, nested types not expanded. A tool whose parameters are simple needs no second lookup.
  */
 export function renderToolListLine(tool: AgentTool<any>): string {
-	const schema = tool.parameters as { properties?: Record<string, unknown>; required?: string[] };
-	const required = new Set(schema.required ?? []);
-	const names = Object.keys(schema.properties ?? {}).map((name) => (required.has(name) ? name : `${name}?`));
+	// MCP schemas come from the server: trust no part of the shape.
+	const schema: unknown = tool.parameters;
+	const record =
+		typeof schema === "object" && schema !== null && !Array.isArray(schema)
+			? (schema as Record<string, unknown>)
+			: {};
+	const properties = record.properties;
+	const propertyNames =
+		typeof properties === "object" && properties !== null && !Array.isArray(properties)
+			? Object.keys(properties)
+			: [];
+	const required = new Set(Array.isArray(record.required) ? record.required : []);
+	const names = propertyNames.map((name) => {
+		// A name that is not an identifier could break the line (`,`, `)`, a newline): quote it.
+		const shownName = /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name) ? name : JSON.stringify(name);
+		return required.has(name) ? shownName : `${shownName}?`;
+	});
 	const shown = names.slice(0, MAX_LISTED_PARAMETERS).join(", ");
 	const parameters = names.length > MAX_LISTED_PARAMETERS ? `${shown}, …` : shown;
 	const sentence = firstSentence(tool.description);
@@ -935,6 +949,7 @@ function watchPendingNamespaces(options: CodemodeToolOptions, sessions: Readonly
 				const ended = lost.filter((name) => state.connecting.has(name) && !stillPending.has(name));
 				for (const name of ended) {
 					state.connecting.delete(name);
+					// Also for a server that connected without tools: if it later publishes some, they are announced as a new namespace.
 					state.gone.add(name);
 				}
 				const empty = ended.filter((name) => options.isConnected?.(name) === true);

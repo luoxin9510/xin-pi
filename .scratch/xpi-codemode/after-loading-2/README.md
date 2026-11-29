@@ -47,3 +47,17 @@ Same commands as `../baseline/README.md`, arm `solo`, means per run. Three build
   for the first two requests of a session, which are sent uncached (about 7000 tokens per run) and written from the
   third on. No request after that shows a miss.
 - No run was invalid; no failure in v2.
+
+## v3 (`faac38a11`, parameter names on each line of the over-budget list)
+
+Suite `tools`, `only`, mean per task:
+
+| Model | Pass | Requests | Lookup-only turns | Errors | In tokens |
+|---|---|---|---|---|---|
+| haiku-4-5 | 14/15 | 7.6 | 1.60 | 1.20 | 45373 |
+| haiku-5-5 | 15/15 | 5.7 | 1.27 | 0.13 | 39474 |
+
+- Lookup-only turns fall by about 0.3 on both models.
+- Errors on haiku-4-5 did not change. The one failure is a wrong answer of the model ("who is free all day" lists
+  everyone as free), not a tool problem.
+- Files: `../after-loading-3/`.

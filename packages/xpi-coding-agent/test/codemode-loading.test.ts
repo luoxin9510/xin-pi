@@ -440,6 +440,45 @@ describe("late registration", () => {
 			expect(changes[0].unavailable).toEqual(["mcp__bad"]);
 		});
 
+		it("matches a server whose name has a character that is not an identifier", async () => {
+			vi.useFakeTimers();
+			const { createCodemodeExtension } = await import("../src/extensions/codemode/index.ts");
+			const handlers = new Map<string, ((...args: any[]) => void)[]>();
+			const events = new Map<string, ((data: unknown) => void)[]>();
+			const sent: any[] = [];
+			let definition: any;
+			const pi: any = {
+				on: (name: string, handler: (...args: any[]) => void) =>
+					handlers.set(name, [...(handlers.get(name) ?? []), handler]),
+				events: {
+					on: (name: string, handler: (data: unknown) => void) =>
+						events.set(name, [...(events.get(name) ?? []), handler]),
+				},
+				registerMessageRenderer: () => {},
+				registerTool: (value: unknown) => {
+					definition = value;
+				},
+				getAllTools: () => [],
+				getSettings: () => ({}),
+				appendEntry: () => {},
+				sendMessage: (message: unknown) => sent.push(message),
+			};
+			createCodemodeExtension({ mode: "on" })(pi);
+			const emit = (name: string, data: unknown) => {
+				for (const handler of events.get(name) ?? []) handler(data);
+			};
+			handlers.get("session_start")?.[0]({}, { sessionManager: { getSessionId: () => "s1", getBranch: () => [] } });
+			emit("mcp:pending-namespaces", [{ name: "mcp__my.server" }]);
+			definition.prepareLoadout(loadout({ tools: [read], beforeRequest: true }));
+			// Connected without tools: the host names it as the server is called, not as a codemode identifier.
+			emit("mcp:connected-namespaces", ["mcp__my.server"]);
+			emit("mcp:pending-namespaces", []);
+			vi.advanceTimersByTime(2000);
+			expect(sent).toHaveLength(1);
+			expect(sent[0].content).toContain("Connected, no tools: mcp__my_server");
+			expect(sent[0].content).not.toContain("Not available");
+		});
+
 		it("looks only at the session it serves now", () => {
 			vi.useFakeTimers();
 			let pending: PendingNamespace[] = [{ name: "mcp__tickets" }];
@@ -545,6 +584,30 @@ describe("renderToolListLine", () => {
 		const properties = Object.fromEntries(Array.from({ length: 9 }, (_, index) => [`p${index}`, Type.String()]));
 		const line = renderToolListLine(withParameters("wide", "Wide.", Type.Object(properties)));
 		expect(line).toBe("- wide(p0, p1, p2, p3, p4, p5, …): Wide");
+	});
+
+	it("does not trust the schema shape", () => {
+		const bad = (parameters: unknown) =>
+			renderToolListLine(withParameters("odd", "Odd.", parameters as AgentTool["parameters"]));
+		expect(bad({ type: "object", properties: { a: {} }, required: true })).toBe("- odd(a?): Odd");
+		expect(bad({ type: "object", properties: { a: {}, b: {} }, required: "a" })).toBe("- odd(a?, b?): Odd");
+		expect(bad({ type: "object", properties: [{}, {}] })).toBe("- odd(): Odd");
+		expect(bad({ type: "object", properties: "x" })).toBe("- odd(): Odd");
+		expect(bad(null)).toBe("- odd(): Odd");
+		expect(bad("schema")).toBe("- odd(): Odd");
+		expect(bad([])).toBe("- odd(): Odd");
+	});
+
+	it("quotes a parameter name that is not an identifier, so one tool stays on one line", () => {
+		const line = renderToolListLine(
+			withParameters(
+				"odd",
+				"Odd.",
+				Type.Object({ "a,b": Type.String(), "c)": Type.String(), "d\ne": Type.String(), ok: Type.String() }),
+			),
+		);
+		expect(line).toBe('- odd("a,b", "c)", "d\\ne", ok): Odd');
+		expect(line).not.toContain("\n");
 	});
 
 	it("leaves out the colon when there is no description", () => {

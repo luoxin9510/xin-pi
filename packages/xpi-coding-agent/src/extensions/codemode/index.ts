@@ -8,6 +8,7 @@
  * whose tool selection does not name it.
  */
 
+import { toCodemodeIdentifier } from "xpi-codemode/declarations";
 import type { ExtensionAPI, ExtensionFactory } from "../../core/extensions/types.ts";
 import type { CodemodeMode } from "../../core/settings-manager.ts";
 import { CODEMODE_NAMESPACES_MESSAGE_TYPE, createAnnouncer, renderNamespacesEntry } from "./announce.ts";
@@ -88,7 +89,8 @@ export function createCodemodeExtension(options: CodemodeExtensionOptions = {}):
 		pi.registerMessageRenderer(CODEMODE_NAMESPACES_MESSAGE_TYPE, renderNamespacesEntry);
 		// Published before the pending list in the same turn, so the check sees it.
 		pi.events.on(CODEMODE_CONNECTED_CHANNEL, (data) => {
-			connected = new Set(data as string[]);
+			// The wait check works on codemode identifiers: a name such as `mcp__my.server` must match as `mcp__my_server`.
+			connected = new Set((data as string[]).map(toCodemodeIdentifier));
 		});
 		pi.events.on(CODEMODE_PENDING_CHANNEL, (data) => {
 			pending = data as PendingNamespace[];
