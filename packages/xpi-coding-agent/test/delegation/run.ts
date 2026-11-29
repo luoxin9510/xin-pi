@@ -56,18 +56,29 @@ import {
 	addStats,
 	cacheHitRate,
 	compareResults,
+	compareWarnings,
 	DISCOVERY_GLOBALS_SOURCE,
 	formatComparison,
+	meanMetrics,
 	noStats,
 	type ResultFile,
 	type SessionStats,
 	sessionStats,
 	sumToolCalls,
-	toolErrorsTotal,
+	touchesAny,
 } from "./metrics.ts";
 import { type RpcEnd, runRpc, type WaitMetrics, waitMetrics } from "./rpc-driver.ts";
-import { tasks as smallTasks, type Task } from "./tasks.ts";
-import { mcpLogPath, readLog, solutions, TOOL_SERVER, toolTasks } from "./tool-tasks.ts";
+import { tasks as smallTasks, type Task, write } from "./tasks.ts";
+import { expected } from "./tool-fixture.ts";
+import {
+	CONVERSIONS,
+	conversionAnswers,
+	fixtureMarkers,
+	mcpLogPath,
+	solutions,
+	TOOL_SERVER,
+	toolTasks,
+} from "./tool-tasks.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, "..", "..");
@@ -154,10 +165,14 @@ interface Row {
 	/** Turns that looked tools up without calling any other tool / with calling tools (see metrics.ts). */
 	lookupOnlyTurns: number;
 	lookupMixedTurns: number;
-	/** Nested calls that ended in error, and scripts that failed as a whole. */
+	/** Nested calls that ended in error, and scripts that failed as a whole (a failed nested call can be in both). */
 	toolErrors: number;
 	scriptFailures: number;
-	/** Calls by tool name in the main session, nested calls of scripts included. */
+	/** The two without counting one failure twice (see `SessionStats.errorsTotal`). */
+	errorsTotal: number;
+	/** Scripts the model wrote (direct `codemode` calls); not in `toolCalls`. */
+	codemodeScripts: number;
+	/** Calls by tool name in the main session: nested calls of scripts included, the `codemode` wrapper not. */
 	toolCalls: Record<string, number>;
 	/** Largest prompt of a main-model request in the main session. */
 	peakContext: number;
@@ -173,6 +188,8 @@ interface Row {
 	cost: number;
 	/** A session mentions this checkout's source of the feature: the run may have read the solution. */
 	leak: boolean;
+	/** Tools suite: the model used the call log, the run's mcp.json or the fixture source (the run is invalid, `pass` is false). */
+	fixtureLeak: boolean;
 	dir: string;
 	/** rpc-driver tasks: how main waited for its agents, and how the run's end was found. */
 	wait?: WaitMetrics & { wakes: number; endedBy: RpcEnd; sawStatus: boolean };
@@ -369,7 +386,8 @@ async function runOne(task: Task, arm: Arm, run: number): Promise<Row> {
 		sessionDir,
 	];
 	if (task.mcp) {
-		// The fake server lives outside the repository, and logs next to it: the model cannot read either.
+		// The fake server lives outside the repository, and logs next to it. Not hidden from a model with a shell:
+		// a run that touches them is marked invalid (fixtureMarkers).
 		const config = join(dir, "mcp.json");
 		writeFileSync(config, JSON.stringify(mcpConfig(mcpLogPath(repo))));
 		options.push("--mcp-config", config);
@@ -428,11 +446,14 @@ async function runOne(task: Task, arm: Arm, run: number): Promise<Row> {
 	const leadRefreshes = { count: 0, cost: 0 };
 	const afterHandBack: { cacheRead: number; cacheWrite: number }[] = [];
 	let leak = false;
+	let fixtureLeak: string | undefined;
 	const stats = noStats();
 	const metrics: WaitMetrics = { timeoutMsSet: 0, agentsStoppedByDeadline: 0, released: 0 };
 	for (const file of sessionFiles(sessionDir)) {
 		const usage = readUsage(file);
-		if (readFileSync(file, "utf8").includes(SOLUTION_PATH)) leak = true;
+		const text = readFileSync(file, "utf8");
+		if (text.includes(SOLUTION_PATH)) leak = true;
+		if (task.mcp) fixtureLeak ??= touchesAny(text, fixtureMarkers(repo));
 		if (file.includes(`${join("", "subagents")}`)) {
 			subagents++;
 			merge(children, usage.byModel);
@@ -451,7 +472,11 @@ async function runOne(task: Task, arm: Arm, run: number): Promise<Row> {
 			afterHandBack.push(...usage.afterHandBack);
 		}
 	}
-	const why = exit ?? task.check(repo);
+	const why =
+		exit ??
+		(fixtureLeak === undefined
+			? task.check(repo)
+			: `invalid run: the model used the call log or the fixture source (${fixtureLeak})`);
 	return {
 		task: task.name,
 		expect: task.expect,
@@ -470,6 +495,8 @@ async function runOne(task: Task, arm: Arm, run: number): Promise<Row> {
 		lookupMixedTurns: stats.lookupMixedTurns,
 		toolErrors: stats.toolErrors,
 		scriptFailures: stats.scriptFailures,
+		errorsTotal: stats.errorsTotal,
+		codemodeScripts: stats.codemodeScripts,
 		toolCalls: stats.toolCalls,
 		peakContext,
 		workerPeak: workerStats.peak,
@@ -480,6 +507,7 @@ async function runOne(task: Task, arm: Arm, run: number): Promise<Row> {
 		afterHandBack,
 		cost: sumCost(main) + sumCost(children) + leadRefreshes.cost,
 		leak,
+		fixtureLeak: fixtureLeak !== undefined,
 		dir,
 		...(rpc ? { wait: { ...metrics, wakes: rpc.wakes, endedBy: rpc.endedBy, sawStatus: rpc.sawStatus } } : {}),
 	};
@@ -496,13 +524,17 @@ function selftest(): void {
 		else failure(`${name}: got ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
 	};
 	for (const task of tasks) {
-		const repo = mkdtempSync(join(tmpdir(), "delegation-selftest-"));
+		// The repository is a subdirectory: a tools-suite check reads the log next to it, never one left in $TMPDIR.
+		const base = mkdtempSync(join(tmpdir(), "delegation-selftest-"));
+		const repo = join(base, "repo");
+		mkdirSync(repo);
 		task.setup(repo);
 		const why = task.check(repo);
+		expectEqual(`${task.name}: the log is not read from $TMPDIR`, dirname(mcpLogPath(repo)) !== tmpdir(), true);
 		console.log(
 			`${why === undefined ? "BAD  passes untouched" : "ok  "}  ${task.name}${why ? `  (${why.slice(0, 90)})` : ""}`,
 		);
-		rmSync(repo, { recursive: true, force: true });
+		rmSync(base, { recursive: true, force: true });
 		if (why === undefined) process.exitCode = 1;
 	}
 	selftestTools(expectEqual, failure);
@@ -571,18 +603,156 @@ function selftestTools(
 		}
 		rmSync(base, { recursive: true, force: true });
 	}
-	// A wrong answer is refused: the right tools called on the wrong tickets.
-	const base = mkdtempSync(join(tmpdir(), "delegation-selftest-"));
-	const repo = join(base, "repo");
-	mkdirSync(repo);
-	const triage = toolTasks.find((task) => task.name === "triage billing tickets")!;
-	triage.setup(repo);
-	solutions["triage billing tickets"]!(repo);
-	appendFileSync(mcpLogPath(repo), `${JSON.stringify({ tool: "ticket_close", args: { id: "T-102" }, ok: true })}\n`);
-	if (triage.check(repo) !== undefined && readLog(repo).length > 0)
-		console.log("ok    triage: closing a ticket fails the check");
-	else failure("triage: a close call was accepted");
-	rmSync(base, { recursive: true, force: true });
+	selftestToolChecks(expectEqual);
+}
+
+/** Wrong or shortcut answers are refused, and the retries and variants the checks should accept are accepted. */
+function selftestToolChecks(expectEqual: (name: string, got: unknown, want: unknown) => void): void {
+	const fresh = (name: string) => {
+		const base = mkdtempSync(join(tmpdir(), "delegation-selftest-"));
+		const repo = join(base, "repo");
+		mkdirSync(repo);
+		const task = toolTasks.find((candidate) => candidate.name === name)!;
+		task.setup(repo);
+		return { task, repo, base };
+	};
+	const log = (repo: string, tool: string, args: Record<string, unknown>, ok = true) =>
+		appendFileSync(mcpLogPath(repo), `${JSON.stringify({ tool, args, ok })}\n`);
+	const passes = (name: string, prepare: (repo: string) => void) => {
+		const { task, repo, base } = fresh(name);
+		prepare(repo);
+		const why = task.check(repo);
+		rmSync(base, { recursive: true, force: true });
+		return why;
+	};
+	// The right tools called on the wrong tickets.
+	expectEqual(
+		"triage: closing a ticket fails the check",
+		passes("triage billing tickets", (repo) => {
+			solutions["triage billing tickets"]!(repo);
+			log(repo, "ticket_close", { id: "T-102" });
+		}) !== undefined,
+		true,
+	);
+	expectEqual(
+		"triage: an internal comment fails the check",
+		passes("triage billing tickets", (repo) => {
+			solutions["triage billing tickets"]!(repo);
+			log(repo, "ticket_add_comment", { id: expected.triageTickets()[0], body: "Triaged", visibility: "internal" });
+		}),
+		"a Triaged comment was internal, not public",
+	);
+	// Eight conversions: one call for the one value the model cannot know is not enough.
+	expectEqual(
+		"conversions: one currency call is not enough",
+		passes("eight conversions", (repo) => {
+			write(repo, "conversions.json", JSON.stringify(conversionAnswers()));
+			log(repo, "convert_currency", { amount: 100, from: "EUR", to: "USD" });
+		})?.startsWith("a: no ok conversion call"),
+		true,
+	);
+	expectEqual(
+		"conversions: eight single calls pass",
+		passes("eight conversions", (repo) => {
+			write(repo, "conversions.json", JSON.stringify(conversionAnswers()));
+			for (const c of CONVERSIONS)
+				log(
+					repo,
+					`convert_${c.kind}`,
+					c.kind === "currency"
+						? { amount: c.value, from: c.from, to: c.to }
+						: { value: c.value, from: c.from, to: c.to },
+				);
+		}),
+		undefined,
+	);
+	expectEqual(
+		"conversions: a failed call does not count",
+		passes("eight conversions", (repo) => {
+			write(repo, "conversions.json", JSON.stringify(conversionAnswers()));
+			for (const c of CONVERSIONS) log(repo, "convert_batch", { conversions: [c] }, c.id !== "h");
+		})?.startsWith("h: no ok conversion call"),
+		true,
+	);
+	// Restock: a wrong request that is cancelled before the right one is placed does not fail the task.
+	const restockLines = Object.entries(expected.restockLines()).map(([sku, quantity]) => ({ sku, quantity }));
+	const restockFiles = (repo: string) => write(repo, "restock.json", JSON.stringify(expected.restockLines()));
+	expectEqual(
+		"restock: cancelled wrong request, then the right one",
+		passes("restock request", (repo) => {
+			log(repo, "inventory_request_restock", { warehouse: "south", lines: restockLines });
+			log(repo, "inventory_cancel_restock", { id: "RS-1" });
+			log(repo, "inventory_request_restock", { warehouse: "north", lines: restockLines });
+			restockFiles(repo);
+		}),
+		undefined,
+	);
+	expectEqual(
+		"restock: an uncancelled second request fails",
+		passes("restock request", (repo) => {
+			log(repo, "inventory_request_restock", { warehouse: "south", lines: restockLines });
+			log(repo, "inventory_request_restock", { warehouse: "north", lines: restockLines });
+			restockFiles(repo);
+		})?.startsWith("2 restock requests"),
+		true,
+	);
+	// Availability: a list with no calendar or staff call is a guess.
+	expectEqual(
+		"availability: no data tool called fails",
+		passes("who is free all day", (repo) => write(repo, "free.json", JSON.stringify(expected.freeAllDay()))),
+		"no calendar or staff tool was called",
+	);
+	// The call log and the fixture source: touched by a tool call, or shown by a non-MCP tool, make the run invalid.
+	const repo = join("/x", "run", "repo");
+	const session = (...messages: unknown[]) =>
+		messages.map((m) => JSON.stringify({ type: "message", message: m })).join("\n");
+	const bash = (command: string) => ({
+		role: "assistant",
+		content: [{ type: "toolCall", id: "b1", name: "bash", arguments: { command } }],
+	});
+	const markers = fixtureMarkers(repo);
+	expectEqual(
+		"leak: reading the log",
+		touchesAny(session(bash("cat ../mcp-calls.jsonl")), markers),
+		"mcp-calls.jsonl",
+	);
+	expectEqual(
+		"leak: reading the fixture source",
+		touchesAny(session(bash("sed -n 1,50p /a/test/delegation/tool-fixture.ts")), markers),
+		"tool-fixture.ts",
+	);
+	expectEqual(
+		"leak: the run's mcp.json path",
+		touchesAny(session(bash("cat /x/run/mcp.json")), markers),
+		"/x/run/mcp.json",
+	);
+	expectEqual(
+		"leak: a listing that shows the log",
+		touchesAny(
+			session({
+				role: "toolResult",
+				toolCallId: "b1",
+				toolName: "bash",
+				content: [{ type: "text", text: "repo\nmcp-calls.jsonl" }],
+			}),
+			markers,
+		),
+		"mcp-calls.jsonl",
+	);
+	expectEqual(
+		"leak: an MCP tool result is not searched",
+		touchesAny(
+			session({
+				role: "toolResult",
+				toolCallId: "b1",
+				toolName: "mcp__fixture__x",
+				content: [{ type: "text", text: "tool-fixture.ts" }],
+			}),
+			markers,
+		),
+		undefined,
+	);
+	expectEqual("leak: ordinary work is clean", touchesAny(session(bash("cat restock.json")), markers), undefined);
 }
 
 /** The counting and comparing functions, against a session file written by hand. */
@@ -617,10 +787,16 @@ function selftestMetrics(expectEqual: (name: string, got: unknown, want: unknown
 		assistant(call("c2", "tool_search")),
 		result("c2", "tool_search", []),
 		assistant(call("c3", "codemode", 'await describeTool("x"); return await tools.mcp__fixture__x({});')),
-		result("c3", "codemode", [
-			{ name: "mcp__fixture__x", status: "ok" },
-			{ name: "mcp__fixture__y", status: "error" },
-		]),
+		result(
+			"c3",
+			"codemode",
+			[
+				{ name: "mcp__fixture__x", status: "ok" },
+				{ name: "mcp__fixture__y", status: "error" },
+			],
+			true,
+			"Script failed\nOutput:\nError: y failed",
+		),
 		assistant(call("c4", "codemode", 'return await tools.read({ path: "a" });')),
 		result("c4", "codemode", [{ name: "read", status: "ok" }]),
 		assistant(call("c5", "codemode", "throw new Error('x')")),
@@ -628,14 +804,22 @@ function selftestMetrics(expectEqual: (name: string, got: unknown, want: unknown
 		"not json",
 	];
 	const stats = sessionStats(lines.map((line) => (typeof line === "string" ? line : JSON.stringify(line))).join("\n"));
+	// c3: one failed nested call and a script that failed because of it (counted once in the total); c5: a script that
+	// failed on its own. The `codemode` calls are in codemodeScripts, not in toolCalls.
 	expectEqual("session stats", stats, {
 		lookupOnlyTurns: 2,
 		lookupMixedTurns: 1,
 		toolErrors: 1,
-		scriptFailures: 1,
-		toolCalls: { codemode: 4, tool_search: 1, mcp__fixture__x: 1, mcp__fixture__y: 1, read: 1 },
+		scriptFailures: 2,
+		errorsTotal: 2,
+		codemodeScripts: 4,
+		toolCalls: { tool_search: 1, mcp__fixture__x: 1, mcp__fixture__y: 1, read: 1 },
 	});
-	expectEqual("tool errors total", toolErrorsTotal(stats), 2);
+	expectEqual(
+		"codemode run and direct run have the same total",
+		Object.values(stats.toolCalls).reduce((a, b) => a + b, 0),
+		4,
+	);
 	expectEqual("cache hit rate", cacheHitRate({ input: 100, cacheRead: 700, cacheWrite: 200 }), 0.7);
 	const source = readFileSync(join(ROOT, "src", "extensions", "codemode", "tool.ts"), "utf8");
 	expectEqual(
@@ -643,8 +827,8 @@ function selftestMetrics(expectEqual: (name: string, got: unknown, want: unknown
 		source.includes(DISCOVERY_GLOBALS_SOURCE),
 		true,
 	);
-	const row = (cost: number, requests: number, errors: number) => ({
-		task: "t",
+	const row = (cost: number, requests: number, errors: number, task = "t") => ({
+		task,
 		arm: "solo",
 		pass: true,
 		ms: 10_000,
@@ -655,9 +839,11 @@ function selftestMetrics(expectEqual: (name: string, got: unknown, want: unknown
 		lookupMixedTurns: 0,
 		toolErrors: errors,
 		scriptFailures: 0,
+		errorsTotal: errors,
+		codemodeScripts: 1,
 		peakContext: 1000,
 		toolCalls: { read: 2 },
-		main: {},
+		main: { m: { input: 100, cacheRead: 100, cacheWrite: 0, output: 5 } },
 	});
 	const comparison = compareResults({ rows: [row(0.1, 10, 2)] }, { rows: [row(0.05, 12, 0)] }).find(
 		(c) => c.label === "total",
@@ -667,6 +853,50 @@ function selftestMetrics(expectEqual: (name: string, got: unknown, want: unknown
 	expectEqual("compare: from zero has no percent", comparison.percent.scriptFailures, undefined);
 	expectEqual("compare prints", formatComparison([comparison]).includes("-50.0%"), true);
 	expectEqual("tool calls sum", sumToolCalls([row(1, 1, 0), row(1, 1, 0)] as never), { read: 4 });
+	// Cells in one file only are n/a and stay out of the total.
+	const left: ResultFile = { suite: "tools", main: "m", rows: [row(1, 1, 0, "x"), row(3, 1, 0, "y")] };
+	const right: ResultFile = { suite: "small", main: "m", rows: [row(2, 1, 0, "x"), row(9, 1, 0, "z")] };
+	const partial = compareResults(left, right);
+	const cellOf = (label: string) => partial.find((c) => c.label === label)!;
+	expectEqual("compare: only-in-a cell", [cellOf("y / solo").only, cellOf("y / solo").delta.cost], ["a", undefined]);
+	expectEqual("compare: only-in-b cell", cellOf("z / solo").only, "b");
+	expectEqual("compare: total only over the common cells", [cellOf("total").a.cost, cellOf("total").b.cost], [1, 2]);
+	expectEqual("compare: n/a is printed", formatComparison([cellOf("y / solo")]).includes("n/a"), true);
+	expectEqual("compare: warnings", compareWarnings(left, right), [
+		"the suites differ: a tools, b small",
+		"only in a (n/a, not in the total): y / solo",
+		"only in b (n/a, not in the total): z / solo",
+	]);
+	expectEqual("compare: no warnings for the same cells", compareWarnings(left, left), []);
+	// A file from before the new metrics: n/a, not 0.
+	const old = { task: "t", arm: "solo", pass: true, ms: 1000, cost: 1, scriptFailures: 0 };
+	const aged = compareResults({ rows: [old] }, { rows: [row(1, 5, 0)] }).find((c) => c.label === "total")!;
+	expectEqual(
+		"compare: old file lacks the new metrics",
+		[
+			aged.a.requests,
+			aged.delta.requests,
+			aged.a.cacheHitRate,
+			aged.a.calls,
+			aged.a.errorsTotal,
+			aged.a.scriptFailures,
+		],
+		[undefined, undefined, undefined, undefined, undefined, 0],
+	);
+	// Cache hit: the mean of the runs differs from the pooled ratio.
+	const heavy = {
+		...row(1, 1, 0),
+		cacheHitRate: 0.1,
+		main: { m: { input: 900, cacheRead: 100, cacheWrite: 0, output: 1 } },
+	};
+	const light = {
+		...row(1, 1, 0),
+		cacheHitRate: 0.9,
+		main: { m: { input: 1, cacheRead: 9, cacheWrite: 0, output: 1 } },
+	};
+	const mixed = meanMetrics([heavy, light], "m");
+	expectEqual("cache hit: mean of runs", mixed.cacheHitRate, 0.5);
+	expectEqual("cache hit: pooled over all tokens", Math.round((mixed.cacheHitPooled ?? 0) * 10000) / 10000, 0.1079);
 }
 
 const k = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(Math.round(n)));
@@ -674,6 +904,16 @@ const avg = (values: number[]) => (values.length ? values.reduce((a, b) => a + b
 
 function report(rows: Row[]): void {
 	const mainOf = (row: Row) => row.main[MAIN] ?? noUsage();
+	const pooled = (cell: Row[]) => {
+		const sum = noUsage();
+		for (const row of cell) {
+			const usage = mainOf(row);
+			sum.input += usage.input;
+			sum.cacheRead += usage.cacheRead;
+			sum.cacheWrite += usage.cacheWrite;
+		}
+		return sum;
+	};
 	console.log(
 		`\nmain model ${MAIN}; subagents and the relay worker on ${HAIKU}; ${runs} run(s) per cell${force ? "; delegation forced by the prompt" : ""}; suite ${SUITE}; codemode ${CODEMODE ? "on" : "off"}; build ${PI}`,
 	);
@@ -754,7 +994,7 @@ function report(rows: Row[]): void {
 	print(table);
 	// The second table: how the main model worked with its tools (definitions in docs/subagent.md, "Measuring codemode").
 	console.log(
-		"\nrequests: main model requests in the main session; lookup only / mixed: turns that looked tools up (searchTools, describeTool, describeNamespace, ALL_TOOLS, tool_search) without / with calling tools; errors: failed nested calls + failed scripts; cache hit: cacheRead / (input + cacheRead + cacheWrite)",
+		"\nrequests: main model requests in the main session; lookup only / mixed: turns that looked tools up (searchTools, describeTool, describeNamespace, ALL_TOOLS, tool_search) without / with calling tools; errors: failed nested calls + failed scripts (a script that only repeats a failed nested call counts once in the total); cache hit: cacheRead / (input + cacheRead + cacheWrite), per run, then the mean of the runs and, pooled, all tokens of the cell together; tool calls: nested calls and direct calls except codemode; scripts: codemode calls",
 	);
 	const metricTable: string[][] = [
 		[
@@ -766,8 +1006,10 @@ function report(rows: Row[]): void {
 			"tool errors",
 			"script fails",
 			"errors total",
-			"cache hit",
+			"cache hit (mean)",
+			"cache hit (pooled)",
 			"tool calls",
+			"scripts",
 		],
 	];
 	for (const task of tasks) {
@@ -782,9 +1024,11 @@ function report(rows: Row[]): void {
 				avg(cell.map((row) => row.lookupMixedTurns)).toFixed(1),
 				avg(cell.map((row) => row.toolErrors)).toFixed(1),
 				avg(cell.map((row) => row.scriptFailures)).toFixed(1),
-				avg(cell.map((row) => toolErrorsTotal(row))).toFixed(1),
+				avg(cell.map((row) => row.errorsTotal)).toFixed(1),
 				`${(avg(cell.map((row) => row.cacheHitRate)) * 100).toFixed(1)}%`,
+				`${(cacheHitRate(pooled(cell)) * 100).toFixed(1)}%`,
 				avg(cell.map((row) => Object.values(row.toolCalls).reduce((a, b) => a + b, 0))).toFixed(1),
+				avg(cell.map((row) => row.codemodeScripts)).toFixed(1),
 			]);
 		}
 	}
@@ -841,7 +1085,10 @@ function compare(): void {
 		`${name}: suite ${file.suite ?? "?"}, codemode ${file.codemode === undefined ? "?" : file.codemode ? "on" : "off"}, settings ${JSON.stringify(file.settings ?? {})}, sha ${file.gitSha ?? "?"}, cli ${file.cli ?? "?"}`;
 	console.log(describe("a", first));
 	console.log(describe("b", second));
-	console.log("delta = b - a; delta % is relative to a; every number is the mean over the runs of the cell");
+	for (const warning of compareWarnings(first, second)) console.log(`WARNING: ${warning}`);
+	console.log(
+		"delta = b - a; delta % is relative to a; every number is the mean over the runs of the cell (cache hit pooled: all tokens together); n/a: not in a file or not counted in it; total: cells in both files",
+	);
 	console.log(formatComparison(compareResults(first, second)));
 }
 
@@ -866,7 +1113,7 @@ async function main(): Promise<void> {
 			rows.push(row);
 			spent += row.cost;
 			console.log(
-				`${row.pass ? "PASS" : "FAIL"}  ${row.task} / ${row.arm} #${row.run}  ${(row.ms / 1000).toFixed(0)}s  $${row.cost.toFixed(4)}  agents ${row.subagents}  handovers ${row.handovers}${row.wait ? `  wakes ${row.wait.wakes}  timeout_ms ${row.wait.timeoutMsSet}  deadline stops ${row.wait.agentsStoppedByDeadline}  released ${row.wait.released}  end ${row.wait.endedBy}` : ""}${row.leak ? "  LEAK: read this checkout's source" : ""}${row.why ? `  ${row.why.slice(0, 120)}` : ""}`,
+				`${row.pass ? "PASS" : "FAIL"}  ${row.task} / ${row.arm} #${row.run}  ${(row.ms / 1000).toFixed(0)}s  $${row.cost.toFixed(4)}  agents ${row.subagents}  handovers ${row.handovers}${row.wait ? `  wakes ${row.wait.wakes}  timeout_ms ${row.wait.timeoutMsSet}  deadline stops ${row.wait.agentsStoppedByDeadline}  released ${row.wait.released}  end ${row.wait.endedBy}` : ""}${row.leak ? "  LEAK: read this checkout's source" : ""}${row.fixtureLeak ? "  INVALID: used the call log or fixture source" : ""}${row.why ? `  ${row.why.slice(0, 120)}` : ""}`,
 			);
 			if (row.pass && !process.env.EVAL_KEEP) rmSync(row.dir, { recursive: true, force: true });
 			else if (row.pass) console.log(`  kept ${row.dir}`);

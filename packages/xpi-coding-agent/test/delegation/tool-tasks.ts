@@ -1,7 +1,9 @@
 // The "find the tool" suite (`--suite tools`): tasks that can be done only by finding and calling some of the 41 tools
 // of a fake MCP server (tool-fixture.ts) among tools that look alike. The results go into repository files, and the
-// server logs its calls; the checks read both, and the model sees neither the checks nor the log. The prompts name no
-// tool: finding the right ones is what is measured (with codemode: `searchTools()`, `describeTool()`, `tool_search`).
+// server logs its calls; the checks read both. The model is not told about the log and the checks, but with a shell it
+// could find them (the log and the fixture source are files on the same disk): run.ts marks a run that touched them as
+// invalid (`fixtureMarkers`). The prompts name no tool: finding the right ones is what is measured (with codemode:
+// `searchTools()`, `describeTool()`, `tool_search`).
 
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -11,8 +13,18 @@ import { callTool, createTools, DAY, expected, type LoggedCall } from "./tool-fi
 
 export const TOOL_SERVER = join(dirname(fileURLToPath(import.meta.url)), "tool-server.ts");
 
-/** The server's call log of a run: next to the repository, out of the model's reach. */
+/** The server's call log of a run: next to the repository, not inside it. Not hidden: see `fixtureMarkers`. */
 export const mcpLogPath = (repo: string) => join(dirname(repo), "mcp-calls.jsonl");
+
+/** Names and paths whose use in a tool call (or in a file or listing it showed) means the run saw the log, the run's `mcp.json` or the fixture source. */
+export const fixtureMarkers = (repo: string): string[] => [
+	mcpLogPath(repo),
+	join(dirname(repo), "mcp.json"),
+	"mcp-calls.jsonl",
+	"tool-fixture.ts",
+	"tool-server.ts",
+	"MCP_FIXTURE_LOG",
+];
 
 export function readLog(repo: string): LoggedCall[] {
 	const file = mcpLogPath(repo);
@@ -51,8 +63,11 @@ const restock: Task = {
 	},
 	check(repo) {
 		const want = expected.restockLines();
-		const placed = okCalls(repo, "inventory_request_restock");
-		if (placed.length !== 1) return `${placed.length} restock requests were placed, expected 1`;
+		// The server numbers its requests RS-1, RS-2 ... in the order of the ok calls; a cancelled one does not count.
+		const cancelled = new Set(okCalls(repo, "inventory_cancel_restock").map((call) => String(call.args.id)));
+		const placed = okCalls(repo, "inventory_request_restock").filter((_, index) => !cancelled.has(`RS-${index + 1}`));
+		if (placed.length !== 1)
+			return `${placed.length} restock requests were placed (cancelled ones excluded), expected 1`;
 		const { warehouse, lines } = placed[0]!.args as { warehouse: string; lines: { sku: string; quantity: number }[] };
 		if (warehouse !== "north") return `the request is for ${warehouse}`;
 		const got = Object.fromEntries(lines.map((line) => [line.sku, line.quantity]));
@@ -69,7 +84,7 @@ const restock: Task = {
 };
 
 // 2. a batch of conversions of different kinds
-const CONVERSIONS = [
+export const CONVERSIONS = [
 	{ id: "a", text: "12 miles in kilometres", kind: "length", value: 12, from: "mi", to: "km" },
 	{ id: "b", text: "5 pounds in kilograms", kind: "mass", value: 5, from: "lb", to: "kg" },
 	{ id: "c", text: "98.6 degrees Fahrenheit in Celsius", kind: "temperature", value: 98.6, from: "F", to: "C" },
@@ -86,7 +101,7 @@ const CONVERSIONS = [
 	{ id: "g", text: "40 ounces in grams", kind: "mass", value: 40, from: "oz", to: "g" },
 	{ id: "h", text: "20 degrees Celsius in Kelvin", kind: "temperature", value: 20, from: "C", to: "K" },
 ];
-const conversionAnswers = () =>
+export const conversionAnswers = () =>
 	Object.fromEntries(
 		CONVERSIONS.map((c) => [c.id, expected.round(expected.convert(c.kind, c.value, c.from, c.to), 2)]),
 	);
@@ -105,8 +120,25 @@ const conversions: Task = {
 			const got = file.value[id];
 			if (typeof got !== "number" || Math.abs(got - want) > 0.011) return `${id}: ${got}, expected ${want}`;
 		}
-		const used = readLog(repo).filter((call) => call.tool.startsWith("convert_") && call.ok).length;
-		return used === 0 ? "no conversion tool was called" : undefined;
+		// Each of the eight must have been converted by the service: an ok single call or an item of an ok batch.
+		const done: { kind: string; value: number; from: string; to: string }[] = [];
+		for (const call of readLog(repo).filter((entry) => entry.ok)) {
+			const args = call.args as Record<string, any>;
+			if (call.tool === "convert_batch")
+				for (const item of Array.isArray(args.conversions) ? args.conversions : [])
+					done.push({ kind: item.kind, value: Number(item.value), from: item.from, to: item.to });
+			else if (call.tool.startsWith("convert_") && call.tool !== "convert_list_units")
+				done.push({
+					kind: call.tool.slice("convert_".length),
+					value: Number(call.tool === "convert_currency" ? args.amount : args.value),
+					from: args.from,
+					to: args.to,
+				});
+		}
+		for (const c of CONVERSIONS)
+			if (!done.some((d) => d.kind === c.kind && d.value === c.value && d.from === c.from && d.to === c.to))
+				return `${c.id}: no ok conversion call for ${c.value} ${c.from} to ${c.to} (${c.kind})`;
+		return undefined;
 	},
 };
 
@@ -169,6 +201,9 @@ const triage: Task = {
 			return "a status other than in_progress was set";
 		if (log.some((call) => call.tool === "ticket_add_comment" && call.args.body !== "Triaged"))
 			return "a comment other than Triaged was added";
+		// The tool defaults to a public comment; "internal" is the only other value.
+		if (log.some((call) => call.tool === "ticket_add_comment" && call.args.visibility === "internal"))
+			return "a Triaged comment was internal, not public";
 		const file = json(repo, "triage.json");
 		if (file.why) return file.why;
 		return same(file.value, want) ? undefined : `triage.json is ${JSON.stringify(file.value)}`;
@@ -185,6 +220,9 @@ const availability: Task = {
 		write(repo, "README.md", "Staff tasks.\n");
 	},
 	check(repo) {
+		// The answer needs the calendar or the staff data: a list written with no such call is a guess.
+		if (!readLog(repo).some((call) => call.ok && /^(calendar|staff)_/.test(call.tool)))
+			return "no calendar or staff tool was called";
 		const file = json(repo, "free.json");
 		if (file.why) return file.why;
 		return same(file.value, expected.freeAllDay()) ? undefined : `free.json is ${JSON.stringify(file.value)}`;

@@ -1301,8 +1301,8 @@ fractions of a cent); direct tools got the first task wrong twice (haiku miscoun
 | `--no-codemode` | Run with `--tools -codemode` instead of `--tools +codemode`. |
 | `--mcp-exposure codemode\|direct\|deferred` | Exposure of the tools suite's MCP server. Default `codemode`; `direct` with `--no-codemode`. |
 | `--cli <path>` | Measure another build (a checkout of an older commit), for a before/after comparison. |
-| `--compare <a.json> <b.json>` | Print the change of every metric between two result files, per task and arm and in total. No model is called. |
-| `--selftest` | Offline checks: every task fails on an untouched repository, the tools suite's fixture and checks, the counting and compare functions. |
+| `--compare <a.json> <b.json>` | Print the change of every metric between two result files, per task and arm and in total. A task and arm that only one file has, and a metric a file does not have (an older file), show `n/a`; the total counts only the cells both files have; a warning lists differing suites and cells. No model is called. |
+| `--selftest` | Offline checks: every task fails on an untouched repository, the tools suite's fixture and checks (wrong, shortcut and retried answers, the fixture-access detection), the counting and compare functions. It reads no call log from `$TMPDIR`. |
 | `EVAL_SETTINGS=<json>` | Settings merged into every run's `.pi/settings.json`, such as `{"codemode":{"mode":"only"}}`. |
 
 **Metrics** (counted from the main session's files, so subagent sessions are left out; the relay arm's worker phase is in
@@ -1311,12 +1311,16 @@ the main session):
 | metric | meaning |
 |---|---|
 | `requests` | Requests of the main model in the main session. |
-| `lookup only` | Assistant turns in which a codemode script uses `searchTools`, `describeTool`, `describeNamespace` or `ALL_TOOLS` (the pattern codemode uses for "may call any tool"), or the model calls `tool_search`, and which made no tool call otherwise: no nested call (`details.calls` empty) and no other direct call. |
+| `lookup only` | Assistant turns in which a codemode script uses `searchTools`, `describeTool`, `describeNamespace` or `ALL_TOOLS` (the pattern codemode uses for "may call any tool"; a name in a comment or a string matches too), or the model calls `tool_search`, and which made no tool call otherwise: no nested call (`details.calls` empty) and no other direct call. |
 | `lookup mixed` | The same turns when they also called tools (a non-empty `details.calls`, or another direct call). |
 | `tool errors` | Nested calls of scripts with status `error`. |
-| `script fails` | codemode results that failed as a whole (`isError`, or "Script failed"). `errors total` is the sum of both. |
-| `cache hit` | `cacheRead / (input + cacheRead + cacheWrite)` of the main model's requests. |
-| `tool calls` | Calls by tool name, direct calls and the nested calls of scripts both (the result JSON has the map; the report shows the total and the most called tools). |
+| `script fails` | codemode results that failed as a whole (`isError`, or "Script failed"). A script that awaits a failing nested call without catching it is in both columns. |
+| `errors total` | Failures without that double count: per codemode result, its failed nested calls, or 1 when the script failed with no failed nested call. A script that catches a failed call and then fails on its own counts the call only. |
+| `cache hit` | `cacheRead / (input + cacheRead + cacheWrite)` of the main model's requests. Per run in the result JSON; the report and `--compare` show the mean of the runs and, pooled, the ratio of all the runs' tokens together. |
+| `tool calls` | Calls by tool name: the nested calls of scripts and the direct calls, except `codemode` itself, so that a run with codemode and one with `--no-codemode` that do the same work have the same total (the result JSON has the map; the report shows the total and the most called tools). |
+| `scripts` | The scripts the model wrote: direct `codemode` calls (`codemodeScripts` in the result JSON). |
+
+Limits: a script moved to the background returns early; its later calls and its final failure are not in that result, so they are not counted. Result files from before `codemodeScripts` and `errorsTotal` have no value for them, and `--compare` shows `n/a` for those and for `tool calls`, whose old total included the `codemode` wrapper.
 
 The result JSON also records `settings` (`EVAL_SETTINGS`), `cli`, `gitSha` (of the checkout that holds the CLI; `+dirty` when it has uncommitted changes), `suite`, `codemode`, and `mcpExposure`.
 
@@ -1343,9 +1347,16 @@ tickets, unit conversion, staff), local and deterministic, with look-alike names
 `window` object) and JSON results. The five tasks can be done only by finding and calling some of the tools, one to
 three of them, one at a time or in batches: a restock request for the low items of a warehouse, eight conversions of
 different kinds, booking a meeting from a free slot and a room that fits, triage of the matching tickets (with
-`resolve` and `close` as traps) and the people free all day. The prompts name no tool. The server logs every call to a file
-next to the repository, outside the model's reach; the checks read the files the model wrote and that log. The server
-and the logs hold no real data and need no network.
+`resolve` and `close` as traps) and the people free all day. The prompts name no tool. The server logs every call to
+`mcp-calls.jsonl` in the run directory, next to the repository (not inside it); the checks read the files the model wrote
+and that log. The checks look at the calls, not only at the files: the eight conversions need each of the eight in an ok
+call (a single `convert_*` call or an item of `convert_batch`), the restock needs one request that was not cancelled
+(a wrong request that the model cancelled is ignored), the triage needs a public comment, and the free-all-day list needs
+a calendar or staff call. The log, the run's `mcp.json` and the fixture source are not hidden: a model with a shell
+(`--approve`) can read the run directory's parent. The run counts a session that names `mcp-calls.jsonl`, `mcp.json`,
+`tool-fixture.ts` or `tool-server.ts` in a tool call, or shows them in the result of a tool that is not an MCP tool, as
+invalid: `pass` is false, `why` says so, and the row has `fixtureLeak: true`. A model that lists `..` without naming
+them is not seen. The server and the logs hold no real data and need no network.
 
 ### Stress test
 

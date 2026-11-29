@@ -13,6 +13,9 @@ const DISCOVERY_GLOBALS = new RegExp(DISCOVERY_GLOBALS_SOURCE);
 /** The direct tool that looks tools up. A turn that calls it counts as a lookup turn. */
 const TOOL_SEARCH = "tool_search";
 
+/** The wrapper tool of scripts: counted in `codemodeScripts`, not in `toolCalls`. */
+const CODEMODE = "codemode";
+
 export interface SessionStats {
 	/** Assistant turns that looked tools up and called no tool otherwise (no nested call, no other direct call). */
 	lookupOnlyTurns: number;
@@ -22,7 +25,15 @@ export interface SessionStats {
 	toolErrors: number;
 	/** codemode results that reported the script as failed as a whole. */
 	scriptFailures: number;
-	/** Calls by tool name: every direct call (`codemode` included) and every nested call of a script. */
+	/**
+	 * Failures with a failed script that only repeats a failed nested call counted once: per codemode result, its failed
+	 * nested calls, or 1 when the script failed with no failed nested call (a throw, a syntax error). A script that
+	 * catches a failed call and then fails on its own counts the call only.
+	 */
+	errorsTotal: number;
+	/** Direct `codemode` calls: the scripts the model wrote. Not in `toolCalls`, so that runs with and without codemode compare. */
+	codemodeScripts: number;
+	/** Calls by tool name: every direct call except `codemode`, and every nested call of a script. */
 	toolCalls: Record<string, number>;
 }
 
@@ -31,6 +42,8 @@ export const noStats = (): SessionStats => ({
 	lookupMixedTurns: 0,
 	toolErrors: 0,
 	scriptFailures: 0,
+	errorsTotal: 0,
+	codemodeScripts: 0,
 	toolCalls: {},
 });
 
@@ -39,13 +52,11 @@ export function addStats(into: SessionStats, from: SessionStats): void {
 	into.lookupMixedTurns += from.lookupMixedTurns;
 	into.toolErrors += from.toolErrors;
 	into.scriptFailures += from.scriptFailures;
+	into.errorsTotal += from.errorsTotal;
+	into.codemodeScripts += from.codemodeScripts;
 	for (const [name, count] of Object.entries(from.toolCalls))
 		into.toolCalls[name] = (into.toolCalls[name] ?? 0) + count;
 }
-
-/** The two failure kinds together. */
-export const toolErrorsTotal = (stats: Pick<SessionStats, "toolErrors" | "scriptFailures">) =>
-	stats.toolErrors + stats.scriptFailures;
 
 /** Share of the prompt tokens that were read from the cache. 0 without requests. */
 export function cacheHitRate(usage: { input: number; cacheRead: number; cacheWrite: number }): number {
@@ -58,6 +69,7 @@ interface SessionLine {
 	message?: {
 		role?: string;
 		toolCallId?: string;
+		toolName?: string;
 		isError?: boolean;
 		content?: unknown;
 		details?: { calls?: { name?: string; status?: string }[] };
@@ -78,7 +90,9 @@ const textOf = (content: unknown) =>
 			: "";
 
 /**
- * Count from the text of one session file. A turn is one assistant message with its tool calls; the results of its
+ * Count from the text of one session file. Limits: the lookup pattern also matches a name in a comment or a string
+ * (`// no need for searchTools` counts); a script moved to the background returns early, and its later calls and its
+ * final failure are not in that result, so they are not counted. A turn is one assistant message with its tool calls; the results of its
  * codemode calls are found by tool call id. Lookup turns: a codemode script that names a discovery global, or a direct
  * `tool_search` call. Such a turn is mixed when its scripts made nested calls or it called another tool directly, else
  * only.
@@ -108,7 +122,8 @@ export function sessionStats(text: string): SessionStats {
 				if (part.type !== "toolCall" || !part.name) continue;
 				const code = part.arguments?.code;
 				calls.push({ id: part.id ?? "", name: part.name, code: typeof code === "string" ? code : undefined });
-				stats.toolCalls[part.name] = (stats.toolCalls[part.name] ?? 0) + 1;
+				if (part.name === CODEMODE) stats.codemodeScripts++;
+				else stats.toolCalls[part.name] = (stats.toolCalls[part.name] ?? 0) + 1;
 			}
 			if (calls.length > 0) turns.push(calls);
 		} else if (message.role === "toolResult" && message.toolCallId) results.set(message.toolCallId, message);
@@ -118,18 +133,22 @@ export function sessionStats(text: string): SessionStats {
 		let worked = false;
 		for (const call of calls) {
 			if (call.name === TOOL_SEARCH) lookup = true;
-			else if (call.name !== "codemode") worked = true;
-			if (call.name !== "codemode") continue;
+			else if (call.name !== CODEMODE) worked = true;
+			if (call.name !== CODEMODE) continue;
 			if (call.code !== undefined && DISCOVERY_GLOBALS.test(call.code)) lookup = true;
 			const result = results.get(call.id);
 			const nested = result?.details?.calls ?? [];
 			if (nested.length > 0) worked = true;
+			let nestedErrors = 0;
 			for (const nestedCall of nested) {
 				if (!nestedCall.name) continue;
 				stats.toolCalls[nestedCall.name] = (stats.toolCalls[nestedCall.name] ?? 0) + 1;
-				if (nestedCall.status === "error") stats.toolErrors++;
+				if (nestedCall.status === "error") nestedErrors++;
 			}
-			if (result && (result.isError || textOf(result.content).startsWith("Script failed"))) stats.scriptFailures++;
+			stats.toolErrors += nestedErrors;
+			const failed = result && (result.isError || textOf(result.content).startsWith("Script failed"));
+			if (failed) stats.scriptFailures++;
+			stats.errorsTotal += nestedErrors > 0 ? nestedErrors : failed ? 1 : 0;
 		}
 		if (lookup) {
 			if (worked) stats.lookupMixedTurns++;
@@ -141,24 +160,56 @@ export function sessionStats(text: string): SessionStats {
 
 export const sessionStatsOfFile = (file: string): SessionStats => sessionStats(readFileSync(file, "utf8"));
 
+/**
+ * Whether the model touched any of `markers` (paths or file names): in the arguments of a tool call (a read, a write,
+ * a shell command, a script's code) or in the result of a tool that is not an MCP tool (a listing, a file's text).
+ * The results of the fixture's own tools are not searched. Used for the call log and the fixture source of the tools suite.
+ */
+export function touchesAny(text: string, markers: string[]): string | undefined {
+	for (const line of text.split("\n")) {
+		if (!line) continue;
+		let entry: SessionLine;
+		try {
+			entry = JSON.parse(line);
+		} catch {
+			continue;
+		}
+		const message = entry.message;
+		if (entry.type !== "message" || !message) continue;
+		let haystack = "";
+		if (message.role === "assistant" && Array.isArray(message.content))
+			haystack = (message.content as { type?: string; arguments?: unknown }[])
+				.filter((part) => part.type === "toolCall")
+				.map((part) => JSON.stringify(part.arguments ?? {}))
+				.join("\n");
+		else if (message.role === "toolResult" && !(message.toolName ?? "").startsWith("mcp__"))
+			haystack = textOf(message.content);
+		const found = markers.find((marker) => haystack.includes(marker));
+		if (found) return found;
+	}
+	return undefined;
+}
+
 // ---------------------------------------------------------------------------------------------- compare
 
-/** The fields of a result row that the comparison reads. */
+/** The fields of a result row that the comparison reads. Fields added after the first version may be missing in old files. */
 export interface ResultRow {
 	task: string;
 	arm: string;
 	pass: boolean;
 	ms: number;
 	cost: number;
-	requests: number;
-	cacheHitRate: number;
-	lookupOnlyTurns: number;
-	lookupMixedTurns: number;
-	toolErrors: number;
-	scriptFailures: number;
-	peakContext: number;
-	toolCalls: Record<string, number>;
-	main: Record<string, { input: number; cacheRead: number; cacheWrite: number; output: number }>;
+	requests?: number;
+	cacheHitRate?: number;
+	lookupOnlyTurns?: number;
+	lookupMixedTurns?: number;
+	toolErrors?: number;
+	scriptFailures?: number;
+	errorsTotal?: number;
+	codemodeScripts?: number;
+	peakContext?: number;
+	toolCalls?: Record<string, number>;
+	main?: Record<string, { input: number; cacheRead: number; cacheWrite: number; output: number }>;
 }
 
 export interface ResultFile {
@@ -181,69 +232,138 @@ export const COMPARED = [
 	["toolErrors", "tool errors"],
 	["scriptFailures", "script fails"],
 	["errorsTotal", "errors total"],
-	["cacheHitRate", "cache hit"],
+	["cacheHitRate", "cache hit (mean of runs)"],
+	["cacheHitPooled", "cache hit (pooled)"],
 	["calls", "tool calls"],
+	["codemodeScripts", "codemode scripts"],
 	["peakContext", "peak ctx"],
 ] as const;
 export type Metric = (typeof COMPARED)[number][0];
 
-const mean = (values: number[]) => (values.length ? values.reduce((a, b) => a + b, 0) / values.length : 0);
+/** A metric of a cell; undefined when the rows have no such field (a result file from before it was counted). */
+export type Metrics = Record<Metric, number | undefined>;
 
-/** Mean of every compared metric over some rows (runs of a cell, or all rows of a task). */
-export function meanMetrics(rows: ResultRow[]): Record<Metric, number> {
-	const of = (pick: (row: ResultRow) => number) => mean(rows.map(pick));
+/** Mean of the values; undefined when any row lacks the value, so that old and new rows are never mixed. */
+const mean = (values: (number | undefined)[]) =>
+	values.length === 0 || values.some((value) => value === undefined)
+		? undefined
+		: (values as number[]).reduce((a, b) => a + b, 0) / values.length;
+
+/** Cache hit over all the tokens of the rows' main model together; `model` is the file's main model, else all models. */
+function pooledCacheHit(rows: ResultRow[], model: string | undefined): number | undefined {
+	const total = { input: 0, cacheRead: 0, cacheWrite: 0 };
+	for (const row of rows) {
+		if (!row.main) return undefined;
+		for (const [name, usage] of Object.entries(row.main)) {
+			if (model !== undefined && name !== model) continue;
+			total.input += usage.input;
+			total.cacheRead += usage.cacheRead;
+			total.cacheWrite += usage.cacheWrite;
+		}
+	}
+	return total.input + total.cacheRead + total.cacheWrite === 0 ? undefined : cacheHitRate(total);
+}
+
+/**
+ * Mean of every compared metric over some rows (runs of a cell, or all rows of a task). `tool calls` is missing for a
+ * row from before `codemodeScripts` was counted: it included the `codemode` wrapper and is not comparable.
+ */
+export function meanMetrics(rows: ResultRow[], model?: string): Metrics {
+	const of = (pick: (row: ResultRow) => number | undefined) => mean(rows.map(pick));
 	return {
 		pass: of((row) => (row.pass ? 1 : 0)),
 		cost: of((row) => row.cost),
 		seconds: of((row) => row.ms / 1000),
-		requests: of((row) => row.requests ?? 0),
-		lookupOnlyTurns: of((row) => row.lookupOnlyTurns ?? 0),
-		lookupMixedTurns: of((row) => row.lookupMixedTurns ?? 0),
-		toolErrors: of((row) => row.toolErrors ?? 0),
-		scriptFailures: of((row) => row.scriptFailures ?? 0),
-		errorsTotal: of((row) => (row.toolErrors ?? 0) + (row.scriptFailures ?? 0)),
-		cacheHitRate: of((row) => row.cacheHitRate ?? 0),
-		calls: of((row) => Object.values(row.toolCalls ?? {}).reduce((a, b) => a + b, 0)),
-		peakContext: of((row) => row.peakContext ?? 0),
+		requests: of((row) => row.requests),
+		lookupOnlyTurns: of((row) => row.lookupOnlyTurns),
+		lookupMixedTurns: of((row) => row.lookupMixedTurns),
+		toolErrors: of((row) => row.toolErrors),
+		scriptFailures: of((row) => row.scriptFailures),
+		errorsTotal: of((row) => row.errorsTotal),
+		cacheHitRate: of((row) => row.cacheHitRate),
+		cacheHitPooled: pooledCacheHit(rows, model),
+		calls: of((row) =>
+			row.toolCalls && row.codemodeScripts !== undefined
+				? Object.values(row.toolCalls).reduce((a, b) => a + b, 0)
+				: undefined,
+		),
+		codemodeScripts: of((row) => row.codemodeScripts),
+		peakContext: of((row) => row.peakContext),
 	};
 }
 
 export interface Comparison {
-	/** Task and arm, or `total` for all rows. */
+	/** Task and arm, or `total` for the rows of the cells that both files have. */
 	label: string;
-	a: Record<Metric, number>;
-	b: Record<Metric, number>;
-	/** b minus a. */
-	delta: Record<Metric, number>;
-	/** The change in percent of a; undefined when a is 0. */
-	percent: Record<Metric, number | undefined>;
+	/** The cell is in only one of the files; its numbers are not compared and not in the total. */
+	only?: "a" | "b";
+	a: Metrics;
+	b: Metrics;
+	/** b minus a; undefined when either side is missing. */
+	delta: Metrics;
+	/** The change in percent of a; undefined when a is 0 or either side is missing. */
+	percent: Metrics;
+}
+
+const cellKey = (row: ResultRow) => `${row.task} / ${row.arm}`;
+
+/** What makes two result files not comparable: another suite, or cells that only one of them has. */
+export function compareWarnings(a: ResultFile, b: ResultFile): string[] {
+	const warnings: string[] = [];
+	if (a.suite !== b.suite) warnings.push(`the suites differ: a ${a.suite ?? "?"}, b ${b.suite ?? "?"}`);
+	const inA = new Set(a.rows.map(cellKey));
+	const inB = new Set(b.rows.map(cellKey));
+	const onlyA = [...inA].filter((key) => !inB.has(key));
+	const onlyB = [...inB].filter((key) => !inA.has(key));
+	if (onlyA.length > 0) warnings.push(`only in a (n/a, not in the total): ${onlyA.join("; ")}`);
+	if (onlyB.length > 0) warnings.push(`only in b (n/a, not in the total): ${onlyB.join("; ")}`);
+	return warnings;
 }
 
 export function compareResults(a: ResultFile, b: ResultFile): Comparison[] {
-	const keys = new Set<string>();
-	for (const row of [...a.rows, ...b.rows]) keys.add(`${row.task} / ${row.arm}`);
-	const cells = [...keys].map((key) => ({
-		label: key,
-		a: a.rows.filter((row) => `${row.task} / ${row.arm}` === key),
-		b: b.rows.filter((row) => `${row.task} / ${row.arm}` === key),
-	}));
-	cells.push({ label: "total", a: a.rows, b: b.rows });
-	return cells.map((cell) => {
-		const ma = meanMetrics(cell.a);
-		const mb = meanMetrics(cell.b);
-		const metrics = COMPARED.map(([metric]) => metric);
-		const delta = {} as Record<Metric, number>;
-		const percent = {} as Record<Metric, number | undefined>;
+	const keys = [...new Set([...a.rows, ...b.rows].map(cellKey))];
+	const metrics = COMPARED.map(([metric]) => metric);
+	const none = () => Object.fromEntries(metrics.map((metric) => [metric, undefined])) as Metrics;
+	const comparisons: Comparison[] = [];
+	const compareRows = (label: string, rowsA: ResultRow[], rowsB: ResultRow[]): Comparison => {
+		const only = rowsA.length === 0 ? "b" : rowsB.length === 0 ? "a" : undefined;
+		const ma = only ? none() : meanMetrics(rowsA, a.main);
+		const mb = only ? none() : meanMetrics(rowsB, b.main);
+		const delta = none();
+		const percent = none();
 		for (const metric of metrics) {
-			delta[metric] = mb[metric] - ma[metric];
-			percent[metric] = ma[metric] === 0 ? undefined : (delta[metric] / ma[metric]) * 100;
+			const [x, y] = [ma[metric], mb[metric]];
+			if (x === undefined || y === undefined) continue;
+			delta[metric] = y - x;
+			percent[metric] = x === 0 ? undefined : ((y - x) / x) * 100;
 		}
-		return { label: cell.label, a: ma, b: mb, delta, percent };
-	});
+		return { label, ...(only ? { only } : {}), a: ma, b: mb, delta, percent };
+	};
+	const common: string[] = [];
+	for (const key of keys) {
+		const rowsA = a.rows.filter((row) => cellKey(row) === key);
+		const rowsB = b.rows.filter((row) => cellKey(row) === key);
+		if (rowsA.length > 0 && rowsB.length > 0) common.push(key);
+		comparisons.push(compareRows(key, rowsA, rowsB));
+	}
+	comparisons.push(
+		compareRows(
+			"total",
+			a.rows.filter((row) => common.includes(cellKey(row))),
+			b.rows.filter((row) => common.includes(cellKey(row))),
+		),
+	);
+	return comparisons;
 }
 
-const num = (value: number) =>
-	Math.abs(value) >= 100 ? value.toFixed(0) : Math.abs(value) >= 1 ? value.toFixed(2) : value.toFixed(4);
+const num = (value: number | undefined) =>
+	value === undefined
+		? "n/a"
+		: Math.abs(value) >= 100
+			? value.toFixed(0)
+			: Math.abs(value) >= 1
+				? value.toFixed(2)
+				: value.toFixed(4);
 
 /** The comparison as text: per task and arm a line per metric; `total` first. */
 export function formatComparison(comparisons: Comparison[]): string {
@@ -253,15 +373,15 @@ export function formatComparison(comparisons: Comparison[]): string {
 		...comparisons.filter((c) => c.label !== "total"),
 	];
 	for (const comparison of ordered) {
-		lines.push(`\n${comparison.label}`);
+		lines.push(`\n${comparison.label}${comparison.only ? `  (only in ${comparison.only}: n/a)` : ""}`);
 		const table = [["metric", "a", "b", "delta", "delta %"]];
 		for (const [metric, title] of COMPARED) {
-			const percent = comparison.percent[metric];
+			const [delta, percent] = [comparison.delta[metric], comparison.percent[metric]];
 			table.push([
 				title,
 				num(comparison.a[metric]),
 				num(comparison.b[metric]),
-				`${comparison.delta[metric] >= 0 ? "+" : ""}${num(comparison.delta[metric])}`,
+				delta === undefined ? "n/a" : `${delta >= 0 ? "+" : ""}${num(delta)}`,
 				percent === undefined ? "n/a" : `${percent >= 0 ? "+" : ""}${percent.toFixed(1)}%`,
 			]);
 		}
