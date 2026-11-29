@@ -2,7 +2,6 @@
  * List available models with optional fuzzy search
  */
 
-import chalk from "chalk";
 import type { Api, Model } from "xpi-ai";
 import { fuzzyFilter } from "xpi-tui";
 import { formatNoModelsAvailableMessage } from "../core/auth-guidance.ts";
@@ -31,11 +30,6 @@ export async function listModels(
 	searchPattern?: string,
 	signal?: AbortSignal,
 ): Promise<void> {
-	const loadError = modelRuntime.getError();
-	if (loadError) {
-		console.error(chalk.yellow(`Warning: errors loading models.json:\n${loadError}`));
-	}
-
 	const models = [...(await modelRuntime.getAvailable(undefined, { signal }))];
 
 	if (models.length === 0) {

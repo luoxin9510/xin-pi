@@ -250,7 +250,8 @@ function sessionSelector(h: XpiHost, o: Parameters<NonNullable<AgentViewOptions[
 		await remove?.(path);
 	};
 	return {
-		render: (width: number) => selector.render(width),
+		// Components return a readonly, possibly cached array; the hub's overlays take a mutable one.
+		render: (width: number) => [...selector.render(width)],
 		handleInput: (data: string) => selector.handleInput(data),
 		get focused() {
 			return selector.focused;

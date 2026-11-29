@@ -80,8 +80,8 @@ const BUDGETS = {
 		},
 		// The daemon never reaches the host (nor node-pty through it).
 		// The hub (`/agents`, `xpi roost hub`): xpi-tui and the client; never the daemon, the host or the command line.
-		// 82: lib/restart.ts, which the hub's `/restart` runs.
-		"./hub": { maxFiles: 82, forbid: ["roost/src/daemon/", "roost/src/host/", "roost/src/cli.ts"] },
+		// 82: lib/restart.ts, which the hub's `/restart` runs. 83: xpi-tui's program-resume.ts (OSC 7577, upstream pi 1.7.0).
+		"./hub": { maxFiles: 83, forbid: ["roost/src/daemon/", "roost/src/host/", "roost/src/cli.ts"] },
 		"./daemon": { maxFiles: 30, forbid: ["roost/src/host/", "roost/src/cli.ts"] },
 		"./host": { maxFiles: 25, forbid: ["roost/src/daemon/", "roost/src/cli.ts"] },
 	},

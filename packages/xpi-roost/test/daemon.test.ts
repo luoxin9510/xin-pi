@@ -1587,7 +1587,7 @@ describe("spec 02: a session that waits lets go of its process", () => {
 	// a failed case shows what the daemon did (timing on a slow runner)
 	afterEach((ctx) => {
 		if (ctx.task.result?.state === "fail")
-			console.log("DAEMONLOG\n" + readFileSync(join(home, "daemon.log"), "utf8").split("\n").slice(-40).join("\n"));
+			console.log(`DAEMONLOG\n${readFileSync(join(home, "daemon.log"), "utf8").split("\n").slice(-40).join("\n")}`);
 	});
 	const waiting = (wake: { at: number; next: number; every?: number; reason: string }) => ({
 		state: "working" as const,
