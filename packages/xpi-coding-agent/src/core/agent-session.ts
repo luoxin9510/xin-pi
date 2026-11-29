@@ -1907,7 +1907,7 @@ export class AgentSession {
 	 * The active tools are a set: tools that stay active keep their current order and newly active
 	 * ones are appended, so reordering the same names does not change the prompt (#11495).
 	 */
-	private _applyToolLoadout(toolNames: string[]): AgentTool[] {
+	private _applyToolLoadout(toolNames: string[], beforeRequest = false): AgentTool[] {
 		const requested = new Set(toolNames);
 		const kept = this.getActiveToolNames().filter((name) => requested.has(name));
 		const tools = [...new Set([...kept, ...requested])].flatMap((name) => {
@@ -1929,6 +1929,16 @@ export class AgentSession {
 				isListed: (name) => this._toolDefinitions.get(name)?.definition.listed !== false,
 				getNamespace: (name) => this._toolDefinitions.get(name)?.definition.namespace,
 				getPromptGuidelines: (name) => this._toolPromptGuidelines.get(name) ?? [],
+				beforeRequest,
+				recorded: new Map(
+					getCurrentTools(
+						this.sessionManager
+							.getBranch()
+							.flatMap((entry) =>
+								entry.type === "message" && entry.message.role === "system" ? [entry.message] : [],
+							),
+					).map((tool) => [tool.name, tool.description] as const),
+				),
 			};
 			const descriptions = new Map<string, string>();
 			for (const { definition, sourceInfo } of hooks) {
@@ -2082,8 +2092,9 @@ export class AgentSession {
 	private _preparePromptAndToolLoadout(
 		options: NormalizedBuildSystemPromptOptions,
 		messages: AgentMessage[] = this.agent.state.messages,
+		beforeRequest = false,
 	): SystemMessage | undefined {
-		options.selectedTools = this._applyToolLoadout(options.selectedTools).map((tool) => tool.name);
+		options.selectedTools = this._applyToolLoadout(options.selectedTools, beforeRequest).map((tool) => tool.name);
 		// The tool list and rules must match the declarations the request carries.
 		options.hiddenTools = [...this._hiddenDeclarations];
 		const current = getCurrentSystemMessage(messages);
@@ -2512,7 +2523,7 @@ export class AgentSession {
 				timestamp: Date.now(),
 			});
 		}
-		const updateMessage = this._preparePromptAndToolLoadout(result.systemPromptOptions);
+		const updateMessage = this._preparePromptAndToolLoadout(result.systemPromptOptions, undefined, true);
 		this._runSystemPromptOptions = result.systemPromptOptions;
 		if (updateMessage) messages.unshift(updateMessage);
 		return messages;

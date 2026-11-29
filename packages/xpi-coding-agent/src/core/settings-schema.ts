@@ -191,15 +191,31 @@ const CodemodeSettingsSchema = Type.Object({
 	mode: Type.Optional(
 		codemodeMode({
 			description:
-				'How codemode presents tools. "on" keeps direct tools declared and annotates tools callable from scripts; codemode lists only tools without direct exposure. "only" lists every script-callable tool in codemode and does not declare active direct tools.',
+				'How codemode presents tools. "only" (default) declares the core tools in the codemode description, gives every other namespace one line there, and does not declare active direct tools. "on" keeps direct tools declared and annotates tools callable from scripts; codemode lists only tools without direct exposure. Applies to new sessions.',
 			default: SETTINGS_DEFAULTS.codemode.mode,
+		}),
+	),
+	coreTools: Type.Optional(
+		Type.Array(Type.String(), {
+			description:
+				'Tools whose full declarations the codemode description carries (in "only" mode). Exact names; names that are not registered are skipped. Applies to new sessions.',
+			default: [...SETTINGS_DEFAULTS.codemode.coreTools],
 		}),
 	),
 	inlineBudget: Type.Optional(
 		Type.Number({
 			minimum: 0,
-			description: "Estimated tokens available for inline codemode tool declarations.",
+			description:
+				"Estimated tokens available for the core tool declarations in the codemode description (cheapest first when they do not fit).",
 			default: SETTINGS_DEFAULTS.codemode.inlineBudget,
+		}),
+	),
+	indexBudget: Type.Optional(
+		Type.Number({
+			minimum: 0,
+			description:
+				"Estimated tokens available for the one-line namespace entries of the codemode description. 0 lists none, only how many can be looked up.",
+			default: SETTINGS_DEFAULTS.codemode.indexBudget,
 		}),
 	),
 });

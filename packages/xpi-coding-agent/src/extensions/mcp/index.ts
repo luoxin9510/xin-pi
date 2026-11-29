@@ -187,9 +187,16 @@ export interface McpServerListing {
 /**
  * The `mcp_servers` section: every enabled server with codemode or deferred tools, with how its
  * tools are reached and a one-line summary. The model learns of the servers from it, since neither
- * codemode nor tool_search lists them. Undefined when there are no such servers.
+ * codemode nor tool_search lists them. Undefined when there are no such servers, and while the session
+ * reaches them through the codemode description (`reachedByCodemode`).
  */
-export function renderServersSection(servers: readonly McpServerListing[]): string | undefined {
+export function renderServersSection(
+	servers: readonly McpServerListing[],
+	reachedByCodemode = false,
+): string | undefined {
+	// The codemode description lists every server whose tools scripts can call, so the section would only repeat it
+	// and change during the session (decisions 3 and 26).
+	if (reachedByCodemode) return undefined;
 	const listed = servers
 		.filter((server) => isEnabled(server) && hasIndirectTools(server.entry))
 		.sort((a, b) => a.entry.name.localeCompare(b.entry.name));
@@ -302,6 +309,8 @@ export function createMcpExtension(options: McpExtensionOptions = {}): Extension
 		let pending: Promise<unknown> | undefined;
 		/** Whether a prompt already waited for the startup connections since the session started. */
 		let waitedForStartup = false;
+		/** Whether the codemode tool was active at the first run of the session: the `mcp_servers` section is empty if so. */
+		let reachedByCodemode: boolean | undefined;
 		const startupWaitMs = options.startupWaitMs ?? DEFAULT_STARTUP_WAIT_MS;
 		/** Working directory of the session, for stdio servers. */
 		let sessionCwd = process.cwd();
@@ -340,6 +349,24 @@ export function createMcpExtension(options: McpExtensionOptions = {}): Extension
 		const listeners = new Set<() => void>();
 		const emitChange = () => {
 			for (const listener of listeners) listener();
+			// The codemode description shows a server that has no tools yet as `(connecting)`.
+			pi.events.emit(
+				"mcp:pending-namespaces",
+				servers.flatMap((server) =>
+					isEnabled(server) &&
+					hasIndirectTools(server.entry) &&
+					(!server.connection || server.connection.state === "connecting")
+						? [
+								{
+									name: mcpNamespace(server.entry.name),
+									...(server.entry.config.description?.trim()
+										? { description: server.entry.config.description.trim() }
+										: {}),
+								},
+							]
+						: [],
+				),
+			);
 		};
 		const subscribe = (listener: () => void) => {
 			listeners.add(listener);
@@ -1139,6 +1166,7 @@ export function createMcpExtension(options: McpExtensionOptions = {}): Extension
 			autoEnableCodemode = loaded.autoEnableCodemode ?? true;
 			warnedUnreachable = false;
 			waitedForStartup = false;
+			reachedByCodemode = undefined;
 			sessionCwd = ctx.cwd;
 			modelRegistry = ctx.modelRegistry;
 			session = new AbortController();
@@ -1199,7 +1227,9 @@ export function createMcpExtension(options: McpExtensionOptions = {}): Extension
 		pi.on("before_agent_start", async (event, ctx) => {
 			await waitForDirectServers(ctx);
 			const { sections } = event.systemPromptOptions;
-			const section = renderServersSection(servers);
+			// Read once: the section appearing or vanishing mid-session would rewrite the cached prefix.
+			reachedByCodemode ??= pi.getActiveTools().includes("codemode");
+			const section = renderServersSection(servers, reachedByCodemode);
 			if (section) sections[MCP_SERVERS_SECTION] = section;
 			else delete sections[MCP_SERVERS_SECTION];
 		});

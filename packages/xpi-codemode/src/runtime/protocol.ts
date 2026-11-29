@@ -29,7 +29,16 @@ export function isCodemodeExit(value: unknown): boolean {
 export interface VmStartData {
 	code: string;
 	/** `jsName` is the identifier the script uses; `description` is listed in `ALL_TOOLS`. */
-	tools: { name: string; jsName: string; description: string; unlisted?: boolean }[];
+	tools: {
+		name: string;
+		jsName: string;
+		description: string;
+		unlisted?: boolean;
+		/** Identifier of the tool's namespace. */
+		namespace?: string;
+		/** `<jsName>(args: T): Promise<R>;`, shown by a "does not exist" error that names the tool as a close match. */
+		signature?: string;
+	}[];
 	globals: { name: string; spread: boolean }[];
 	memoryLimitBytes: number | undefined;
 	/** Snapshot for `load()`: key to JSON text. */

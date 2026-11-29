@@ -127,7 +127,10 @@ describe("AgentSession codemode tool", () => {
 		while (harnesses.length > 0) harnesses.pop()?.cleanup();
 	});
 
-	async function setup(extensionFactories?: HarnessOptions["extensionFactories"]) {
+	async function setup(
+		extensionFactories?: HarnessOptions["extensionFactories"],
+		settings?: HarnessOptions["settings"],
+	) {
 		// Registered by an extension so they run with the session's tool context, next to the built-in codemode.
 		const registerTools = (pi: ExtensionAPI) => {
 			for (const tool of [echoTool as AgentTool, statsTool, screenshotTool]) {
@@ -136,6 +139,7 @@ describe("AgentSession codemode tool", () => {
 		};
 		const harness = await createHarness({
 			initialActiveToolNames: ["codemode"],
+			...(settings ? { settings } : {}),
 			extensionFactories: [createCodemodeExtension(), registerTools, ...(extensionFactories ?? [])],
 		});
 		harnesses.push(harness);
@@ -143,7 +147,8 @@ describe("AgentSession codemode tool", () => {
 	}
 
 	it("presents callable tools per codemode.mode", async () => {
-		const harness = await setup();
+		// The description is frozen at the first request, so each mode gets its own session.
+		let harness = await setup(undefined, { codemode: { mode: "on" } });
 		const description = (name: string) =>
 			harness.session.agent.state.tools.find((tool) => tool.name === name)?.description ?? "";
 		const requestTools: string[][] = [];
@@ -164,12 +169,16 @@ describe("AgentSession codemode tool", () => {
 		expect(requestTools[0]).toEqual(expect.arrayContaining(["read", "echo", "codemode"]));
 		expect(requestPrompts[0]).toContain("\n- read: ");
 
-		// only: codemode lists echo, which stays active but is left out of requests.
-		harness.settingsManager.applyOverrides({ codemode: { mode: "only" } });
+		// only (the default): codemode declares the core tools and lists echo in one line; echo stays active but is
+		// left out of requests.
+		harness = await setup();
+		const descriptionOnly = (name: string) =>
+			harness.session.agent.state.tools.find((tool) => tool.name === name)?.description ?? "";
 		harness.session.setActiveToolsByName(["read", "echo", "codemode"]);
-		expect(description("echo")).not.toContain("Codemode: `tools.echo");
-		expect(description("codemode")).toContain("### `echo`");
-		expect(description("codemode")).not.toContain("### `stats`");
+		expect(descriptionOnly("echo")).not.toContain("Codemode: `tools.echo");
+		expect(descriptionOnly("codemode")).toContain("### `read`");
+		expect(descriptionOnly("codemode")).toContain("- echo: Echo text back (1 tool)");
+		expect(descriptionOnly("codemode")).not.toContain("### `echo`");
 		harness.setResponses([record]);
 		await harness.session.prompt("only");
 		expect(requestTools[1]).toContain("codemode");
@@ -181,11 +190,11 @@ describe("AgentSession codemode tool", () => {
 		expect(harness.session.systemPrompt).not.toContain("\n- read: ");
 		// Hidden tools' guidelines move from the rules to their codemode sections (#10343).
 		expect(requestPrompts[1]).not.toContain("Use read to examine files");
-		expect(description("codemode")).toContain("- Use read to examine files instead of cat or sed.");
+		expect(descriptionOnly("codemode")).toContain("- Use read to examine files instead of cat or sed.");
 
 		// Without codemode, tools keep their plain descriptions.
 		harness.session.setActiveToolsByName(["echo"]);
-		expect(description("echo")).toBe("Echo text back.\n\nSecond paragraph.");
+		expect(descriptionOnly("echo")).toBe("Echo text back.\n\nSecond paragraph.");
 	});
 
 	// #11501
@@ -214,11 +223,14 @@ describe("AgentSession codemode tool", () => {
 		);
 		const entries = outputTool("entries", Type.Array(Type.Object({ id: Type.String(), size: Type.Integer() })));
 		const count = outputTool("count", Type.Number());
-		const harness = await setup([
-			(pi: ExtensionAPI) => {
-				for (const tool of [process, entries, count]) pi.registerTool(createToolDefinitionFromAgentTool(tool));
-			},
-		]);
+		const harness = await setup(
+			[
+				(pi: ExtensionAPI) => {
+					for (const tool of [process, entries, count]) pi.registerTool(createToolDefinitionFromAgentTool(tool));
+				},
+			],
+			{ codemode: { mode: "on" } },
+		);
 		harness.session.setActiveToolsByName(["process", "entries", "count", "codemode"]);
 		const description = (name: string) =>
 			harness.session.agent.state.tools.find((tool) => tool.name === name)?.description ?? "";
@@ -259,11 +271,14 @@ describe("AgentSession codemode tool", () => {
 				Failed: { type: "object", properties: { error: { type: "string" } }, required: ["error"] },
 			},
 		});
-		const harness = await setup([
-			(pi: ExtensionAPI) => {
-				for (const tool of [report, result]) pi.registerTool(createToolDefinitionFromAgentTool(tool));
-			},
-		]);
+		const harness = await setup(
+			[
+				(pi: ExtensionAPI) => {
+					for (const tool of [report, result]) pi.registerTool(createToolDefinitionFromAgentTool(tool));
+				},
+			],
+			{ codemode: { mode: "on" } },
+		);
 		harness.session.setActiveToolsByName(["report", "result", "codemode"]);
 		const description = (name: string) =>
 			harness.session.agent.state.tools.find((tool) => tool.name === name)?.description ?? "";

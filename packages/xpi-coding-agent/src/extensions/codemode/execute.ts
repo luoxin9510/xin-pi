@@ -28,6 +28,7 @@ import {
 	renderToolSample,
 	toCodemodeIdentifier,
 } from "xpi-codemode";
+import { renderToolSignature } from "xpi-codemode/declarations";
 import { getCodemodeWorkerSpecifier, getQuickJSWasmPath } from "../../config.ts";
 import type { ExtensionToolContext, ToolNamespace } from "../../core/extensions/types.ts";
 import type { SessionEntry } from "../../core/session-manager.ts";
@@ -46,6 +47,7 @@ import {
 	codemodeScripts,
 } from "./scripts.ts";
 import {
+	buildIndexEntries,
 	CODEMODE_DOCS_PATH,
 	CODEMODE_STORE_ENTRY_TYPE,
 	type CodemodeModelRuntime,
@@ -54,7 +56,9 @@ import {
 	type CodemodeToolDetails,
 	type CodemodeToolInput,
 	type CodemodeToolOptions,
+	DEFAULT_CODEMODE_CORE_TOOLS,
 	getCodemodeCallableTools,
+	renderIndexLine,
 	toCodemodeDeclaration,
 } from "./tool.ts";
 
@@ -143,6 +147,30 @@ function textOf(result: AgentToolResult<unknown>): string {
 		.filter((block): block is TextContent => block.type === "text")
 		.map((block) => block.text)
 		.join("\n");
+}
+
+/** The error text of an argument that does not match the tool's schema: the two prefixes of `validateToolArguments`. */
+const ARGUMENT_ERROR = /^(Validation failed for tool|Invalid arguments for tool)/;
+
+/**
+ * A nested call whose arguments were rejected carries the tool's signature in its error, so the script can
+ * correct them (decision 24: only here, never in the agent loop). A blocked call, another failure, and a call
+ * that succeeded pass through unchanged.
+ */
+function withSignature(
+	outcome: AgentToolCallOutcome,
+	tool: AgentTool<any>,
+	guidelines: readonly string[] | undefined,
+): AgentToolCallOutcome {
+	if (!outcome.isError || outcome.blocked || !ARGUMENT_ERROR.test(textOf(outcome.result))) return outcome;
+	const signature = renderToolSignature(toCodemodeDeclaration(tool, guidelines));
+	return {
+		...outcome,
+		result: {
+			...outcome.result,
+			content: [...outcome.result.content, { type: "text", text: `\n\nSignature: tools.${signature}` }],
+		},
+	};
 }
 
 function toModelType(value: unknown): ModelType {
@@ -595,10 +623,16 @@ async function runCodemode(
 	const samples = new Map(
 		callable.map((tool) => [tool.name, renderToolSample(toCodemodeDeclaration(tool, guidelines?.get(tool.name)))]),
 	);
+	const namespaceOf = (name: string) => {
+		const namespace = options.getToolNamespace?.(name)?.name;
+		return namespace === undefined ? {} : { namespace };
+	};
 	const sandboxTools: CodemodeTool[] = callable.map((tool) => ({
 		name: tool.name,
 		description: samples.get(tool.name),
 		...(isListed(tool) ? {} : { unlisted: true }),
+		...namespaceOf(tool.name),
+		signature: renderToolSignature(toCodemodeDeclaration(tool, guidelines?.get(tool.name))),
 		execute: (args, { signal: callSignal }) => {
 			const record: CodemodeNestedCall = {
 				id: `${toolCallId}/?`,
@@ -612,7 +646,11 @@ async function runCodemode(
 			const work = (async () => {
 				// Only tools from ctx.tools are callable, so ctx is set here.
 				if (!ctx) throw new Error("Tool calls need a session");
-				const outcome = await ctx.executeTool(tool.name, args, { signal: callSignal });
+				const outcome = withSignature(
+					await ctx.executeTool(tool.name, args, { signal: callSignal }),
+					tool,
+					guidelines?.get(tool.name),
+				);
 				record.id = outcome.toolCall.id;
 				// A released call keeps its status: the script's result said it runs on.
 				if (record.status !== "released") {
@@ -904,6 +942,9 @@ export async function executeCodemode(
  * Whether `query` names the namespace: its name or one of its aliases, as written or as the same
  * script identifier (`dev-radius` and `dev_radius` are both `dev_radius`).
  */
+/** Names an unknown-name answer lists. */
+const MAX_UNKNOWN_NAMES = 20;
+
 function isNamespaceName(namespace: ToolNamespace, query: string): boolean {
 	const queryId = toCodemodeIdentifier(query);
 	return [namespace.name, ...(namespace.aliases ?? [])].some(
@@ -922,6 +963,68 @@ function createDiscoveryGlobals(
 ): CodemodeTool[] {
 	const ranker = new Bm25Ranker();
 	const entry = (name: string) => ({ name: toCodemodeIdentifier(name), description: samples.get(name) ?? "" });
+	const namespaceOf = (tool: AgentTool<any>) => options.getToolNamespace?.(tool.name);
+	// Every entry a script may look up, in the order of the description. Tools declared in full in the description
+	// (`only` mode) are not repeated.
+	const indexEntries = () => {
+		const core = new Set(
+			options.getMode?.() === "on" ? [] : (options.getCoreTools?.() ?? DEFAULT_CODEMODE_CORE_TOOLS),
+		);
+		return buildIndexEntries(
+			tools.filter((tool) => !core.has(tool.name)),
+			(name) => options.getToolNamespace?.(name),
+			options.getPendingNamespaces?.() ?? [],
+		);
+	};
+	const comparable = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, "");
+	const unknownNamespaceText = (query: string) => {
+		const wanted = comparable(query);
+		const names = indexEntries().map((candidate) => candidate.name);
+		const close = (name: string) =>
+			wanted !== "" && (comparable(name).includes(wanted) || wanted.includes(comparable(name)));
+		const ordered = [...names.filter(close), ...names.filter((name) => !close(name))];
+		const shown = ordered.slice(0, MAX_UNKNOWN_NAMES);
+		const more = ordered.length > shown.length ? " ..." : "";
+		return `No namespace or tool "${query}". Namespaces: ${shown.join(", ")}${more} (await listNamespaces() lists all).`;
+	};
+	const lookup = (query: string) => {
+		let namespace: ToolNamespace | undefined;
+		let members: AgentTool<any>[] = [];
+		for (const tool of tools) {
+			const toolNamespace = namespaceOf(tool);
+			if (!toolNamespace || !isNamespaceName(toolNamespace, query)) continue;
+			namespace ??= toolNamespace;
+			members.push(tool);
+		}
+		// A bare tool name answers as a namespace of one tool.
+		if (!namespace) {
+			const tool = tools.find(
+				(candidate) => candidate.name === query || toCodemodeIdentifier(candidate.name) === query,
+			);
+			if (!tool) return undefined;
+			members = [tool];
+		}
+		const name = toCodemodeIdentifier(namespace ? namespace.name : members[0].name);
+		const sentence =
+			buildIndexEntries(members, (toolName) => options.getToolNamespace?.(toolName))[0]?.sentence ?? "";
+		const head = `Namespace ${name} (${members.length} tool${members.length === 1 ? "" : "s"})${sentence ? `: ${sentence}` : ""}`;
+		const declarations = members.map((tool) => samples.get(tool.name) ?? "").join("\n\n");
+		const text = [
+			head,
+			...(namespace?.instructions ? [`Instructions:\n${namespace.instructions}`] : []),
+			`Tools (call as tools.<name>(args)):\n${declarations}`,
+		].join("\n\n");
+		return {
+			text,
+			json: {
+				name: namespace ? namespace.name : members[0].name,
+				...(namespace?.description ? { description: namespace.description } : {}),
+				...(namespace?.instructions ? { instructions: namespace.instructions } : {}),
+				tools: members.map((tool) => toCodemodeIdentifier(tool.name)),
+				declarations,
+			},
+		};
+	};
 	return [
 		{
 			name: "searchTools",
@@ -961,23 +1064,34 @@ function createDiscoveryGlobals(
 			name: "describeNamespace",
 			spread: true,
 			execute: (args) => {
-				const [name] = args as unknown[];
-				if (typeof name !== "string") throw new Error("describeNamespace() expects a namespace name");
-				let namespace: ToolNamespace | undefined;
-				const names: string[] = [];
-				for (const tool of tools) {
-					const toolNamespace = options.getToolNamespace?.(tool.name);
-					if (!toolNamespace || !isNamespaceName(toolNamespace, name)) continue;
-					namespace ??= toolNamespace;
-					names.push(toCodemodeIdentifier(tool.name));
+				const [names, lookupOptions] = args as [unknown, { json?: unknown } | undefined];
+				const queries = Array.isArray(names) ? names : [names];
+				if (queries.length === 0 || queries.some((query) => typeof query !== "string")) {
+					throw new Error("describeNamespace() expects a namespace or tool name, or an array of them");
 				}
-				if (!namespace) return undefined;
-				return {
-					name: namespace.name,
-					...(namespace.description ? { description: namespace.description } : {}),
-					...(namespace.instructions ? { instructions: namespace.instructions } : {}),
-					tools: names,
-				};
+				const found = (queries as string[]).map((query) => ({ query, info: lookup(query) }));
+				if (lookupOptions?.json === true) {
+					const infos = found.flatMap(({ info }) => (info ? [info.json] : []));
+					return Array.isArray(names) ? infos : infos[0];
+				}
+				return found.map(({ query, info }) => (info ? info.text : unknownNamespaceText(query))).join("\n\n---\n\n");
+			},
+		},
+		{
+			name: "listNamespaces",
+			spread: true,
+			execute: (args) => {
+				const [listOptions] = args as [{ json?: unknown } | undefined];
+				const entries = indexEntries();
+				if (listOptions?.json === true) {
+					return entries.map((entry) => ({
+						name: entry.name,
+						summary: entry.sentence,
+						tools: entry.tools,
+						templates: 0,
+					}));
+				}
+				return entries.map(renderIndexLine).join("\n");
 			},
 		},
 	];

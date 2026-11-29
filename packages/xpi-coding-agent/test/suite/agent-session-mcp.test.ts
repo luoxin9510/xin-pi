@@ -357,9 +357,10 @@ describe("AgentSession MCP integration", () => {
 		expect(harness.session.getActiveToolNames()).toEqual(["codemode"]);
 		expect(declaredToolNames(harness)).toEqual(["codemode"]);
 		expect(nestedToolNames(harness)).toEqual([searchName, "mcp__docs__fail", "mcp__docs__shot"]);
-		// The description lists neither the server nor its tools; scripts search for them.
+		// The description has one line for the server and no declaration of its tools.
 		const codemode = harness.session.agent.state.tools.find((tool) => tool.name === "codemode");
-		expect(codemode?.description).not.toContain("mcp__docs");
+		expect(codemode?.description).toContain("- mcp__docs: Search the docs (3 tools)");
+		expect(codemode?.description).not.toContain("### `mcp__docs__");
 		expect(codemode?.description).not.toContain("Shared MCP Types:");
 
 		const result = toolResult(harness, "codemode");
@@ -588,9 +589,10 @@ return { uris: listed.resources.map((r) => r.uri), text: read.contents[0].text }
 			fauxAssistantMessage(
 				[
 					fauxToolCall("codemode", {
-						code: `const docs = await describeNamespace("mcp__docs");
-const aliases = await Promise.all(["docs", "mcp__docs"].map((name) => describeNamespace(name)));
-return { docs, sameForAliases: aliases.every((alias) => JSON.stringify(alias) === JSON.stringify(docs)), none: await describeNamespace("mcp__nope") };`,
+						code: `const docs = await describeNamespace("mcp__docs", { json: true });
+const aliases = await Promise.all(["docs", "mcp__docs"].map((name) => describeNamespace(name, { json: true })));
+const text = await describeNamespace("mcp__docs");
+return { docs, text, sameForAliases: aliases.every((alias) => JSON.stringify(alias) === JSON.stringify(docs)), none: await describeNamespace("mcp__nope") };`,
 					}),
 				],
 				{ stopReason: "toolUse" },
@@ -603,20 +605,26 @@ return { docs, sameForAliases: aliases.every((alias) => JSON.stringify(alias) ==
 		// The instructions stay out of every tool description.
 		const description = (name: string) =>
 			harness.session.agent.state.tools.find((tool) => tool.name === name)?.description ?? "";
-		expect(description("codemode")).not.toContain("mcp__docs");
+		expect(description("codemode")).toContain("- mcp__docs: Search the product docs (3 tools)");
 		expect(description("tool_search")).toBe(TOOL_SEARCH_DESCRIPTION);
 		for (const name of ["codemode", "tool_search"]) expect(description(name)).not.toContain("Always search");
-		expect(JSON.parse(getMessageText(toolResult(harness, "codemode")).split("\n").at(-1) ?? "")).toEqual({
+		const answer = JSON.parse(getMessageText(toolResult(harness, "codemode")).split("\n").at(-1) ?? "");
+		expect(answer).toEqual({
 			docs: {
 				name: "mcp__docs",
 				description: "Search the product docs",
 				instructions: "Always search before reading.",
 				tools: ["mcp__docs__search", "mcp__docs__fail", "mcp__docs__shot"],
+				declarations: expect.stringContaining("codemode tool declaration:"),
 			},
+			text: expect.stringMatching(
+				/^Namespace mcp__docs \(3 tools\): Search the product docs\n\nInstructions:\nAlways search before reading\.\n\nTools \(call as tools\.<name>\(args\)\):\n/,
+			),
 			sameForAliases: true,
+			none: 'No namespace or tool "mcp__nope". Namespaces: mcp__docs (await listNamespaces() lists all).',
 		});
-		// The system prompt lists the server with its configured description rather than its instructions.
-		expect(serversSection(harness)).toContain("- mcp__docs (codemode): Search the product docs");
+		// The servers section is empty while codemode lists the server in its description.
+		expect(serversSection(harness)).toBeUndefined();
 	});
 
 	it("lists servers by the first line of their instructions without a configured description", async () => {
@@ -687,6 +695,7 @@ return { docs, sameForAliases: aliases.every((alias) => JSON.stringify(alias) ==
 
 	it("tells scripts what directly exposed MCP tools resolve to", async () => {
 		const { harness } = await setup("direct");
+		harness.settingsManager.applyOverrides({ codemode: { mode: "on" } });
 		harness.session.setActiveToolsByName([...harness.session.getActiveToolNames(), "codemode"]);
 		const search = harness.session.agent.state.tools.find((tool) => tool.name === "mcp__docs__search");
 		const fail = harness.session.agent.state.tools.find((tool) => tool.name === "mcp__docs__fail");
@@ -789,32 +798,37 @@ return { docs, sameForAliases: aliases.every((alias) => JSON.stringify(alias) ==
 	it("keeps the codemode description unchanged when the server connects", async () => {
 		const { harness } = await setupSlow({}, 20);
 		const description = () => harness.session.agent.state.tools.find((tool) => tool.name === "codemode")?.description;
+		harness.setResponses([fauxAssistantMessage("ready")]);
+		await harness.session.prompt("start");
 		const before = description();
-		expect(before).toBeDefined();
+		expect(before).toContain("- mcp__slow: (connecting)");
 		await vi.waitFor(() => expect(harness.session.getCallableToolNames()).toContain("mcp__slow__search"));
 		expect(description()).toBe(before);
 	});
 
-	it("lists a server before it connects and appends its summary with the next prompt", async () => {
+	it("lists a server as connecting and announces it with a message once it connects", async () => {
 		const { harness } = await setupSlow({ instructions: "Slow docs.\nMore." }, 30);
 		harness.setResponses([fauxAssistantMessage("one"), fauxAssistantMessage("two")]);
 
 		await harness.session.prompt("first");
+		const frozen = harness.session.agent.state.tools.find((tool) => tool.name === "codemode")?.description;
+		expect(frozen).toContain("- mcp__slow: (connecting)");
 		await vi.waitFor(() => expect(harness.session.getCallableToolNames()).toContain("mcp__slow__search"));
+		const announcements = () =>
+			harness.session.messages.filter(
+				(message) => message.role === "custom" && message.customType === "codemode-namespaces",
+			);
+		await vi.waitFor(() => expect(announcements()).toHaveLength(1));
 		await harness.session.prompt("second");
 
+		// The cached prefix is untouched: one system message, no servers section, the same description.
 		const systemMessages = harness.session.messages.filter(
 			(message): message is SystemMessage => message.role === "system",
 		);
-		// The first request lists the server by name; its summary follows as an appended patch.
-		expect(systemMessages).toHaveLength(2);
-		expect(systemMessages[0].sections?.[MCP_SERVERS_SECTION]).toContain("- mcp__slow (codemode)\n");
-		expect(systemMessages[1].sections).toEqual({
-			[MCP_SERVERS_SECTION]: expect.stringContaining("- mcp__slow (codemode): Slow docs."),
-		});
-		expect(harness.session.messages.indexOf(systemMessages[1])).toBeGreaterThan(
-			harness.session.messages.findIndex((message) => message.role === "assistant"),
-		);
+		expect(systemMessages).toHaveLength(1);
+		expect(serversSection(harness)).toBeUndefined();
+		expect(harness.session.agent.state.tools.find((tool) => tool.name === "codemode")?.description).toBe(frozen);
+		expect(JSON.stringify(announcements()[0])).toContain("- mcp__slow: Slow docs (1 tool)");
 	});
 
 	it("waits for servers with direct tools before listing the servers", async () => {
@@ -826,7 +840,9 @@ return { docs, sameForAliases: aliases.every((alias) => JSON.stringify(alias) ==
 
 		await harness.session.prompt("start");
 
-		expect(serversSection(harness)).toContain("- mcp__slow (codemode): Slow docs.");
+		expect(harness.session.agent.state.tools.find((tool) => tool.name === "codemode")?.description).toContain(
+			"- mcp__slow: Slow docs (",
+		);
 	});
 
 	it("leaves servers with only direct tools out of the servers section", async () => {
@@ -868,7 +884,7 @@ return { docs, sameForAliases: aliases.every((alias) => JSON.stringify(alias) ==
 					fauxToolCall("codemode", {
 						code: `await tools.mcp__slow_docs__search({ query: "q" });
 const names = ["slow-docs", "slow_docs", "mcp__slow-docs", "mcp__slow_docs"];
-return [...new Set(await Promise.all(names.map(async (name) => (await describeNamespace(name))?.name)))];`,
+return [...new Set(await Promise.all(names.map(async (name) => (await describeNamespace(name, { json: true }))?.name)))];`,
 					}),
 				],
 				{ stopReason: "toolUse" },

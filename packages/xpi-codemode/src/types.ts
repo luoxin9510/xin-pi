@@ -23,6 +23,8 @@ export interface CodemodeTool {
 	description?: string;
 	/** Tools only: callable as `tools.<name>`, but left out of `ALL_TOOLS` and of the "did you mean" hints. */
 	unlisted?: boolean;
+	/** Tools only: the namespace (for example an MCP server) the tool belongs to, named in "does not exist" errors. */
+	namespace?: string;
 	/** Schema of the single argument. Rendered as the parameter type; `unknown` when omitted. */
 	inputSchema?: CodemodeJsonSchema;
 	/** Schema of the resolved value. Rendered as the promise type; `unknown` when omitted. */
@@ -30,8 +32,10 @@ export interface CodemodeTool {
 	/** Globals only: `execute` receives all call arguments as an array instead of the first one. */
 	spread?: boolean;
 	/**
-	 * Globals only: TypeScript parameter list and return type for {@link renderDeclarations}, for
+	 * Globals: TypeScript parameter list and return type for {@link renderDeclarations}, for
 	 * example `(type: string, id?: string): Promise<Model[]>`. Replaces the rendering from the schemas.
+	 * Tools: the declaration `<id>(args: T): Promise<R>;` (`renderToolSignature`), which the error for a missing tool
+	 * shows when it names this tool as the close match.
 	 */
 	signature?: string;
 	/**
@@ -197,6 +201,10 @@ export interface CodemodeDeclaredTool {
 	description?: string;
 	/** Callable as `tools.<jsName>`, but left out of `ALL_TOOLS`. */
 	unlisted?: boolean;
+	/** The namespace the tool belongs to, named in "does not exist" errors. */
+	namespace?: string;
+	/** The tool's declaration, `<id>(args: T): Promise<R>;` (`renderToolSignature`), shown when a "does not exist" error names it. */
+	signature?: string;
 }
 
 /** A global as a {@link CodemodeSandboxBase.start} run's script sees it; the same names as `globals` allow. */

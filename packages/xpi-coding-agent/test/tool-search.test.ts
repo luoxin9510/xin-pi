@@ -250,63 +250,102 @@ describe("schema references in the search text", () => {
 	});
 });
 
-describe("codemode description catalog", () => {
-	const plain = tool("read_notes", "Read notes.");
+describe("codemode description index", () => {
+	const read = tool("read", "Read the contents of a file. Supports text.");
+	const bash = tool("bash", "Run a shell command.");
+	const grep = tool("grep", "Search file contents with ripgrep. Respects ignore files.");
+	const find = tool("find", "Find files by glob pattern.");
 	const github = ["a", "b", "c"].map((suffix) => tool(`mcp__github__${suffix}`, `GitHub ${suffix}.`));
 	const docs = [tool("mcp__docs__search", "Search docs."), tool("mcp__docs__long", "Long ".repeat(200))];
-	const all = [plain, ...github, ...docs];
+	const all = [bash, grep, read, find, ...github, ...docs];
 	const namespaces = new Map<string, ToolNamespace>([
-		...github.map((entry) => [entry.name, { name: "mcp__github", description: "GitHub server" }] as const),
+		...github.map((entry) => [entry.name, { name: "mcp__github", description: "GitHub server. Issues." }] as const),
 		...docs.map((entry) => [entry.name, { name: "mcp__docs" }] as const),
 	]);
 
-	it("lists everything without a budget", () => {
+	it("declares the core tools in the order of coreTools and gives every other namespace one line", () => {
 		const description = createCodemodeDescription(all, { namespaces });
-		expect(description).toContain("Nested tools:");
-		expect(description).toContain("## mcp__github\nGitHub server");
-		expect(description).toContain("## mcp__docs\n\n### `mcp__docs");
-		// The search guidance is always there, so tools that appear later do not change it.
-		expect(description).toContain("find unlisted tools, such as MCP tools");
+		expect(description).toContain("Core tools (full declarations):");
+		expect(description.indexOf("### `read`")).toBeLessThan(description.indexOf("### `bash`"));
+		expect(description).toContain("Other namespaces. One line each:");
+		expect(description).toContain("- mcp__github: GitHub server (3 tools)");
+		expect(description).toContain("- mcp__docs: Search docs (2 tools)");
+		expect(description).toContain("- grep: Search file contents with ripgrep (1 tool)");
+		expect(description).not.toContain("### `grep`");
 		// #10555: the lookup helpers are async; without `await` scripts serialize the promise as {}.
 		expect(description).toContain("`await searchTools(query, { limit?, namespace? })`");
 		expect(description).toContain("`await describeTool(name)`");
-		expect(description).toContain("`await describeNamespace(name)`");
+		expect(description).toContain("`await describeNamespace(name | names, { json? })`");
+		expect(description).toContain("`await listNamespaces({ json? })`");
 	});
 
-	it("fills the budget round-robin, cheapest first, and says what is missing", () => {
-		// Each small section costs about 42 tokens: one tool per group, then one more.
-		const description = createCodemodeDescription(all, { namespaces, inlineBudget: 170 });
-		expect(description).toContain("### `read_notes`");
-		expect(description).toContain("## mcp__docs (some tools not listed)");
-		expect(description).toContain("### `mcp__docs__search`");
-		expect(description).not.toContain("### `mcp__docs__long`");
-		expect(description).toContain("## mcp__github (some tools not listed)");
-		expect(description).toContain("find unlisted tools, such as MCP tools");
-		// Deterministic: the same input gives the same description.
-		expect(createCodemodeDescription(all, { namespaces, inlineBudget: 170 })).toBe(description);
+	it("skips core names that are not registered and prints (none) when no core tool is left", () => {
+		expect(createCodemodeDescription(all, { coreTools: ["powershell", "read"] })).toContain("### `read`");
+		const none = createCodemodeDescription([grep], { coreTools: ["bash"] });
+		expect(none).toContain("Core tools (full declarations):\n\n(none)");
+		expect(none).toContain("- grep:");
 	});
 
-	it("leaves deferred tools and their namespaces out entirely", () => {
-		const deferred = new Set(github.map((entry) => entry.name));
-		const description = createCodemodeDescription(all, { namespaces, deferred });
-		expect(description).not.toContain("mcp__github");
-		// Deferred tools, such as those of a server that connects later, do not change the description.
-		expect(description).toBe(createCodemodeDescription([plain, ...docs], { namespaces }));
+	it("orders lines by group then name and leaves out what does not fit indexBudget", () => {
+		const full = createCodemodeDescription(all, { namespaces });
+		const lines = full.slice(full.indexOf("Other namespaces. One line each:")).split("\n").slice(1);
+		const names = lines.map((line) => line.slice(2, line.indexOf(":")));
+		// Namespace with a description, other namespace, then single tools by name.
+		expect(names.filter((name) => ["mcp__github", "mcp__docs", "find", "grep"].includes(name))).toEqual([
+			"mcp__github",
+			"mcp__docs",
+			"find",
+			"grep",
+		]);
+		const budget = Math.ceil(lines[0].length / 4) + Math.ceil(lines[1].length / 4);
+		const cut = createCodemodeDescription(all, { namespaces, indexBudget: budget });
+		expect(cut).toContain("- mcp__github:");
+		expect(cut).toContain("- mcp__docs:");
+		expect(cut).not.toContain("- find:");
+		expect(cut).toContain("- ... 2 more namespaces not listed here.");
+		const zero = createCodemodeDescription(all, { namespaces, indexBudget: 0 });
+		expect(zero).not.toContain("- mcp__github:");
+		expect(zero).toContain("- ... 4 more namespaces not listed here.");
 	});
 
-	it("leaves namespace instructions out", () => {
-		const description = createCodemodeDescription(github, {
-			namespaces: new Map(
-				github.map((entry) => [entry.name, { name: "mcp__github", instructions: "Long usage guide." }] as const),
-			),
+	it("shows a server that has no tools yet as (connecting)", () => {
+		const described = createCodemodeDescription([read], {
+			pending: [{ name: "mcp__metrics", description: "Metrics." }, { name: "mcp__other" }],
 		});
-		expect(description).toContain("## mcp__github\n\n### `mcp__github__a`");
-		expect(description).not.toContain("Long usage guide.");
+		expect(described).toContain("- mcp__metrics: Metrics (connecting)");
+		expect(described).toContain("- mcp__other: (connecting)");
 	});
 
-	it("lists only namespaces with a zero budget", () => {
-		const description = createCodemodeDescription(all, { namespaces, inlineBudget: 0 });
-		expect(description).toContain("## mcp__docs (tools not listed)");
+	it("cuts a long sentence at 100 characters", () => {
+		const long = tool("zz", `${"word ".repeat(40)}. Second.`);
+		const line = createCodemodeDescription([long], { coreTools: [] })
+			.split("\n")
+			.find((entry) => entry.startsWith("- zz:"));
+		expect(line).toMatch(/^- zz: .{99}… \(1 tool\)$/);
+	});
+
+	it("has no core block in on mode, and lists the tools it is given", () => {
+		const description = createCodemodeDescription([grep, ...github], { mode: "on", namespaces });
+		expect(description).not.toContain("Core tools (full declarations):");
+		expect(description).toContain("Other namespaces. One line each:");
+		expect(description).toContain("- grep:");
+	});
+
+	it("is deterministic", () => {
+		const first = createCodemodeDescription(all, { namespaces });
+		expect(createCodemodeDescription([...all], { namespaces })).toBe(first);
+		// Lines are ordered by name, so the order tools were registered in does not move them.
+		const lineNames = (text: string) =>
+			text
+				.split("\n")
+				.filter((line) => /^- [\w]+: /.test(line))
+				.map((line) => line.slice(2, line.indexOf(":")));
+		expect(lineNames(createCodemodeDescription([...all].reverse(), { namespaces }))).toEqual(lineNames(first));
+	});
+
+	it("moves a core tool that does not fit inlineBudget to the index", () => {
+		const description = createCodemodeDescription([read, bash], { inlineBudget: 0 });
 		expect(description).not.toContain("codemode tool declaration:");
+		expect(description).toContain("- read:");
 	});
 });

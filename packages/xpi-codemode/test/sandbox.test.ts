@@ -538,6 +538,28 @@ describe.each(Object.keys(BACKENDS))("%s backend", (name) => {
 			).toEqual([true, false, "undefined", "{}"]);
 		});
 
+		it("gives the signature and the namespace of a close match, and the namespaces when nothing is close", async () => {
+			const sandbox = createSandbox([
+				{
+					name: "mcp__tickets__create_issue",
+					namespace: "mcp__tickets",
+					signature: "mcp__tickets__create_issue(args: { title: string; }): Promise<string>;",
+					execute: () => "",
+				},
+				{ name: "mcp__docs__search", namespace: "mcp__docs", execute: () => "" },
+			]);
+			const attempt = async (expression: string) => {
+				const result = await sandbox.execute(`return ${expression};`);
+				return result.ok ? result.value : result.error.message;
+			};
+			expect(await attempt("tools.mcp__tickets__create")).toBe(
+				'tools.mcp__tickets__create does not exist. Did you mean tools.mcp__tickets__create_issue?\nSignature: tools.mcp__tickets__create_issue(args: { title: string; }): Promise<string>;\nLook up the whole namespace with: await describeNamespace("mcp__tickets")',
+			);
+			expect(await attempt("tools.zzz")).toBe(
+				"tools.zzz does not exist. Namespaces: mcp__tickets, mcp__docs (await listNamespaces() lists all).",
+			);
+		});
+
 		it("supports register and unregister between executions", async () => {
 			const sandbox = createSandbox();
 			sandbox.registerTool(echo);

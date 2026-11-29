@@ -994,7 +994,7 @@ function report(rows: Row[]): void {
 	print(table);
 	// The second table: how the main model worked with its tools (definitions in docs/subagent.md, "Measuring codemode").
 	console.log(
-		"\nrequests: main model requests in the main session; lookup only / mixed: turns that looked tools up (searchTools, describeTool, describeNamespace, ALL_TOOLS, tool_search) without / with calling tools; errors: failed nested calls + failed scripts (a script that only repeats a failed nested call counts once in the total); cache hit: cacheRead / (input + cacheRead + cacheWrite), per run, then the mean of the runs and, pooled, all tokens of the cell together; tool calls: nested calls and direct calls except codemode; scripts: codemode calls",
+		"\nrequests: main model requests in the main session; lookup only / mixed: turns that looked tools up (searchTools, describeTool, describeNamespace, listNamespaces, ALL_TOOLS, tool_search) without / with calling tools; errors: failed nested calls + failed scripts (a script that only repeats a failed nested call counts once in the total); cache hit: cacheRead / (input + cacheRead + cacheWrite), per run, then the mean of the runs and, pooled, all tokens of the cell together; tool calls: nested calls and direct calls except codemode; scripts: codemode calls",
 	);
 	const metricTable: string[][] = [
 		[

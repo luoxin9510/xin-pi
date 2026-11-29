@@ -368,7 +368,7 @@ export function formatSkillsForPrompt(skills: Skill[], fileReadTool: "read" | "b
 			? "Use the read tool to load a skill's file when the task matches its description."
 			: fileReadTool === "bash"
 				? "Use bash to load a skill's file when the task matches its description."
-				: "Load a skill's file when the task matches its description.",
+				: "Load a skill's file when the task matches its description: in a codemode script, `await tools.read({ path })`.",
 		"Resolve relative paths against the skill's directory (parent of SKILL.md). Use absolute paths in tool calls.",
 		"",
 		"<available_skills>",

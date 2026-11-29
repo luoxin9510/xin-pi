@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
  * Script globals that look tools up. The same pattern as `DISCOVERY_GLOBALS` in src/extensions/codemode/tool.ts (the
  * selftest checks that the two have not drifted apart); that module is not imported because it is not exported.
  */
-export const DISCOVERY_GLOBALS_SOURCE = String.raw`\b(searchTools|describeNamespace|describeTool|ALL_TOOLS)\b`;
+export const DISCOVERY_GLOBALS_SOURCE = String.raw`\b(searchTools|describeNamespace|listNamespaces|describeTool|ALL_TOOLS)\b`;
 const DISCOVERY_GLOBALS = new RegExp(DISCOVERY_GLOBALS_SOURCE);
 
 /** The direct tool that looks tools up. A turn that calls it counts as a lookup turn. */
