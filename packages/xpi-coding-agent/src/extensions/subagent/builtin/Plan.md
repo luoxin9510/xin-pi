@@ -1,7 +1,7 @@
 ---
 name: Plan
 description: Read-only architect. Explores what a change touches and returns a step-by-step plan with the files and the trade-offs.
-tools: Read, Grep, Glob, LS, Bash
+tools: Read, Grep, Glob, LS, Bash, web_search, web_fetch, web_read
 disallowedTools: Write, Edit
 omitClaudeMd: true
 ---

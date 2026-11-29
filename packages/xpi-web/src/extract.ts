@@ -14,9 +14,18 @@ import type { WebConfig } from "./config.ts";
 import { sanitizeInlineDataUris } from "./data-uri-sanitize.ts";
 import { appendDeclaredWebLinks, type DeclaredWebLink, discoverDeclaredWebLinks } from "./declared-web-links.ts";
 import type { DomDocument } from "./dom.ts";
+import type { GitHubClones } from "./github-extract.ts";
+import type { CommandRuntime } from "./github-run.ts";
 import { extractPDFToMarkdown, isPDF, PDF_MAX_SIZE_MB } from "./pdf-extract.ts";
 import { extractRSCContent } from "./rsc-extract.ts";
-import { dispatcherInit, fetchRemoteUrl, type Lookup, validateRemoteUrl } from "./ssrf-protection.ts";
+import {
+	dispatcherInit,
+	fetchRemoteUrl,
+	isNetworkRuleMessage,
+	type Lookup,
+	networkRuleCause,
+	validateRemoteUrl,
+} from "./ssrf-protection.ts";
 import { PDF_CACHE_DIR } from "./storage.ts";
 
 const DEFAULT_TIMEOUT_MS = 30000;
@@ -49,6 +58,14 @@ export interface ExtractOptions {
 	lookup?: Lookup;
 	/** Replacement for undici's `fetch`. A test seam. */
 	fetch?: typeof fetch;
+	/** The session's GitHub reader. Without it a GitHub URL is fetched as a page. */
+	github?: GitHubClones;
+	/** Clone a repository above the size threshold too (`web_fetch`'s `forceClone`). */
+	forceClone?: boolean;
+	/** A GitHub repository, directory or file is read through the API, never cloned (`web_search` content, `web_check`). */
+	apiOnly?: boolean;
+	/** Replacements for `spawn` and the process kill of `git` and `gh`. A test seam. */
+	runtime?: CommandRuntime;
 }
 
 function errorMessage(err: unknown): string {
@@ -57,17 +74,6 @@ function errorMessage(err: unknown): string {
 
 function isAbortError(err: unknown): boolean {
 	return errorMessage(err).toLowerCase().includes("abort");
-}
-
-function isNetworkRuleMessage(message: string): boolean {
-	return (
-		message.startsWith("Blocked internal ") ||
-		message.startsWith("Too many redirects fetching ") ||
-		message === "Only HTTP and HTTPS URLs can be fetched remotely" ||
-		message === "URL must include a hostname" ||
-		message.startsWith("Failed to resolve ") ||
-		message.startsWith("Invalid ")
-	);
 }
 
 function isNonRecoverable(error: string | null): boolean {
@@ -80,11 +86,7 @@ function isNonRecoverable(error: string | null): boolean {
  * as a network rule and the URL is not sent to Jina Reader.
  */
 function fetchFailureMessage(err: unknown): string {
-	for (let current: unknown = err, depth = 0; current instanceof Error && depth < 5; depth++) {
-		if (isNetworkRuleMessage(current.message)) return current.message;
-		current = current.cause;
-	}
-	return errorMessage(err);
+	return networkRuleCause(err)?.message ?? errorMessage(err);
 }
 
 function abortedResult(url: string): ExtractedContent {
@@ -186,10 +188,34 @@ async function extractWithJinaReader(
 }
 
 /**
+ * Fetch one URL. A GitHub URL is read through `git` or `gh` when the session has a `GitHubClones` and they are installed
+ * (a note says why when not); everything else, and the fallback for a GitHub URL, is `extractPage`.
+ */
+export async function extractContent(
+	url: string,
+	signal: AbortSignal | undefined,
+	options: ExtractOptions,
+): Promise<ExtractedContent> {
+	if (signal?.aborted) return abortedResult(url);
+	let note: string | undefined;
+	if (options.github) {
+		const github = await options.github.extract(url, signal, options);
+		if (github.content) return github.content;
+		if (signal?.aborted) return abortedResult(url);
+		note = github.note;
+	}
+	const page = await extractPage(url, signal, options);
+	if (!note) return page;
+	return page.error
+		? { ...page, error: `${page.error}\n${note}` }
+		: { ...page, content: `${page.content}\n\n---\nNote: ${note}` };
+}
+
+/**
  * Fetch one page. The network rules are checked first; a URL they refuse is never fetched and never sent to Jina Reader.
  * The local fetch comes next; when it fails, or extracts nothing, the URL goes to Jina Reader (when enabled).
  */
-export async function extractContent(
+async function extractPage(
 	url: string,
 	signal: AbortSignal | undefined,
 	options: ExtractOptions,

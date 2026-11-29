@@ -1,4 +1,4 @@
-// builtin:web (`web_search`, `web_fetch`, `web_read`): web search and page fetch on xpi-web (spec 01,
+// builtin:web (`web_search`, `web_fetch`, `web_read`, `web_check`): web search and page fetch on xpi-web (spec 01,
 // `.scratch/xpi-web/01-xpi-web.md`; user docs `docs/web.md`). Not registered under `--offline` / `XPI_OFFLINE`, where the
 // tools could only fail. Settings are the `web` section, read from the user's and the project's files apart (settings.ts).
 
@@ -7,6 +7,7 @@ import type { EnvHttpProxyAgent } from "undici";
 import {
 	configuredEndpoints,
 	createWebDispatcher,
+	GitHubClones,
 	RESULT_ENTRY_TYPE,
 	ResultStore,
 	type SearchContext,
@@ -16,6 +17,7 @@ import { getAgentDir } from "../../config.ts";
 import type { ExtensionAPI, ExtensionContext } from "../../core/extensions/types.ts";
 import { createHttpDispatcherOptions, withUndiciErrorListener } from "../../core/http-dispatcher.ts";
 import { SettingsManager } from "../../core/settings-manager.ts";
+import { trackDetachedChildPid, untrackDetachedChildPid } from "../../utils/shell.ts";
 import { providerCredentials } from "./credentials.ts";
 import { resolveWebSettings } from "./settings.ts";
 import { registerWebTools } from "./tools.ts";
@@ -36,6 +38,13 @@ export default function webExtension(pi: ExtensionAPI) {
 	const cacheDir = join(getAgentDir(), "web");
 	// The extension instance is one session's: the stored results are its own, so a subagent child's handles are not here.
 	const store = new ResultStore(cacheDir);
+	// Clones of GitHub URLs this session fetched; removed at shutdown (and by the next session if this process dies).
+	// Its `git` and `gh` children run in their own process groups: they are registered like bash children, so a
+	// shutdown signal kills them too.
+	const github = new GitHubClones(cacheDir, {
+		trackChild: trackDetachedChildPid,
+		untrackChild: untrackDetachedChildPid,
+	});
 	let runtime: SessionRuntime | undefined;
 
 	function say(ctx: Pick<ExtensionContext, "hasUI" | "ui">, message: string): void {
@@ -91,6 +100,7 @@ export default function webExtension(pi: ExtensionAPI) {
 	pi.on("session_shutdown", () => {
 		closeRuntime();
 		store.clearResults();
+		github.dispose();
 	});
 
 	registerWebTools(pi, {
@@ -105,6 +115,7 @@ export default function webExtension(pi: ExtensionAPI) {
 				},
 				dispatcher,
 				endpointDispatcher,
+				github,
 			};
 		},
 	});

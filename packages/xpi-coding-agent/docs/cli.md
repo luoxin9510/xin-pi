@@ -165,7 +165,7 @@ Built-in extensions add two more tools. `codemode` is on by default (it is in th
 |---|---|
 | `codemode` | Run JavaScript that calls the other tools, for example in parallel with `Promise.allSettled`; only the script's output reaches the model |
 | `tool_search` | Search tools that are not declared to the model (`codemode` and `deferred` exposure, such as MCP tools) and declare the matches for the next call |
-| `web` | `web_search`, `web_fetch` and `web_read`: search the web, read pages and PDFs, read stored results; on by default, not registered under `--offline` (see [Web search and fetch](web.md)) |
+| `web` | `web_search`, `web_fetch`, `web_read` and `web_check`: search the web, read pages, PDFs and GitHub URLs, read stored results, gather passages for a claim; on by default, not registered under `--offline` (see [Web search and fetch](web.md)) |
 
 ### Enable codemode
 

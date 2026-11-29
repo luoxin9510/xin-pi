@@ -1,19 +1,66 @@
 # Web search and fetch
 
-The built-in `web` extension gives every session three tools. They return the content itself, not a link list to chase:
+The built-in `web` extension gives every session four tools. They return the content itself, not a link list to chase:
 
 | Tool | Does |
 |---|---|
 | `web_search` | One query or several (three run at a time). Result count, recency and domain filters. Titles, URLs and snippets; `includeContent: true` also fetches each result page. |
-| `web_fetch` | One URL or several. A page becomes markdown, a PDF becomes text. Long content is stored and the result shows the start with a `responseId`. |
+| `web_fetch` | One URL or several. A page becomes markdown, a PDF becomes text, a GitHub repository, file, issue or pull request is cloned or read with `gh` (see [GitHub URLs](#github-urls)). Long content is stored and the result shows the start with a `responseId`. |
 | `web_read` | Reads stored content by `responseId`: `offset` and `limit` to page through it, or `findText` (with `findMode` `exact`, `case-insensitive` or `fuzzy`) to find passages. |
+| `web_check` | Searches for a claim and returns the sources and the passages that share the most terms with it (see [Checking a claim](#checking-a-claim)). |
 
-All three are read tools (they change nothing in your workspace), are visible to the model, and can be called from
+All four are read tools (they change nothing in your workspace), are visible to the model, and can be called from
 codemode scripts, which get typed data (`structuredContent`). They work with no API key.
 
 Not included: a results UI, browser cookies or logged-in fetches, video, an MCP server, and anything that calls a model
-from inside the tools. The tools only retrieve; the session's model reads and judges. GitHub URLs and a claim checker
-(`web_check`) are planned and not in this release.
+from inside the tools. The tools only retrieve; the session's model reads and judges.
+
+## GitHub URLs
+
+`web_fetch` reads a GitHub URL (`github.com` or `www.github.com`) itself instead of fetching the HTML page:
+
+| URL | What the result is |
+|---|---|
+| `github.com/owner/repo`, `/tree/<ref>/<dir>`, `/blob/<ref>/<file>` | The repository is cloned (shallow, one branch) and shown from the clone: the structure and README, a directory listing, or the file (up to 100 000 characters). The result names the clone's path, so the `read` and `bash` tools can explore further. |
+| A repository over 350 MB, or a commit URL (`/blob/<40-hex sha>/...`) | An API view: the tree and README, or the file. For a large repository the result says so; call `web_fetch` again with `forceClone: true` to clone it anyway (the model is told to ask you first). |
+| `github.com/owner/repo/issues/N`, `/pull/N` (and `/files`, `/commits`, `/checks`, `/conversation`) | The issue or pull request as one document: state, author, labels, body, checks, review verdicts, files, commits, comments and review thread comments, read with `gh`. |
+
+It needs `git` or `gh` on the `PATH`:
+
+- `gh` (logged in with `gh auth login`) makes private repositories work, does the size check and the API views, and is
+  required for issues and pull requests. Without `gh`, a repository is cloned with `git` over https from `github.com`, the
+  size check and API views use the anonymous GitHub API (rate limited), and an issue or pull request URL is fetched as a
+  page.
+- With neither, every GitHub URL is fetched as an ordinary page, and the result ends with a note that says so.
+- `gh` installed but not logged in (or failing for another reason) is not the end: a failed `gh repo clone` is retried
+  with `git` when `git` is installed, and a failed `gh api` call is retried as an anonymous request to the GitHub API.
+  Nothing is retried after a cancel or a timeout. Issues and pull requests have no such fallback: they need a working
+  `gh`, otherwise the page is fetched.
+- A clone that fails (private repository without a working `gh`, no such branch, timeout after 30 seconds) falls back to
+  the API view, and then to the page.
+- `web_search` with `includeContent` and `web_check` with `fetchContent` read GitHub repositories, directories and files
+  through the API view only; they never clone. Only `web_fetch` clones.
+- A README or file that is a symbolic link out of the clone is not read (only files inside the clone are shown; a link
+  that stays inside the clone is followed). Clones are made with `gh repo clone --no-upstream`.
+- `git` and `gh` children are registered with the same shutdown handling as `bash` children, and a session that ends while
+  a clone runs stops it.
+
+Clones live in `<agent dir>/web/github/runtime-*`, one directory per session, and are removed when the session shuts
+down. A directory left behind by a process that died is removed the next time a session starts a clone. The commands
+run without a shell, with owner, repository and ref checked first; the clone URL is always `https://github.com/...`
+(`git`) or `gh repo clone`; the GitHub API is reached through `gh` or through the same network rules as every fetch. A
+call that is cancelled kills the command and its helpers before it returns. `git` and `gh` run with your environment
+(`gh` needs it for its login); prompts are turned off.
+
+## Checking a claim
+
+`web_check({ claim })` searches for the claim and then for each of `queries` (the same text once; up to eight searches in all), merges the results by URL (up to 20
+sources), classifies each source (`official_docs`, `vendor_docs`, `repo_issue`, `blog`, `forum`, `news`, `unknown`) and
+returns the search snippets as passages. With `fetchContent: true` it also fetches the top five pages and adds the three
+sentences of each that share the most terms with the claim, with their position in the page. `numResults`,
+`recencyFilter`, `domainFilter` and `provider` work as in `web_search`. It makes no model call and gives no verdict: a
+snippet a provider wrote itself (OpenAI or Kimi search) is marked as a provider summary, not page text, and the session's
+model reads the passages and decides. When every query fails the tool errors with each failure.
 
 ## Search providers and order
 
@@ -126,14 +173,23 @@ Search and fetch results are stored in the session (custom entries) with a cache
 `<agent dir>/web/` (time to live one hour, at most 128 entries and 128 MB; extracted PDF texts in `web/pdf/` live as
 long). `/resume` finds them again while they are fresh. A `responseId` from a subagent's own call lives in that
 subagent's session: `web_read` in the parent cannot open it and says so; ask the subagent to put what it found in its
-answer.
+answer. A stored GitHub result keeps the text it showed, but the clone it names is gone after the session ends.
+
+## Subagents
+
+The built-in `Explore` and `Plan` agents list `web_search`, `web_fetch` and `web_read` in their `tools`, so they can look
+up documentation; `reviewer` does not, and `general-purpose` has every tool. An agent file written for Claude Code that
+lists `WebSearch` or `WebFetch` gets `web_search` and `web_fetch` (the `subagent.toolMap` setting overrides this; see
+[Subagents](subagent.md)). With `-builtin:web` in the `extensions` setting these tools do not exist and the agents run
+without them. Because a child has its own extension instance, a handle from its search or fetch opens only in the child:
+ask it to put what it found in its answer.
 
 ## Offline, turning it off, replacing it
 
 - `--offline` and `XPI_OFFLINE=1`: the tools are not registered (they could only fail).
 - `"extensions": ["-builtin:web"]` in `settings.json` turns the extension off. The command line cannot turn a built-in off
   (`-e -builtin:web` is an error); see [CLI](cli.md).
-- The extension is replaceable: an installed extension that registers `web_search`, `web_fetch` or `web_read` takes its
+- The extension is replaceable: an installed extension that registers `web_search`, `web_fetch`, `web_read` or `web_check` takes its
   place instead of failing on a duplicate name.
 
 ## Origin

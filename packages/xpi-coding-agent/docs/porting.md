@@ -72,7 +72,7 @@ graph TD
 | [waits](#waits) | wait, codemode | the two core hooks of the entry (`ctx.runTool`, `continue_request`) and `blocked` on a tool call's outcome; a nested `terminate`; the `agent_before_settle` boundary with `custom` drafts; `input`, `session_start`, `agent_settled`, `pi.sendMessage` with `triggerTurn`, `pi.registerCommand` | `-builtin:wait` |
 | [checks](#checks) | checks | tool effects on `tool_call`, the `turn_end` boundary with `custom_message` drafts and its `terminated` field (core change, see the entry), `registerMessageRenderer`, `ctx.signal`, `ui.setStatus` | nothing to turn off but the `checks.commands` setting |
 | [protect](#protect) | protect | tool effects and `input` on `tool_call` with `{ block, reason }`, `pi.getSettings()`, `pi.registerCommand`, `ctx.ui.notify`; a settings layer merge that concatenates the two `protect` lists (core change, see the entry) | the two `protect` lists emptied, or the wiring line left out |
-| [web](#web) | web (`xpi-web`) | tool registration with `effect`, `outputSchema` and `structuredContent`, `pi.appendEntry` with `session_start` and `session_tree`, a settings reader that gives the user's and the project's files apart, undici as the HTTP client, optionally a model registry for OpenAI and Kimi search | `-builtin:web`; Jina Reader by `web.fetch.jinaReader`; each provider by leaving its key out |
+| [web](#web) | web (`xpi-web`) | tool registration with `effect`, `outputSchema` and `structuredContent`, `pi.appendEntry` with `session_start` and `session_tree`, a settings reader that gives the user's and the project's files apart, undici as the HTTP client, optionally a model registry for OpenAI and Kimi search, and for GitHub URLs `git` and `gh` on the `PATH` | `-builtin:web`; Jina Reader by `web.fetch.jinaReader`; each provider by leaving its key out; GitHub URLs by not having `git` and `gh` (the page is fetched) |
 | [roost session side](#roost-session-side), [hub](#roost-hub) | roost, roost adapter | extension events, flags and commands; a TUI library like `xpi-tui` for the hub | `/agents` and the hub, by removing their registrations |
 
 A pick never needs a unit outside its row: the import graphs of `extensions/relay/index.ts` (with the `xpi-relay` package),
@@ -486,7 +486,8 @@ The options below come with the unit. Each says how to turn it off.
 ## web
 
 - **Gives**: `web_search` (a provider chain with fallback, keyless by default), `web_fetch` (page to markdown, PDF to
-  text, Jina Reader fallback, private networks refused) and `web_read` (stored content by handle, paged or searched).
+  text, GitHub repositories, files, issues and pull requests through `git` and `gh`, Jina Reader fallback, private networks
+  refused), `web_read` (stored content by handle, paged or searched) and `web_check` (sources and passages for a claim).
   Read tools for the model and for codemode scripts. See [Web search and fetch](web.md).
 - **Depends on**: no other unit. Host capabilities: tool registration with `effect`, `outputSchema`, `structuredContent`
   and `prepareArguments`; `pi.appendEntry` and `ctx.sessionManager.getEntries()`; `session_start`, `session_tree`,
@@ -495,16 +496,21 @@ The options below come with the unit. Each says how to turn it off.
   `httpProxy`). Two small core changes in `core/http-dispatcher.ts`: `createHttpDispatcherOptions` (the options of the
   global dispatcher, now one function) and the exported `withUndiciErrorListener`. `xpi-web` calls undici's own
   `fetch`, so the process's `fetch` can be anything.
+  For GitHub URLs, optionally: `git` and `gh` on the `PATH`, and a process API that starts a command without a shell and
+  kills its process group.
 - **Copy (one unit)**: `packages/xpi-web/` (`src/`, `LICENSE`; dependencies `defuddle`, `@mozilla/readability`,
   `linkedom`, `turndown`, `unpdf`, `p-limit`, `undici`, pinned) and `coding-agent/src/extensions/web/` (`index.ts`,
-  `settings.ts`, `credentials.ts`, `tools.ts`), registered in `src/extensions/index.ts` as `builtin:web`
+  `settings.ts`, `credentials.ts`, `tools.ts`; the Explore and Plan agent files and the tool map in the subagent unit name the tools), registered in `src/extensions/index.ts` as `builtin:web`
   (`replaceable: true`). The `web` block of `src/core/settings-schema.ts` and `schemas/settings.schema.json`.
 - **Rewrite**: the settings namespace `web.*`, the cache directory (`<agent dir>/web`), the `XPI_OFFLINE` check, the
   tool names and their prompt snippets, the package name in imports.
-- **Verify**: `npm test` in `packages/xpi-web` and `test/web-extension.test.ts` in coding-agent (vitest, singly; both
-  offline). A real-model run is by hand.
+- **Verify**: `npm test` in `packages/xpi-web`, `test/web-extension.test.ts` and `test/web-subagent.test.ts` in coding-agent (vitest, singly; all
+  offline). A real-model run is by hand: `npm run test:web:real` after `npm run build`.
 - **Linux**: the reference; no native dependency (PDF text is pdfjs in JavaScript). **macOS**: the same; fake-IP proxies
-  answer in `198.18.0.0/15`, which the network rules allow. Windows: works the same.
+  answer in `198.18.0.0/15`, which the network rules allow. GitHub URLs need `git` or `gh`: on Linux and macOS they are
+  usually there (`brew install gh` on macOS); on Windows they are often missing, and then a GitHub URL is fetched as a page
+  with a note. A clone goes under `<agent dir>/web/github`; a stale one is recognised through `/proc` on Linux and
+  `kill(pid, 0)` elsewhere. Windows: pages work the same.
 - **Guide**: [Porting the web tools](web-porting.md) (the package API, the extension files, host capabilities, what to
   rewrite, verification, bundling) and [Web search and fetch](web.md) (the user docs).
 

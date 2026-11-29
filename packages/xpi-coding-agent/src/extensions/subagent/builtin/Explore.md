@@ -1,7 +1,7 @@
 ---
 name: Explore
 description: Fast read-only search agent. Finds files, searches code, answers how a codebase is organised. Say how thorough - "quick", "medium" or "very thorough".
-tools: Read, Grep, Glob, LS, Bash
+tools: Read, Grep, Glob, LS, Bash, web_search, web_fetch, web_read
 disallowedTools: Write, Edit
 omitClaudeMd: true
 ---
