@@ -129,10 +129,14 @@ for platform in "${PLATFORMS[@]}"; do
     # Disable cwd bunfig.toml autoload so project preload scripts cannot crash the
     # standalone binary before pi starts (see #7684). Disable cwd .env autoload so
     # project env files do not leak into pi's environment (see #10473).
+    #
+    # `--external canvas`: linkedom (xpi-web) does `try { require("canvas") } catch { <its shim> }`. Bun would
+    # follow the optional native `canvas` package into its `.node` bindings and fail; left external, the require
+    # throws at runtime and linkedom takes its shim (as `canvasShimPlugin` does for the Node bundle).
     if [[ "$platform" == windows-* ]]; then
-        bun build --compile --no-compile-autoload-bunfig --no-compile-autoload-dotenv --target="$bun_target" ./dist/bun/cli.js ./src/utils/image-resize-worker.ts ./src/extensions/codemode/worker.ts --outfile "$OUTPUT_DIR/$platform/xpi.exe"
+        bun build --compile --no-compile-autoload-bunfig --no-compile-autoload-dotenv --external canvas --target="$bun_target" ./dist/bun/cli.js ./src/utils/image-resize-worker.ts ./src/extensions/codemode/worker.ts --outfile "$OUTPUT_DIR/$platform/xpi.exe"
     else
-        bun build --compile --no-compile-autoload-bunfig --no-compile-autoload-dotenv --target="$bun_target" ./dist/bun/cli.js ./src/utils/image-resize-worker.ts ./src/extensions/codemode/worker.ts --outfile "$OUTPUT_DIR/$platform/xpi"
+        bun build --compile --no-compile-autoload-bunfig --no-compile-autoload-dotenv --external canvas --target="$bun_target" ./dist/bun/cli.js ./src/utils/image-resize-worker.ts ./src/extensions/codemode/worker.ts --outfile "$OUTPUT_DIR/$platform/xpi"
     fi
 done
 

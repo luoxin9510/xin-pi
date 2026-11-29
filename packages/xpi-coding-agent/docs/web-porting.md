@@ -85,3 +85,13 @@ missing, and then every GitHub URL is fetched as a page with a note. When they a
 
 xpi inlines the package into its single bundle, `unpdf` and its pdfjs build included; `npm run build` in the repository
 root builds it, and the `node packages/xpi-coding-agent/dist/bundle/cli.js --help` smoke start shows the bundle loads.
+
+linkedom requires the optional native `canvas` package inside a `try` and falls back to its own shim. A bundler that
+follows that require into `canvas`'s `.node` bindings fails: the esbuild bundle replaces it with a module that throws
+(`canvasShimPlugin` in `scripts/build-coding-agent-bundle.mjs`), and the Bun binaries leave it external
+(`--external canvas` in `scripts/build-binaries.sh`).
+
+Under Bun, `undici` is Bun's built-in stub: its agents have no `close` and its `fetch` ignores `dispatcher`, so the
+checked `connect.lookup` never runs. `builtin:web` creates no dispatcher there (`isBunRuntime`); the per-request and
+per-redirect checks of `fetchRemoteUrl` still apply. A harness on Bun that needs the connect-time check has to pin the
+address another way.
