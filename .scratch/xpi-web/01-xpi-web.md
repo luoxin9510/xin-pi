@@ -1,7 +1,7 @@
 # Spec 01: xpi-web, web search and page fetch
 
-Status: approved by the owner on 2026-11-29 (Grill 1, fourteen decisions, all as recommended; recorded below with
-their numbers).
+Status: approved by the owner on 2026-11-29 (Grill 1, decisions 1 to 14, and Grill 2 after the spec review, decisions
+15 to 18; all as recommended; recorded below with their numbers).
 
 ## Problem
 
@@ -32,9 +32,14 @@ server-tool support).
   `packages/xpi-shadow-git` (`src/`, `test/`, `tsconfig.build.json`). A devDependency of the coding agent, so the
   bundle carries it.
 - `builtin:web` (`packages/xpi-coding-agent/src/extensions/web/`), registered in `extensions/index.ts`, on by default.
-  `-builtin:web` in `extensions` (settings) or on the command line turns it off.
+  `-builtin:web` in the `extensions` setting turns it off (the command line cannot turn a built-in off: `-e -builtin:x`
+  is an error, `docs/cli.md`; `-ne` with `-e` for each extension to keep is the only way there).
+- Not registered under `--offline` / `XPI_OFFLINE`: the tools would only fail.
 - Replaceable (`replaceable: true`, as `mcp` and `codemode`): an installed extension that registers one of its tool
-  names, for example upstream `pi-web-access`, takes its place instead of failing on a duplicate name.
+  names (`web_search` is one upstream also uses) takes its place instead of failing on a duplicate name.
+- Dependencies pinned to exact versions (upstream uses ranges): defuddle, `@mozilla/readability`, linkedom, turndown,
+  unpdf, p-limit. undici is not added: xpi's own is used (6). The bundle inlines them, so `unpdf`/pdfjs must bundle
+  cleanly; the PR changes `package-lock.json` and `packages/xpi-coding-agent/install-lock/`.
 
 ### 2. Origin and upstream (decision 2)
 
@@ -52,9 +57,19 @@ read and ported from, never merged. Later ports are recorded in the same table f
 | `web_check` | `source_check` | searches for a claim and returns the sources for and against (PR 3) |
 
 All four are visible to the model and callable from codemode scripts, with `outputSchema` and `structuredContent` so
-scripts get typed data. Their effect (`ToolEffect`) is `read`. Parameters that only drove removed features
-(`workflow`, `model`, `prompt`, `mode: answer|extract`, `fields`, `answerModel`, auth-fetch, `frames`, `timestamp`) are
-removed, not kept as no-ops.
+scripts get typed data. Their effect (`ToolEffect`) is `read`; a GitHub URL makes `web_fetch` clone into a temporary
+directory or run `gh`, which writes nothing in the workspace, so it stays `read`. Parameters that only drove removed
+features (`workflow`, `model`, `prompt`, `mode: answer|extract`, `fields`, `answerModel`, auth-fetch, `frames`,
+`timestamp`) are removed, not kept as no-ops. The per-call `proxy` parameter is removed: a proxy chosen by the model
+(for example one on 127.0.0.1) would bypass the network rules of 7. Kept: `provider` (optional; one of the providers
+available in this session, else the chain of 5), `objective` and `category` (passed to Exa, ignored by the others),
+`forceClone` (PR 3).
+
+Stored results live in the session (custom entries, as upstream) with a cache on disk under the agent directory
+(`getAgentDir()`, so `XPI_CODING_AGENT_DIR` moves it and sandboxed tests never touch `~/.pi/agent`), as does the
+DuckDuckGo cooldown file. Time to live one hour, at most 128 entries and 128 MB (upstream's values, fixed, not
+settings). A handle returned in a subagent child lives in the child's session: the parent's `web_read` cannot open it,
+and the tool says so instead of returning nothing.
 
 The upstream loader tool `web_enable` and its `toolActivation` modes are removed: the tools are registered normally,
 and xpi's own `exposure` and tool search cover deferring them.
@@ -75,6 +90,17 @@ summaries and `summary-review`, query rewrite, the off-topic judge, field extrac
 The search providers that are themselves model-backed (OpenAI, Kimi) stay: they are search backends the user chose,
 not hidden extra calls.
 
+Fetch chain (decision 18): local HTTP fetch and extraction first; when it fails (an error status, a page that needs
+JavaScript, an empty extraction) the URL goes to Jina Reader (no key needed; `web.fetch.jinaReader: false` turns it
+off). A URL refused by 7 is never sent to Jina. Crawl4AI, Exa contents and the other hosted fetchers are removed.
+
+Layout after trimming: upstream keeps the shared search types in `perplexity.ts` and the provider table and dispatcher
+in `gemini-search.ts`, both removed providers, and almost every module reads `web-search.json` itself. In xpi-web the
+types go to `src/search/types.ts`, the table and dispatcher to `src/search/providers.ts`, and settings reach modules as
+one resolved `WebConfig` object passed in by `builtin:web`; no module reads a file or environment variable for
+configuration. `extract.ts` and `web-tool-core.ts` lose their imports of removed modules (YouTube, Gemini, cookies,
+auth-fetch, field extraction, summaries) by hand, not by stubs.
+
 ### 5. Search providers and order (decisions 5, 12)
 
 | Provider | Needs |
@@ -87,36 +113,64 @@ not hidden extra calls.
 | Kimi search | a Kimi Code Plan login |
 | custom | a provider defined in `web.customProviders` |
 
-Order: the providers the user configured first, in `web.search.order` if set, else the upstream default order among
-them; then Exa, then DuckDuckGo. A provider that fails (rate limit, error, empty result) hands the query to the next;
-the result names the provider that answered.
+Order: the providers the user configured first, in `web.search.order` if set, else in the order SearXNG, OpenAI,
+Brave, Tavily, Jina, Kimi, custom providers in the order defined; then Exa, then DuckDuckGo. Upstream tries OpenAI
+before Exa only when the session's model is an OpenAI one; here a configured OpenAI login counts as configured. A
+provider that fails (rate limit, error) or returns nothing hands the query to the next; the result names the provider
+that answered. When every provider returns nothing, the result says so and names them; when every provider fails, the
+tool errors with each provider's failure.
 
 ### 6. Settings (decision 8)
 
-One `web` section in `settings.json`, global and project, in the settings schema (`settings-schema.ts`,
-`schemas/settings.schema.json`, `settings.md`): provider keys and base URLs, `search.order`, proxy, `allow` (5),
-store limits. Keys are read with xpi's resolver for config values: a literal, an environment variable name, or a
-`!command`. A project settings file cannot set a literal key (only a variable name or a command), so a cloned
-repository cannot plant a key. Upstream's `web-search.json` and its environment variables `PI_WEB_ACCESS_*` are not
-read.
+One `web` section in `settings.json`, in the settings schema (`settings-schema.ts`, `schemas/settings.schema.json`,
+`settings.md`): provider keys and base URLs, `customProviders`, `search.order`, `fetch.jinaReader`, `allow` (7). Keys
+are read with xpi's resolver for config values (`core/resolve-config-value.ts`): a literal, `$NAME` or `${NAME}`, or a
+`!command`. Upstream's `web-search.json` and its environment variables (`PI_WEB_ACCESS_*`, the provider `*_API_KEY`
+variables it reads by itself) are not read; a key in a variable is written `"$BRAVE_API_KEY"`.
+
+Proxy: requests go through xpi's HTTP dispatcher (`core/http-dispatcher.ts`, the `httpProxy` setting and the usual
+proxy variables). There is no `web.proxy`, and upstream's `curl` transport is removed.
+
+Project scope (decision 17): a trusted project's settings can set only `search.order` and `fetch.jinaReader` in `web`.
+Keys, `!command` values, base URLs, `customProviders` and `allow` are read from the global settings only: in a project
+file they could run a shell, open private networks or send the user's queries to another server. A project file that
+sets one of them is ignored for that key, with one notice. The merged `getSettings()` cannot tell the scopes apart, so
+`builtin:web` reads the global and project files separately, as roost does (`extensions/roost/settings.ts`).
 
 ### 7. Private networks (decision 11)
 
-Fetches, redirects included, refuse loopback (127.0.0.0/8, ::1), private ranges (10/8, 172.16/12, 192.168/16, fc00::/7),
-link-local (169.254/16, fe80::/10) and CGNAT (100.64.0.0/10, which is where Tailscale addresses are), checked after DNS
-resolution. `web.allow` lists hosts or CIDR ranges that may be reached anyway. The refusal says which setting allows
-it. Upstream's default allows loopback; xin-pi does not.
+Fetches, redirects included, refuse what upstream refuses: `localhost` and `*.localhost`, 0/8, loopback (127/8, ::1),
+private ranges (10/8, 172.16/12, 192.168/16, fc00::/7), link-local (169.254/16, fe80::/10), CGNAT (100.64/10, where
+Tailscale addresses are), multicast and reserved (224/4 and up), and IPv4-mapped forms of these. `web.allow` lists hosts
+or CIDR ranges that may be reached anyway; the refusal names it.
+
+Differences from upstream:
+
+- 198.18.0.0/15 is allowed (decision 15). It is the benchmarking range, and a fake-IP proxy (Clash in TUN mode)
+  answers every name with an address in it; refusing it would refuse every fetch on such a machine.
+- An endpoint the user configured in the global settings (a SearXNG or custom provider base URL) is reached even on
+  loopback or a private address, for that endpoint only (decision 16). Redirects to it are not exempt, and a base URL
+  from a project file is ignored anyway (6).
+- The connection uses the address that was checked. Upstream resolves, checks, then lets `fetch` resolve again, which
+  a short-TTL name can answer differently (DNS rebinding). Here the request's dispatcher gets a `connect.lookup` that
+  resolves once, checks the result and hands that address to the socket; redirects take the same path.
+- Behind a proxy that resolves names itself (`httpProxy`), the address cannot be checked locally: the hostname and
+  literal IPs are still checked, and the docs say the proxy is the boundary there.
 
 ### 8. Subagents (decision 10)
 
 The built-in `Explore` and `Plan` agents get `web_search`, `web_fetch` and `web_read` in their `tools` lists; `reviewer`
-does not. A session started with `-builtin:web` has no such tools, and those agents run without them.
+does not. `general-purpose` has no `tools` list, so it gets them as it gets every tool. A session with `-builtin:web`
+has no such tools, and those agents run without them. Claude Code agent files that list `WebSearch` or `WebFetch` get
+`web_search` and `web_fetch`: the subagent tool map (`subagent/resolve.ts`, `BUILTIN_TOOL_MAP`) gains the two names.
 
 ### 9. Testing (decision 13)
 
 - Offline: upstream's `node:test` suites for the kept modules, renamed and moved under `packages/xpi-web/test/`, run in
   CI. Suites of removed modules are removed with them. New tests: the settings section, the private-network ranges
-  (CGNAT, loopback refused, `web.allow`), the fallback order, the tool names and effects, `-builtin:web`.
+  (CGNAT, loopback refused, 198.18/15 allowed, configured endpoint exempt, redirect not, `web.allow`, the checked
+  address is the one connected), project-scope keys ignored, the fallback order and the all-empty and all-failed
+  results, the Jina Reader fallback and its setting, the tool names and effects, `-builtin:web`, `--offline`.
 - Real model, by hand on Claude Haiku 5.5, never in CI: one session searches, fetches a page, reads a stored page in
   parts, runs a codemode script that fetches several pages, and is refused a loopback URL. Same sandboxing as the other
   real suites (temporary agent dir and HOME, auth copied in).
@@ -126,7 +180,7 @@ does not. A session started with `-builtin:web` has no such tools, and those age
 | PR | Content |
 |---|---|
 | 1 | this spec |
-| 2 | `packages/xpi-web` and `builtin:web`: `web_search`, `web_fetch` (pages and PDF), `web_read`, the providers of 5, settings, the network rules, offline tests; user docs (`docs/web.md`), `settings.md`, `porting.md` entry and guide, `docs/xin-pi.md` (fork point, core changes if any), README |
+| 2 | `packages/xpi-web` and `builtin:web`: `web_search`, `web_fetch` (pages, PDF, Jina Reader fallback), `web_read`, the providers of 5, settings, the network rules, offline tests; user docs (`docs/web.md`), `settings.md`, `porting.md` entry and guide (Linux first, then macOS; Windows: no `gh` or `git` means no GitHub URLs, temporary clone directory), `docs/xin-pi.md` (fork point, core changes if any), README |
 | 3 | GitHub URLs in `web_fetch`, `web_check`, the subagent tool lists, the real-model test; docs for each |
 
 Then release v1.20.0. Each PR: CI, then an independent Claude Opus review, recorded on the PR, before merge.
@@ -147,3 +201,10 @@ Then release v1.20.0. Each PR: CI, then an independent Claude Opus review, recor
 12. Configured providers first, then Exa, then DuckDuckGo.
 13. Kept modules' offline tests in CI; a real Haiku end-to-end run by hand.
 14. Spec PR, then two implementation PRs, then v1.20.0.
+
+Grill 2 (2026-11-29, after the spec review):
+
+15. 198.18.0.0/15 (fake-IP proxies) is allowed by default.
+16. Endpoints configured in the global settings are exempt from the private-network rule; redirects are not.
+17. A project's settings can set only non-network items of `web` (`search.order`, `fetch.jinaReader`).
+18. `web_fetch` falls back to Jina Reader when the local fetch fails; a setting turns it off.
