@@ -350,6 +350,16 @@ export function createMcpExtension(options: McpExtensionOptions = {}): Extension
 		const emitChange = () => {
 			for (const listener of listeners) listener();
 			// The codemode description shows a server that has no tools yet as `(connecting)`.
+			// A server that connected without offering indirect tools leaves that list too: the second channel lets
+			// the announcement say "connected, no tools" instead of blaming the connection.
+			pi.events.emit(
+				"mcp:connected-namespaces",
+				servers.flatMap((server) =>
+					isEnabled(server) && hasIndirectTools(server.entry) && server.connection?.state === "connected"
+						? [mcpNamespace(server.entry.name)]
+						: [],
+				),
+			);
 			pi.events.emit(
 				"mcp:pending-namespaces",
 				servers.flatMap((server) =>

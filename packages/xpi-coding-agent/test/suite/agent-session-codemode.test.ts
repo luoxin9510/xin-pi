@@ -588,7 +588,7 @@ text(JSON.stringify({ missing, namespace: await describeNamespace("ecoh") }));`,
 			expect(text).toContain("Instructions:\nUse big carefully.");
 			expect(text).toContain("too long to list here");
 			expect(text).toContain('describeTool(["<name>", ...])');
-			expect(text).toContain("- big__tool_0: Does big thing 0");
+			expect(text).toContain("- big__tool_0(value): Does big thing 0");
 			expect(text).not.toContain("big__tool_0(args");
 		});
 

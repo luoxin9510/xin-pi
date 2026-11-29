@@ -59,7 +59,7 @@
    "cost": 0.00126544,
    "leak": false,
    "fixtureLeak": false,
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/delegation-eval-EAOrCm"
+   "dir": "<tmp>/delegation-eval-EAOrCm"
   },
   {
    "task": "call sites in 40 files",
@@ -103,7 +103,7 @@
    "cost": 0.00122746,
    "leak": false,
    "fixtureLeak": false,
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/delegation-eval-U4F9YK"
+   "dir": "<tmp>/delegation-eval-U4F9YK"
   },
   {
    "task": "six independent modules",
@@ -147,7 +147,7 @@
    "cost": 0.001874775,
    "leak": false,
    "fixtureLeak": false,
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/delegation-eval-2L6OHa"
+   "dir": "<tmp>/delegation-eval-2L6OHa"
   },
   {
    "task": "digest of a 3000-line log",
@@ -191,7 +191,7 @@
    "cost": 0.00392409,
    "leak": false,
    "fixtureLeak": false,
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/delegation-eval-AyLNso"
+   "dir": "<tmp>/delegation-eval-AyLNso"
   },
   {
    "task": "six independent modules",
@@ -236,7 +236,7 @@
    "cost": 0.0019381,
    "leak": false,
    "fixtureLeak": false,
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/delegation-eval-7Gq87z"
+   "dir": "<tmp>/delegation-eval-7Gq87z"
   },
   {
    "task": "digest of a 3000-line log",
@@ -280,7 +280,7 @@
    "cost": 0.004236445,
    "leak": false,
    "fixtureLeak": false,
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/delegation-eval-E0puHV"
+   "dir": "<tmp>/delegation-eval-E0puHV"
   },
   {
    "task": "three facts in three places",
@@ -324,7 +324,7 @@
    "cost": 0.0011255700000000002,
    "leak": false,
    "fixtureLeak": false,
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/delegation-eval-2TWaIc"
+   "dir": "<tmp>/delegation-eval-2TWaIc"
   },
   {
    "task": "one-line fix",
@@ -369,7 +369,7 @@
    "cost": 0.0008740250000000001,
    "leak": false,
    "fixtureLeak": false,
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/delegation-eval-MKsZpe"
+   "dir": "<tmp>/delegation-eval-MKsZpe"
   },
   {
    "task": "three facts in three places",
@@ -414,7 +414,7 @@
    "cost": 0.001146965,
    "leak": false,
    "fixtureLeak": false,
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/delegation-eval-wbjATW"
+   "dir": "<tmp>/delegation-eval-wbjATW"
   },
   {
    "task": "one-line fix",
@@ -459,7 +459,7 @@
    "cost": 0.000708225,
    "leak": false,
    "fixtureLeak": false,
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/delegation-eval-Hxxxh1"
+   "dir": "<tmp>/delegation-eval-Hxxxh1"
   },
   {
    "task": "eight steps in a chain",
@@ -503,7 +503,7 @@
    "cost": 0.0006067,
    "leak": false,
    "fixtureLeak": false,
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/delegation-eval-2sWeGd"
+   "dir": "<tmp>/delegation-eval-2sWeGd"
   },
   {
    "task": "bugs in one evaluator",
@@ -548,7 +548,7 @@
    "cost": 0.0018578,
    "leak": false,
    "fixtureLeak": false,
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/delegation-eval-30EYcP"
+   "dir": "<tmp>/delegation-eval-30EYcP"
   },
   {
    "task": "bugs in one evaluator",
@@ -593,7 +593,7 @@
    "cost": 0.00222355,
    "leak": false,
    "fixtureLeak": false,
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/delegation-eval-01nhUB"
+   "dir": "<tmp>/delegation-eval-01nhUB"
   },
   {
    "task": "eight steps in a chain",
@@ -637,7 +637,7 @@
    "cost": 0.0006134650000000001,
    "leak": false,
    "fixtureLeak": false,
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/delegation-eval-go6HSR"
+   "dir": "<tmp>/delegation-eval-go6HSR"
   },
   {
    "task": "three bugs behind a test that stops at the first",
@@ -682,7 +682,7 @@
    "cost": 0.00183257,
    "leak": false,
    "fixtureLeak": false,
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/delegation-eval-jUL1E4"
+   "dir": "<tmp>/delegation-eval-jUL1E4"
   },
   {
    "task": "a function from a written spec, with tests",
@@ -726,7 +726,7 @@
    "cost": 0.003178545,
    "leak": false,
    "fixtureLeak": false,
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/delegation-eval-Pv5yRb"
+   "dir": "<tmp>/delegation-eval-Pv5yRb"
   },
   {
    "task": "a function from a written spec, with tests",
@@ -772,7 +772,7 @@
    "cost": 0.00329031,
    "leak": false,
    "fixtureLeak": false,
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/delegation-eval-x4lgim"
+   "dir": "<tmp>/delegation-eval-x4lgim"
   },
   {
    "task": "three bugs behind a test that stops at the first",
@@ -817,7 +817,7 @@
    "cost": 0.0021998300000000003,
    "leak": false,
    "fixtureLeak": false,
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/delegation-eval-m7ek5W"
+   "dir": "<tmp>/delegation-eval-m7ek5W"
   },
   {
    "task": "a rename with look-alikes",
@@ -860,7 +860,7 @@
    "cost": 0.002967545,
    "leak": false,
    "fixtureLeak": false,
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/delegation-eval-gBC6pt"
+   "dir": "<tmp>/delegation-eval-gBC6pt"
   },
   {
    "task": "a rename with look-alikes",
@@ -903,7 +903,7 @@
    "cost": 0.003058015,
    "leak": false,
    "fixtureLeak": false,
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/delegation-eval-xCvCQ3"
+   "dir": "<tmp>/delegation-eval-xCvCQ3"
   }
  ]
 }

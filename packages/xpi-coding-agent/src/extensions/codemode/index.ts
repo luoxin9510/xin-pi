@@ -11,10 +11,16 @@
 import type { ExtensionAPI, ExtensionFactory } from "../../core/extensions/types.ts";
 import type { CodemodeMode } from "../../core/settings-manager.ts";
 import { CODEMODE_NAMESPACES_MESSAGE_TYPE, createAnnouncer, renderNamespacesEntry } from "./announce.ts";
-import { createCodemodeToolDefinition, DEFAULT_CODEMODE_CORE_TOOLS, type PendingNamespace } from "./tool.ts";
+import {
+	createCodemodeToolDefinition,
+	DEFAULT_CODEMODE_CORE_TOOLS,
+	type PendingCheck,
+	type PendingNamespace,
+} from "./tool.ts";
 
 /** Event bus channel on which the MCP extension publishes servers that are configured but not connected. */
 export const CODEMODE_PENDING_CHANNEL = "mcp:pending-namespaces";
+export const CODEMODE_CONNECTED_CHANNEL = "mcp:connected-namespaces";
 
 export interface CodemodeExtensionOptions {
 	/** Overrides the `codemode.mode` setting. */
@@ -66,14 +72,24 @@ export function createCodemodeExtension(options: CodemodeExtensionOptions = {}):
 		let sessionId: string | undefined;
 		const announcer = createAnnouncer(pi);
 		let pending: readonly PendingNamespace[] = [];
-		let checkPending: ((pending: readonly PendingNamespace[]) => void) | undefined;
+		let connected: ReadonlySet<string> = new Set();
+		let checkPending: PendingCheck | undefined;
 		pi.on("session_start", (_event, ctx) => {
 			sessionId = ctx.sessionManager.getSessionId();
 			announcer.load(ctx.sessionManager.getBranch());
 		});
 		pi.on("session_compact", () => announcer.repeat());
-		pi.on("session_shutdown", () => announcer.dispose());
+		pi.on("session_shutdown", () => {
+			// Nothing may call the announcer after it is disposed: end the watch and its waiting timers first.
+			checkPending?.cancel();
+			checkPending = undefined;
+			announcer.dispose();
+		});
 		pi.registerMessageRenderer(CODEMODE_NAMESPACES_MESSAGE_TYPE, renderNamespacesEntry);
+		// Published before the pending list in the same turn, so the check sees it.
+		pi.events.on(CODEMODE_CONNECTED_CHANNEL, (data) => {
+			connected = new Set(data as string[]);
+		});
 		pi.events.on(CODEMODE_PENDING_CHANNEL, (data) => {
 			pending = data as PendingNamespace[];
 			checkPending?.(pending);
@@ -93,6 +109,7 @@ export function createCodemodeExtension(options: CodemodeExtensionOptions = {}):
 				getIndexBudget: () => options.indexBudget ?? readIndexBudget(pi),
 				getDescribeBudget: () => options.describeBudget ?? readDescribeBudget(pi),
 				getPendingNamespaces: () => pending,
+				isConnected: (name) => connected.has(name),
 				watchPending: (check) => {
 					checkPending = check;
 				},

@@ -102,7 +102,7 @@ changed it are dropped for the text, and handled as follows:
 | Mode, `coreTools`, budgets, add-on answers | read once, at the commit; a change applies to the next new session |
 | Active set | ignored for the text. In `only`, `hiddenDeclarations` stays dynamic (it is not part of the cached prefix: a hidden tool is simply not sent), so a direct tool that is activated later is hidden and announced instead of being declared |
 | Namespace metadata, tool descriptions | the frozen lines keep the old words; `describeNamespace()` and `describeTool()` read live data |
-| `on` mode per-tool notes | frozen with the rest: `descriptions` returned by `prepareLoadout` is the frozen map, not recomputed; only for the declared tools a script can call, the tools the loadout annotates (a model-only tool, or one that stopped being callable, keeps the core's description) |
+| `on` mode per-tool notes | frozen with the rest: `descriptions` returned by `prepareLoadout` is the frozen map, not recomputed; only for the declared tools a script can call, the tools the loadout annotates (a model-only tool, or one that stopped being callable, keeps the core's description). When a declared tool stops being script-callable mid-session in `on`, its frozen note is dropped and its description changes; that happens only together with a loadout change that already changes that tool |
 
 #### 2.3 When the text is committed (review 1, blocker 2)
 
@@ -243,7 +243,11 @@ Two refinements after the first real run and the review:
 - A server that was `(connecting)` in the text and ends without tools (its connection failed or timed out, it needs a
   sign-in, it was disabled) never registers anything, so no registry refresh reports it. The MCP extension's pending
   list (`mcp:pending-namespaces`) is the signal: a name that left it and has no tools one second later is announced as
-  `Not available (the connection failed or needs a sign-in): <name>.` (`NamespaceChange.unavailable`). The connect
+  `Not available (the connection failed or needs a sign-in): <name>.` (`NamespaceChange.unavailable`). A name that
+  left the list while the host says it is connected (`mcp:connected-namespaces`) is a server that connected with no
+  tools: `Connected, no tools: <name>.` (`NamespaceChange.empty`). The check looks only at the session the tool
+  definition serves now, and `session_shutdown` cancels it with its waiting timer, so nothing calls the announcer
+  after it is disposed. The connect
   timeout of the MCP client turns a stuck connection into this case.
 
 #### 3.4 After compaction and in subagents
@@ -373,8 +377,11 @@ Tools (call as tools.<name>(args)):
 <for each tool, renderToolSample(declaration with guidelines): its description, then the ts declaration with the input type and the return shape>
 ```
 
-  Over the budget the `Tools` part is one line per tool, `- <name>: <first sentence>`, under a sentence that says the
-  signatures are too long to list and to use `await describeTool(["<name>", ...])`; the instructions stay. Each name of
+  Over the budget the `Tools` part is one line per tool, `- <name>(<top-level parameter names>): <first sentence>`
+  (optional parameters end in `?`, nested types are not expanded, more than six names end in `…`, e.g.
+  `inventory_request_restock(warehouse, sku, quantity): Order more of one item`; `renderToolListLine`), so a tool with
+  simple parameters needs no second lookup. A closing line says that for an object parameter or the exact types the
+  script uses `await describeTool(["<name>", ...])`; the instructions stay. Each name of
   an array is judged by itself; `{ json: true }` is not limited. `describeTool` takes a name or an array of names (one
   text, `---` between, `No tool "x".` for an unknown one).
 

@@ -359,7 +359,7 @@ describe("AgentSession MCP integration", () => {
 		expect(nestedToolNames(harness)).toEqual([searchName, "mcp__docs__fail", "mcp__docs__shot"]);
 		// The description has one line for the server and no declaration of its tools.
 		const codemode = harness.session.agent.state.tools.find((tool) => tool.name === "codemode");
-		expect(codemode?.description).toContain("- mcp__docs: search, fail, shot (3 tools)");
+		expect(codemode?.description).toContain("- mcp__docs: fail, search, shot (3 tools)");
 		expect(codemode?.description).not.toContain("### `mcp__docs__");
 		expect(codemode?.description).not.toContain("Shared MCP Types:");
 

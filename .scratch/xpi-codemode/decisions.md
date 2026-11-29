@@ -118,8 +118,8 @@ Taken as defaults after review 1 (told to the owner in the summary)
 
 29. (Q27, spec 01) `describeNamespace`'s "everything in one result" has a ceiling. The setting `codemode.describeBudget`
     (default 4000 estimated tokens, characters / 4, next to `indexBudget`) is how much of the signatures of one namespace
-    a result may carry. Within it, all signatures come at once (decision 5). Over it, the result has each tool's name and
-    one sentence, and says to get the signatures it needs with `describeTool([...])`, which now takes several names.
+    a result may carry. Within it, all signatures come at once (decision 5). Over it, the result has each tool's name, parameter names and
+    one sentence (`name(a, b?): sentence`), and says to get the signatures it needs with `describeTool([...])`, which now takes several names.
     The namespace's instructions (and, from spec 02, its template list) are always given. A call with several
     namespaces judges each one by itself. `{ json: true }` is not limited.
 

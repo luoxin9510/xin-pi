@@ -58,9 +58,9 @@ import {
 	type CodemodeToolOptions,
 	DEFAULT_CODEMODE_CORE_TOOLS,
 	DEFAULT_CODEMODE_DESCRIBE_BUDGET,
-	firstSentence,
 	getCodemodeCallableTools,
 	renderIndexLine,
+	renderToolListLine,
 	toCodemodeDeclaration,
 } from "./tool.ts";
 
@@ -1072,12 +1072,7 @@ function createDiscoveryGlobals(
 			(options.getDescribeBudget?.() ?? DEFAULT_CODEMODE_DESCRIBE_BUDGET);
 		const toolsPart = fits
 			? `Tools (call as tools.<name>(args)):\n${declarations}`
-			: `Tools (call as tools.<name>(args)). The signatures of all ${members.length} are too long to list here; get the ones you need with \`await describeTool(["<name>", ...])\`:\n${members
-					.map((tool) => {
-						const sentence = firstSentence(tool.description);
-						return `- ${toCodemodeIdentifier(tool.name)}${sentence ? `: ${sentence}` : ""}`;
-					})
-					.join("\n")}`;
+			: `Tools (call as tools.<name>(args)). The signatures of all ${members.length} are too long to list here; each line shows the parameter names (\`?\` marks an optional one):\n${members.map(renderToolListLine).join("\n")}\nWhen a parameter is an object or you need the exact types, use \`await describeTool(["<name>", ...])\`.`;
 		const text = [
 			head,
 			...(namespace?.instructions ? [`Instructions:\n${namespace.instructions}`] : []),

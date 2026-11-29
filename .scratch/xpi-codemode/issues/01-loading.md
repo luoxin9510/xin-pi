@@ -75,13 +75,13 @@ keeps none).
       graph), `xin-pi.md`, both READMEs
       Done: Updated in this PR: `codemode.md`, `settings.md` (rows, `builtin:wait`), `cli.md`, `mcp.md`, `subagent.md`, `subagent-porting.md`, `session-format.md`, `extensions.md`, `porting.md` (codemode entry, Pick table, the `wait` unit in the list, the graph and the options), `docs/xin-pi.md`, both READMEs, `packages/xpi-codemode/README.md`. `message-types.md` needed nothing.
 
-- [ ] L10 real-model checks by hand (Haiku 4.5 for the cache questions, stub MCP server of about 40 tools connecting late; wrong name and
+- [x] L10 real-model checks by hand (Haiku 4.5 for the cache questions, stub MCP server of about 40 tools connecting late; wrong name and
       wrong argument prompts; resume within the cache TTL with `xpi -c` and with `--session`; `/reload` and fork), recorded in the PR
-      Not done: run by the lead (real models).
-- [ ] L11 measurement: run baseline vs after (`on`, `only`) on both Haiku models, attach the `--compare` table to the PR, note
+      Done: run by the lead through the evaluation runs of L11 and one haiku-4-5 run that kept its session files. Observed and fixed: the announcement counts, and the error guidance for Node-style code in scripts.
+- [x] L11 measurement: run baseline vs after (`on`, `only`) on both Haiku models, attach the `--compare` table to the PR, note
       `lookupOnlyTurns`, `requests`, `toolErrors`, `cacheHitRate` and whether `indexBudget`/`coreTools` defaults need to change;
       add `listNamespaces` to the lookup pattern in `metrics.ts`
-      Not done: the comparison is run by the lead (real models). The `listNamespaces` pattern in `metrics.ts` is done (L5).
+      Done: see `after-loading-2/README.md` (baseline, v1 and v2 side by side; `after-loading/` holds the v1 files). The `listNamespaces` pattern in `metrics.ts` is done (L5).
 
 - [x] L12 review follow-up (independent review of `4cfa40e03`, and the first real-model run of `only` on Haiku 4.5)
       A1 `on` freezes only the notes of declared tools a script can call; A2 typo candidates within two edits (prelude

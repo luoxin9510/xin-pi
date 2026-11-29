@@ -102,7 +102,8 @@ Paths below are relative to the repository root; `coding-agent/` stands for `pac
   (the descriptions `getCurrentTools` finds in the branch's system messages) in `src/core/extensions/types.ts`;
   `pi.sendMessage(..., { deliverAs: "steer" })` and `registerMessageRenderer` for the `codemode-namespaces` message
   (`announce.ts`); the `mcp:pending-namespaces` event-bus channel the MCP extension publishes (servers shown as
-  `(connecting)`, `src/extensions/mcp/index.ts`; optional); and the `signature` and `namespace` fields of
+  `(connecting)`, `src/extensions/mcp/index.ts`; optional) and its companion `mcp:connected-namespaces` (names that
+  connected, so "connected, no tools" is told apart from a failure); and the `signature` and `namespace` fields of
   `xpi-codemode`'s `toolsJson` (`packages/xpi-codemode/src/runtime/prelude-source.ts`, `execution.ts`, `protocol.ts`),
   which put the signature in the error for a wrong tool name. A host without `beforeRequest`/`recorded` keeps the
   description following its registry, as before.

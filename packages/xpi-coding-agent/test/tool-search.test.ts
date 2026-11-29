@@ -269,7 +269,7 @@ describe("codemode description index", () => {
 		expect(description.indexOf("### `read`")).toBeLessThan(description.indexOf("### `bash`"));
 		expect(description).toContain("Other namespaces. One line each:");
 		expect(description).toContain("- mcp__github: GitHub server (3 tools)");
-		expect(description).toContain("- mcp__docs: search, long (2 tools)");
+		expect(description).toContain("- mcp__docs: long, search (2 tools)");
 		expect(description).toContain("- grep: Search file contents with ripgrep (1 tool)");
 		expect(description).not.toContain("### `grep`");
 		// #10555: the lookup helpers are async; without `await` scripts serialize the promise as {}.

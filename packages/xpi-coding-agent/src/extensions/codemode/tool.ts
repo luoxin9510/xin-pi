@@ -93,6 +93,8 @@ export interface CodemodeToolOptions {
 	getDescribeBudget?: () => number | undefined;
 	/** Namespaces that are configured but have no tools yet (MCP servers still connecting). */
 	getPendingNamespaces?: () => readonly PendingNamespace[];
+	/** Whether the host's connection to the namespace is up (a server that connected and offered no tools). */
+	isConnected?: (name: string) => boolean;
 	/** Names announced earlier in the session (from the branch), so a restart does not announce them again. */
 	getAnnounced?: () => Iterable<string>;
 	/** A namespace appeared or went away after the description was committed. */
@@ -102,12 +104,22 @@ export interface CodemodeToolOptions {
 	 * `(connecting)` in the committed text and is neither pending nor registered after a grace period is announced as
 	 * unavailable. No loadout is needed, since a failed server registers nothing.
 	 */
-	watchPending?: (check: (pending: readonly PendingNamespace[]) => void) => void;
+	watchPending?: (check: PendingCheck) => void;
 	/**
 	 * The mode of the committed description of this session, once there is one. Set by
 	 * {@link createCodemodeToolDefinition}; the live {@link getMode} says what a new session would do.
 	 */
 	getCommittedMode?: () => CodemodeMode | undefined;
+}
+
+/**
+ * The function the host calls when the pending list changed. `cancel()` ends the watch (session shutdown, reload):
+ * later calls do nothing and the grace timers that are waiting are cleared, so no announcer is called after it is
+ * disposed.
+ */
+export interface PendingCheck {
+	(pending: readonly PendingNamespace[]): void;
+	cancel(): void;
 }
 
 /** A namespace that is configured but not connected: the index shows it as `(connecting)`. */
@@ -127,6 +139,8 @@ export interface NamespaceChange {
 	removed: readonly string[];
 	/** Namespaces that were `(connecting)` in the text and ended without tools (failed, needs sign-in, disabled). */
 	unavailable: readonly string[];
+	/** Namespaces that were `(connecting)` in the text, connected, and have no tools. */
+	empty: readonly string[];
 }
 
 const TEXT_OUTPUT_SCHEMA: CodemodeJsonSchema = { type: "string" };
@@ -352,16 +366,37 @@ export function firstSentence(text: string | undefined): string {
 	return sentence.length > MAX_SENTENCE_CHARS ? `${sentence.slice(0, MAX_SENTENCE_CHARS - 1).trimEnd()}…` : sentence;
 }
 
+/** Top-level parameter names shown in a list line; the rest become `…`. */
+const MAX_LISTED_PARAMETERS = 6;
+
+/**
+ * One line of the over-budget `describeNamespace()` list: `name(a, b?): first sentence`. Top-level parameter names
+ * only, optional ones with `?`, nested types not expanded. A tool whose parameters are simple needs no second lookup.
+ */
+export function renderToolListLine(tool: AgentTool<any>): string {
+	const schema = tool.parameters as { properties?: Record<string, unknown>; required?: string[] };
+	const required = new Set(schema.required ?? []);
+	const names = Object.keys(schema.properties ?? {}).map((name) => (required.has(name) ? name : `${name}?`));
+	const shown = names.slice(0, MAX_LISTED_PARAMETERS).join(", ");
+	const parameters = names.length > MAX_LISTED_PARAMETERS ? `${shown}, …` : shown;
+	const sentence = firstSentence(tool.description);
+	return `- ${toCodemodeIdentifier(tool.name)}(${parameters})${sentence ? `: ${sentence}` : ""}`;
+}
+
 /** Names shown in the line of a namespace that has no description of its own. */
 const MAX_LISTED_NAMES = 3;
 
 /** `get_stock, low_stock_report, …`: the first tool names of a namespace, without its `<namespace>__` prefix. */
 function listToolNames(namespaceId: string, members: readonly AgentTool<any>[]): string {
 	const prefix = `${namespaceId}__`;
-	const names = members.slice(0, MAX_LISTED_NAMES).map((tool) => {
-		const id = toCodemodeIdentifier(tool.name);
-		return id.startsWith(prefix) && id.length > prefix.length ? id.slice(prefix.length) : id;
-	});
+	// Sorted by name (code units), so the text does not depend on the registration order.
+	const names = members
+		.map((tool) => {
+			const id = toCodemodeIdentifier(tool.name);
+			return id.startsWith(prefix) && id.length > prefix.length ? id.slice(prefix.length) : id;
+		})
+		.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+		.slice(0, MAX_LISTED_NAMES);
 	const text = `${names.join(", ")}${members.length > names.length ? ", …" : ""}`;
 	return text.length > MAX_SENTENCE_CHARS ? `${text.slice(0, MAX_SENTENCE_CHARS - 1).trimEnd()}…` : text;
 }
@@ -788,7 +823,7 @@ function detectNamespaceChange(
 	}
 	for (const entry of entries) if (!entry.connecting) state.seen.add(entry.name);
 	if (added.length > 0 || updated.length > 0 || removed.length > 0) {
-		options.onNamespacesChanged?.({ added, updated, removed, unavailable: [] });
+		options.onNamespacesChanged?.({ added, updated, removed, unavailable: [], empty: [] });
 	}
 }
 
@@ -879,25 +914,46 @@ const PENDING_GRACE_MS = 1000;
  * text a moment after it left the list is announced as unavailable.
  */
 function watchPendingNamespaces(options: CodemodeToolOptions, sessions: ReadonlyMap<string, FrozenSession>): void {
-	options.watchPending?.((pending) => {
-		const live = new Set(pending.map((namespace) => toCodemodeIdentifier(namespace.name)));
-		for (const state of sessions.values()) {
+	const timers = new Set<ReturnType<typeof setTimeout>>();
+	let cancelled = false;
+	const check: PendingCheck = Object.assign(
+		(pending: readonly PendingNamespace[]) => {
+			if (cancelled) return;
+			// Only the session this tool definition serves now: another session's state is not announced here.
+			const sessionId = options.getSessionId?.();
+			const state = sessionId === undefined ? undefined : sessions.get(sessionId);
+			if (!state) return;
+			const live = new Set(pending.map((namespace) => toCodemodeIdentifier(namespace.name)));
 			const lost = [...state.connecting].filter((name) => !live.has(name));
-			if (lost.length === 0) continue;
-			setTimeout(() => {
+			if (lost.length === 0) return;
+			const timer = setTimeout(() => {
+				timers.delete(timer);
+				if (cancelled) return;
 				const stillPending = new Set(
 					(options.getPendingNamespaces?.() ?? []).map((namespace) => toCodemodeIdentifier(namespace.name)),
 				);
-				const unavailable = lost.filter((name) => state.connecting.has(name) && !stillPending.has(name));
-				for (const name of unavailable) {
+				const ended = lost.filter((name) => state.connecting.has(name) && !stillPending.has(name));
+				for (const name of ended) {
 					state.connecting.delete(name);
 					state.gone.add(name);
 				}
-				if (unavailable.length > 0)
-					options.onNamespacesChanged?.({ added: [], updated: [], removed: [], unavailable });
-			}, PENDING_GRACE_MS).unref();
-		}
-	});
+				const empty = ended.filter((name) => options.isConnected?.(name) === true);
+				const unavailable = ended.filter((name) => !empty.includes(name));
+				if (ended.length > 0)
+					options.onNamespacesChanged?.({ added: [], updated: [], removed: [], unavailable, empty });
+			}, PENDING_GRACE_MS);
+			timer.unref();
+			timers.add(timer);
+		},
+		{
+			cancel: () => {
+				cancelled = true;
+				for (const timer of timers) clearTimeout(timer);
+				timers.clear();
+			},
+		},
+	);
+	options.watchPending?.(check);
 }
 
 /** Script globals that list or look up tools and namespaces, which the script may then call by any name. */

@@ -12,8 +12,10 @@ import {
 	type CodemodeToolOptions,
 	createCodemodeToolDefinition,
 	type NamespaceChange,
+	type PendingCheck,
 	type PendingNamespace,
 	parseDescriptionNames,
+	renderToolListLine,
 } from "../src/extensions/codemode/tool.ts";
 
 function tool(name: string, description: string): AgentTool {
@@ -55,7 +57,7 @@ function loadout(fixture: Fixture): ToolLoadout {
 function setup(options: CodemodeToolOptions = {}) {
 	const changes: NamespaceChange[] = [];
 	let sessionId: string | undefined = "s1";
-	let watched: ((pending: readonly PendingNamespace[]) => void) | undefined;
+	let watched: PendingCheck | undefined;
 	const definition = createCodemodeToolDefinition({
 		watchPending: (check) => {
 			watched = check;
@@ -75,6 +77,7 @@ function setup(options: CodemodeToolOptions = {}) {
 	return {
 		changes,
 		checkPending: (pending: readonly PendingNamespace[]) => watched?.(pending),
+		cancelPending: () => watched?.cancel(),
 		prepare,
 		setSession: (id: string | undefined) => {
 			sessionId = id;
@@ -266,7 +269,7 @@ describe("index entries", () => {
 		);
 		const entries = buildIndexEntries(many, () => ({ name: "mcp__fixture" }));
 		expect(entries).toHaveLength(1);
-		expect(entries[0].sentence).toBe("item_0, item_1, item_2, …");
+		expect(entries[0].sentence).toBe("item_0, item_1, item_10, …");
 		expect(entries[0].tools).toBe(41);
 		// Three tools or fewer: all the names, no ellipsis. Instructions or a description still win.
 		expect(buildIndexEntries(many.slice(0, 2), () => ({ name: "mcp__fixture" }))[0].sentence).toBe("item_0, item_1");
@@ -382,6 +385,19 @@ describe("late registration", () => {
 				"Not available (the connection failed or needs a sign-in): mcp__x.",
 			);
 		});
+
+		it("says a namespace connected and has no tools, apart from one that failed", () => {
+			const text = renderNamespacesMessage("New:", {
+				added: [],
+				removed: [],
+				unavailable: ["mcp__bad"],
+				empty: ["mcp__quiet"],
+			});
+			expect(text).toBe(
+				"Not available (the connection failed or needs a sign-in): mcp__bad.\nConnected, no tools: mcp__quiet.",
+			);
+			expect(text).not.toMatch(/failed.*mcp__quiet/);
+		});
 	});
 
 	describe("a server that never connects", () => {
@@ -408,6 +424,52 @@ describe("late registration", () => {
 			expect(changes).toHaveLength(1);
 		});
 
+		it("is announced as connected without tools when the host says it connected", () => {
+			vi.useFakeTimers();
+			let pending: PendingNamespace[] = [{ name: "mcp__tickets" }, { name: "mcp__bad" }];
+			const { prepare, changes, checkPending } = setup({
+				getPendingNamespaces: () => pending,
+				isConnected: (name) => name === "mcp__tickets",
+			});
+			prepare({ tools: [read], beforeRequest: true });
+			pending = [];
+			checkPending(pending);
+			vi.advanceTimersByTime(2000);
+			expect(changes).toHaveLength(1);
+			expect(changes[0].empty).toEqual(["mcp__tickets"]);
+			expect(changes[0].unavailable).toEqual(["mcp__bad"]);
+		});
+
+		it("looks only at the session it serves now", () => {
+			vi.useFakeTimers();
+			let pending: PendingNamespace[] = [{ name: "mcp__tickets" }];
+			const { prepare, changes, checkPending, setSession } = setup({ getPendingNamespaces: () => pending });
+			prepare({ tools: [read], beforeRequest: true });
+			// Another session takes over; the first one's `(connecting)` names are not announced into it.
+			pending = [];
+			setSession("s2");
+			prepare({ tools: [read], beforeRequest: true });
+			checkPending(pending);
+			vi.advanceTimersByTime(2000);
+			expect(changes).toEqual([]);
+		});
+
+		it("ends the watch on cancel: no check runs and a waiting timer does not fire", () => {
+			vi.useFakeTimers();
+			let pending: PendingNamespace[] = [{ name: "mcp__tickets" }];
+			const { prepare, changes, checkPending, cancelPending } = setup({ getPendingNamespaces: () => pending });
+			prepare({ tools: [read], beforeRequest: true });
+			pending = [];
+			checkPending(pending);
+			expect(vi.getTimerCount()).toBe(1);
+			cancelPending();
+			expect(vi.getTimerCount()).toBe(0);
+			vi.advanceTimersByTime(2000);
+			expect(changes).toEqual([]);
+			checkPending(pending);
+			expect(vi.getTimerCount()).toBe(0);
+		});
+
 		it("is not unavailable when its tools registered meanwhile", () => {
 			vi.useFakeTimers();
 			let pending: PendingNamespace[] = [{ name: "mcp__tickets" }];
@@ -420,5 +482,72 @@ describe("late registration", () => {
 			expect(changes.flatMap((change) => change.unavailable)).toEqual([]);
 			expect(changes[0].added.map((entry) => entry.name)).toEqual(["mcp__tickets"]);
 		});
+	});
+});
+
+describe("namespace line without a description", () => {
+	it("lists the first three tool names by name, not by registration order", () => {
+		const names = ["mcp__inv__zeta", "mcp__inv__alpha", "mcp__inv__mid", "mcp__inv__beta"];
+		const namespace = new Map(names.map((name) => [name, { name: "mcp__inv" }] as const));
+		const forward = buildIndexEntries(
+			names.map((name) => tool(name, "x")),
+			(name) => namespace.get(name),
+		);
+		const backward = buildIndexEntries(
+			[...names].reverse().map((name) => tool(name, "x")),
+			(name) => namespace.get(name),
+		);
+		expect(forward[0].sentence).toBe("alpha, beta, mid, …");
+		expect(backward[0].sentence).toBe(forward[0].sentence);
+	});
+});
+
+describe("renderToolListLine", () => {
+	function withParameters(name: string, description: string, parameters: AgentTool["parameters"]): AgentTool {
+		return { ...tool(name, description), parameters };
+	}
+
+	it("shows empty parentheses for a tool without parameters", () => {
+		expect(renderToolListLine(tool("inventory_list", "List items. More."))).toBe("- inventory_list(): List items");
+	});
+
+	it("shows parameter names and marks the optional ones", () => {
+		const line = renderToolListLine(
+			withParameters(
+				"inventory_request_restock",
+				"Order more of one item.",
+				Type.Object({
+					warehouse: Type.String(),
+					sku: Type.String(),
+					quantity: Type.Number(),
+					note: Type.Optional(Type.String()),
+				}),
+			),
+		);
+		expect(line).toBe("- inventory_request_restock(warehouse, sku, quantity, note?): Order more of one item");
+	});
+
+	it("does not expand a nested object parameter", () => {
+		const line = renderToolListLine(
+			withParameters(
+				"order_create",
+				"Create an order.",
+				Type.Object({
+					customer: Type.Object({ id: Type.String(), email: Type.String() }),
+					items: Type.Array(Type.String()),
+				}),
+			),
+		);
+		expect(line).toBe("- order_create(customer, items): Create an order");
+	});
+
+	it("cuts a long parameter list", () => {
+		const properties = Object.fromEntries(Array.from({ length: 9 }, (_, index) => [`p${index}`, Type.String()]));
+		const line = renderToolListLine(withParameters("wide", "Wide.", Type.Object(properties)));
+		expect(line).toBe("- wide(p0, p1, p2, p3, p4, p5, …): Wide");
+	});
+
+	it("leaves out the colon when there is no description", () => {
+		expect(renderToolListLine(tool("bare", ""))).toBe("- bare()");
 	});
 });

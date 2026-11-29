@@ -24,6 +24,8 @@ export interface NamespacesDetails {
 	removed: string[];
 	/** Namespaces the text showed as `(connecting)` that ended without tools. */
 	unavailable?: string[];
+	/** Namespaces the text showed as `(connecting)` that connected and have no tools. */
+	empty?: string[];
 }
 
 function renderLines(lines: readonly string[]): string[] {
@@ -44,6 +46,9 @@ export function renderNamespacesMessage(title: string, details: NamespacesDetail
 	if (details.unavailable && details.unavailable.length > 0) {
 		parts.push(`Not available (the connection failed or needs a sign-in): ${details.unavailable.join(", ")}.`);
 	}
+	if (details.empty && details.empty.length > 0) {
+		parts.push(`Connected, no tools: ${details.empty.join(", ")}.`);
+	}
 	if (details.added.length > 0) {
 		parts.push(`Look one up with \`await describeNamespace("${details.added[0].name}")\`.`);
 	}
@@ -56,10 +61,12 @@ export const renderNamespacesEntry: MessageRenderer<NamespacesDetails> = (messag
 	const count = details.added.length;
 	const gone = details.removed.length;
 	const failed = details.unavailable?.length ?? 0;
+	const empty = details.empty?.length ?? 0;
 	const parts = [
 		...(count > 0 ? [`${count} new namespace${count === 1 ? "" : "s"}`] : []),
 		...(gone > 0 ? [`${gone} removed`] : []),
 		...(failed > 0 ? [`${failed} unavailable`] : []),
+		...(empty > 0 ? [`${empty} without tools`] : []),
 	];
 	let text = theme.fg("dim", `codemode: ${parts.join(", ")}`);
 	if (expanded) text += `\n${theme.fg("dim", typeof message.content === "string" ? message.content : "")}`;
@@ -93,7 +100,7 @@ export interface Announcer {
 
 export function createAnnouncer(pi: ExtensionAPI): Announcer {
 	let announced = new Map<string, string>();
-	let queued: NamespacesDetails = { added: [], removed: [], unavailable: [] };
+	let queued: NamespacesDetails = { added: [], removed: [], unavailable: [], empty: [] };
 	let timer: NodeJS.Timeout | undefined;
 	let firstQueuedAt = 0;
 
@@ -117,8 +124,14 @@ export function createAnnouncer(pi: ExtensionAPI): Announcer {
 	const flush = () => {
 		timer = undefined;
 		const details = queued;
-		queued = { added: [], removed: [], unavailable: [] };
-		if (details.added.length === 0 && details.removed.length === 0 && !details.unavailable?.length) return;
+		queued = { added: [], removed: [], unavailable: [], empty: [] };
+		if (
+			details.added.length === 0 &&
+			details.removed.length === 0 &&
+			!details.unavailable?.length &&
+			!details.empty?.length
+		)
+			return;
 		send("New in codemode since the session started:", details);
 	};
 
@@ -132,6 +145,11 @@ export function createAnnouncer(pi: ExtensionAPI): Announcer {
 				queued.added = queued.added.map((queuedEntry) =>
 					queuedEntry.name === entry.name ? { name: entry.name, line } : queuedEntry,
 				);
+			}
+			for (const name of change.empty) {
+				announced.delete(name);
+				queued.added = queued.added.filter((queuedEntry) => queuedEntry.name !== name);
+				if (!queued.empty?.includes(name)) queued.empty = [...(queued.empty ?? []), name];
 			}
 			for (const name of change.unavailable) {
 				announced.delete(name);
@@ -147,6 +165,7 @@ export function createAnnouncer(pi: ExtensionAPI): Announcer {
 				];
 				queued.removed = queued.removed.filter((name) => name !== entry.name);
 				queued.unavailable = queued.unavailable?.filter((name) => name !== entry.name);
+				queued.empty = queued.empty?.filter((name) => name !== entry.name);
 			}
 			for (const name of change.removed) {
 				announced.delete(name);
@@ -171,7 +190,7 @@ export function createAnnouncer(pi: ExtensionAPI): Announcer {
 		dispose() {
 			if (timer) clearTimeout(timer);
 			timer = undefined;
-			queued = { added: [], removed: [], unavailable: [] };
+			queued = { added: [], removed: [], unavailable: [], empty: [] };
 		},
 	};
 }

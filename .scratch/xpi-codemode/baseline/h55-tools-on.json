@@ -62,7 +62,7 @@
    "cost": 0.0036841500000000006,
    "leak": false,
    "fixtureLeak": false,
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/delegation-eval-SqkrJM"
+   "dir": "<tmp>/delegation-eval-SqkrJM"
   },
   {
    "task": "restock request",
@@ -108,7 +108,7 @@
    "cost": 0.0022566450000000003,
    "leak": false,
    "fixtureLeak": false,
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/delegation-eval-1LvUPR"
+   "dir": "<tmp>/delegation-eval-1LvUPR"
   },
   {
    "task": "restock request",
@@ -155,7 +155,7 @@
    "cost": 0.0027538650000000003,
    "leak": false,
    "fixtureLeak": false,
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/delegation-eval-mqiLBX"
+   "dir": "<tmp>/delegation-eval-mqiLBX"
   },
   {
    "task": "eight conversions",
@@ -199,7 +199,7 @@
    "cost": 0.00134891,
    "leak": false,
    "fixtureLeak": false,
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/delegation-eval-aQxaox"
+   "dir": "<tmp>/delegation-eval-aQxaox"
   },
   {
    "task": "eight conversions",
@@ -243,7 +243,7 @@
    "cost": 0.00137382,
    "leak": false,
    "fixtureLeak": false,
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/delegation-eval-ZhjyZA"
+   "dir": "<tmp>/delegation-eval-ZhjyZA"
   },
   {
    "task": "eight conversions",
@@ -287,7 +287,7 @@
    "cost": 0.00272137,
    "leak": false,
    "fixtureLeak": false,
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/delegation-eval-wckpLI"
+   "dir": "<tmp>/delegation-eval-wckpLI"
   },
   {
    "task": "book a meeting",
@@ -334,7 +334,7 @@
    "cost": 0.002141625,
    "leak": false,
    "fixtureLeak": false,
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/delegation-eval-KRetFK"
+   "dir": "<tmp>/delegation-eval-KRetFK"
   },
   {
    "task": "book a meeting",
@@ -381,7 +381,7 @@
    "cost": 0.00209886,
    "leak": false,
    "fixtureLeak": false,
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/delegation-eval-9dFg6G"
+   "dir": "<tmp>/delegation-eval-9dFg6G"
   },
   {
    "task": "book a meeting",
@@ -430,7 +430,7 @@
    "cost": 0.0025147950000000002,
    "leak": false,
    "fixtureLeak": false,
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/delegation-eval-LosT8R"
+   "dir": "<tmp>/delegation-eval-LosT8R"
   },
   {
    "task": "triage billing tickets",
@@ -480,7 +480,7 @@
    "cost": 0.002441145,
    "leak": false,
    "fixtureLeak": false,
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/delegation-eval-glVpm9"
+   "dir": "<tmp>/delegation-eval-glVpm9"
   },
   {
    "task": "triage billing tickets",
@@ -530,7 +530,7 @@
    "cost": 0.0027366400000000003,
    "leak": false,
    "fixtureLeak": false,
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/delegation-eval-B9zPpZ"
+   "dir": "<tmp>/delegation-eval-B9zPpZ"
   },
   {
    "task": "triage billing tickets",
@@ -581,7 +581,7 @@
    "cost": 0.0026351599999999997,
    "leak": false,
    "fixtureLeak": false,
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/delegation-eval-cRU4qH"
+   "dir": "<tmp>/delegation-eval-cRU4qH"
   },
   {
    "task": "who is free all day",
@@ -626,7 +626,7 @@
    "cost": 0.002476935,
    "leak": false,
    "fixtureLeak": false,
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/delegation-eval-IgPVDR"
+   "dir": "<tmp>/delegation-eval-IgPVDR"
   },
   {
    "task": "who is free all day",
@@ -671,7 +671,7 @@
    "cost": 0.0023346499999999997,
    "leak": false,
    "fixtureLeak": false,
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/delegation-eval-RZTQIC"
+   "dir": "<tmp>/delegation-eval-RZTQIC"
   },
   {
    "task": "who is free all day",
@@ -716,7 +716,7 @@
    "cost": 0.002538485,
    "leak": false,
    "fixtureLeak": false,
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/delegation-eval-iaEJMd"
+   "dir": "<tmp>/delegation-eval-iaEJMd"
   }
  ]
 }
