@@ -57,6 +57,8 @@ import {
 	type CodemodeToolInput,
 	type CodemodeToolOptions,
 	DEFAULT_CODEMODE_CORE_TOOLS,
+	DEFAULT_CODEMODE_DESCRIBE_BUDGET,
+	firstSentence,
 	getCodemodeCallableTools,
 	renderIndexLine,
 	toCodemodeDeclaration,
@@ -464,7 +466,34 @@ function formatError(result: Extract<CodemodeResult, { ok: false }>, calls: read
 				: error.kind === "aborted"
 					? `Script aborted: ${error.message}`
 					: `Script sandbox failed: ${error.message}`;
-	return `${head}\n\n${formatCallSummary(calls)}`;
+	const guidance = error.kind === "script" ? sandboxGuidance(error.name, error.message) : "";
+	return `${head}${guidance}\n\n${formatCallSummary(calls)}`;
+}
+
+/** What a `ReferenceError` for one of these names means: Node habits in a sandbox that has none of them. */
+const NODE_ONLY_NAMES = new Set([
+	"require",
+	"import",
+	"module",
+	"exports",
+	"process",
+	"fs",
+	"path",
+	"Buffer",
+	"fetch",
+	"setTimeout",
+	"setInterval",
+	"setImmediate",
+	"__dirname",
+	"__filename",
+]);
+
+/** One line after an error that comes from writing Node in the sandbox, else empty. */
+function sandboxGuidance(name: string | undefined, message: string): string {
+	if (name !== "ReferenceError") return "";
+	const identifier = /^'?(\w+)'? is not defined/.exec(message)?.[1];
+	if (identifier === undefined || !NODE_ONLY_NAMES.has(identifier)) return "";
+	return "\nThis sandbox has no Node, file system, network or timers. For files and commands use tools.read, tools.write, tools.bash.";
 }
 
 /** Write the full text output to a temp file, like bash does for truncated output. */
@@ -938,13 +967,44 @@ export async function executeCodemode(
 	};
 }
 
+/** Names an unknown-name answer lists. */
+const MAX_UNKNOWN_NAMES = 20;
+
+const comparableName = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+/** Edit distance of two strings, giving up above `limit` (then `limit + 1`). */
+function editDistance(a: string, b: string, limit: number): number {
+	if (Math.abs(a.length - b.length) > limit) return limit + 1;
+	let row = Array.from({ length: b.length + 1 }, (_, index) => index);
+	for (let i = 1; i <= a.length; i++) {
+		const next = [i];
+		for (let j = 1; j <= b.length; j++) {
+			next.push(Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)));
+		}
+		row = next;
+	}
+	return row[b.length];
+}
+
+/** Names close to `query`: the ones containing it or contained in it, else the ones within two edits, nearest first. */
+function closeNames(query: string, names: readonly string[]): string[] {
+	const wanted = comparableName(query);
+	if (wanted === "") return [];
+	const contained = names.filter(
+		(name) => comparableName(name).includes(wanted) || wanted.includes(comparableName(name)),
+	);
+	if (contained.length > 0) return contained;
+	return names
+		.map((name) => ({ name, distance: editDistance(wanted, comparableName(name), 2) }))
+		.filter((candidate) => candidate.distance <= 2)
+		.sort((a, b) => a.distance - b.distance)
+		.map((candidate) => candidate.name);
+}
+
 /**
  * Whether `query` names the namespace: its name or one of its aliases, as written or as the same
  * script identifier (`dev-radius` and `dev_radius` are both `dev_radius`).
  */
-/** Names an unknown-name answer lists. */
-const MAX_UNKNOWN_NAMES = 20;
-
 function isNamespaceName(namespace: ToolNamespace, query: string): boolean {
 	const queryId = toCodemodeIdentifier(query);
 	return [namespace.name, ...(namespace.aliases ?? [])].some(
@@ -967,22 +1027,19 @@ function createDiscoveryGlobals(
 	// Every entry a script may look up, in the order of the description. Tools declared in full in the description
 	// (`only` mode) are not repeated.
 	const indexEntries = () => {
-		const core = new Set(
-			options.getMode?.() === "on" ? [] : (options.getCoreTools?.() ?? DEFAULT_CODEMODE_CORE_TOOLS),
-		);
+		// The mode of the committed text decides which tools it declared in full, not the live setting.
+		const mode = options.getCommittedMode?.() ?? options.getMode?.();
+		const core = new Set(mode === "on" ? [] : (options.getCoreTools?.() ?? DEFAULT_CODEMODE_CORE_TOOLS));
 		return buildIndexEntries(
 			tools.filter((tool) => !core.has(tool.name)),
 			(name) => options.getToolNamespace?.(name),
 			options.getPendingNamespaces?.() ?? [],
 		);
 	};
-	const comparable = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, "");
 	const unknownNamespaceText = (query: string) => {
-		const wanted = comparable(query);
 		const names = indexEntries().map((candidate) => candidate.name);
-		const close = (name: string) =>
-			wanted !== "" && (comparable(name).includes(wanted) || wanted.includes(comparable(name)));
-		const ordered = [...names.filter(close), ...names.filter((name) => !close(name))];
+		const close = closeNames(query, names);
+		const ordered = [...close, ...names.filter((name) => !close.includes(name))];
 		const shown = ordered.slice(0, MAX_UNKNOWN_NAMES);
 		const more = ordered.length > shown.length ? " ..." : "";
 		return `No namespace or tool "${query}". Namespaces: ${shown.join(", ")}${more} (await listNamespaces() lists all).`;
@@ -1009,10 +1066,22 @@ function createDiscoveryGlobals(
 			buildIndexEntries(members, (toolName) => options.getToolNamespace?.(toolName))[0]?.sentence ?? "";
 		const head = `Namespace ${name} (${members.length} tool${members.length === 1 ? "" : "s"})${sentence ? `: ${sentence}` : ""}`;
 		const declarations = members.map((tool) => samples.get(tool.name) ?? "").join("\n\n");
+		// Signatures all at once while they fit the budget; past it, one line per tool and a pointer to `describeTool`.
+		const fits =
+			Math.ceil(declarations.length / CHARS_PER_TOKEN) <=
+			(options.getDescribeBudget?.() ?? DEFAULT_CODEMODE_DESCRIBE_BUDGET);
+		const toolsPart = fits
+			? `Tools (call as tools.<name>(args)):\n${declarations}`
+			: `Tools (call as tools.<name>(args)). The signatures of all ${members.length} are too long to list here; get the ones you need with \`await describeTool(["<name>", ...])\`:\n${members
+					.map((tool) => {
+						const sentence = firstSentence(tool.description);
+						return `- ${toCodemodeIdentifier(tool.name)}${sentence ? `: ${sentence}` : ""}`;
+					})
+					.join("\n")}`;
 		const text = [
 			head,
 			...(namespace?.instructions ? [`Instructions:\n${namespace.instructions}`] : []),
-			`Tools (call as tools.<name>(args)):\n${declarations}`,
+			toolsPart,
 		].join("\n\n");
 		return {
 			text,
@@ -1053,10 +1122,19 @@ function createDiscoveryGlobals(
 			spread: true,
 			execute: (args) => {
 				const [name] = args as unknown[];
-				if (typeof name !== "string") throw new Error("describeTool() expects a tool name");
-				const tool = tools.find(
-					(candidate) => candidate.name === name || toCodemodeIdentifier(candidate.name) === name,
-				);
+				const find = (query: string) =>
+					tools.find((candidate) => candidate.name === query || toCodemodeIdentifier(candidate.name) === query);
+				if (Array.isArray(name) && name.length > 0 && name.every((item) => typeof item === "string")) {
+					// Several names: one text, the signatures of the ones that exist and a line for each that does not.
+					return (name as string[])
+						.map((query) => {
+							const tool = find(query);
+							return tool ? samples.get(tool.name) : `No tool "${query}".`;
+						})
+						.join("\n\n---\n\n");
+				}
+				if (typeof name !== "string") throw new Error("describeTool() expects a tool name, or an array of them");
+				const tool = find(name);
 				return tool ? samples.get(tool.name) : undefined;
 			},
 		},

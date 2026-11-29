@@ -235,6 +235,20 @@ export const PRELUDE_SOURCE: string = `(function (bridge, toolsJson, globalsJson
 	// Reading a member that does not exist throws an error that names the close matches, instead of
 	// a later "not a function". \`in\` checks still work.
 	const comparable = (name) => name.toLowerCase().replace(/[^a-z0-9]/g, "");
+	// Edit distance, for a name with a typo that no substring match finds; it gives up above \`limit\`.
+	function distance(a, b, limit) {
+		if (Math.abs(a.length - b.length) > limit) return limit + 1;
+		let row = [];
+		for (let j = 0; j <= b.length; j++) row.push(j);
+		for (let i = 1; i <= a.length; i++) {
+			const next = [i];
+			for (let j = 1; j <= b.length; j++) {
+				next.push(Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)));
+			}
+			row = next;
+		}
+		return row[b.length];
+	}
 	// \`explain(property, close)\` may return the text that follows the first line of the error.
 	function guard(target, label, names, hint, explain) {
 		return new Proxy(target, {
@@ -244,7 +258,15 @@ export const PRELUDE_SOURCE: string = `(function (bridge, toolsJson, globalsJson
 				}
 				const wanted = comparable(property);
 				const exact = names.filter((name) => comparable(name) === wanted);
-				const close = exact.length > 0 ? exact : names.filter((name) => wanted && (comparable(name).includes(wanted) || wanted.includes(comparable(name))));
+				let close = exact.length > 0 ? exact : names.filter((name) => wanted && (comparable(name).includes(wanted) || wanted.includes(comparable(name))));
+				if (close.length === 0 && wanted) {
+					// A typo: names within two edits, nearest first.
+					close = names
+						.map((name) => ({ name, d: distance(wanted, comparable(name), 2) }))
+						.filter((candidate) => candidate.d <= 2)
+						.sort((a, b) => a.d - b.d)
+						.map((candidate) => candidate.name);
+				}
 				let message = label + "." + property + " does not exist.";
 				if (close.length > 0) message += " Did you mean " + close.slice(0, 5).map((name) => label + "." + name).join(", ") + "?";
 				const extra = explain ? explain(property, close) : undefined;
