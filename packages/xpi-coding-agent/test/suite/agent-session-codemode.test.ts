@@ -324,6 +324,92 @@ text(JSON.stringify({ wrongArguments, missingTool, unknown: await describeNamesp
 		});
 	});
 
+	describe("resume of a transcript recorded before the current format", () => {
+		const echoDeclaration = { name: "echo", description: "Echo text back.", parameters: Type.Object({}) };
+		const readDeclaration = { name: "read", description: "Read a file.", parameters: Type.Object({}) };
+
+		/** A transcript whose recorded `codemode` text is `description`, with `read` and `echo` also declared. */
+		function transcript(description: string): SessionManager {
+			const sessionManager = SessionManager.inMemory();
+			sessionManager.appendMessage({
+				role: "system",
+				content: "base",
+				toolsAdded: [
+					readDeclaration,
+					echoDeclaration,
+					{ name: "codemode", description, parameters: Type.Object({}) },
+				],
+				timestamp: Date.now(),
+			});
+			sessionManager.appendMessage({ role: "user", content: [{ type: "text", text: "hi" }], timestamp: Date.now() });
+			return sessionManager;
+		}
+
+		async function resume(description: string, defaultTools: string[]) {
+			const harness = await createHarness({
+				settings: { defaultTools },
+				sessionManager: transcript(description),
+				extensionFactories: [
+					createCodemodeExtension(),
+					(pi: ExtensionAPI) => {
+						pi.registerTool(createToolDefinitionFromAgentTool(echoTool as AgentTool));
+					},
+				],
+			});
+			harnesses.push(harness);
+			harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+			return harness;
+		}
+
+		// The text a session recorded under the removed `on` mode had: the index lead-in, no core block.
+		const onEraText =
+			"Run a script.\n\nOther namespaces. One line each: name, what it is for.\n- echo: Echo (1 tool)";
+
+		it("drops codemode when the tool selection leaves it out, so the direct tools are declared", async () => {
+			const harness = await resume(onEraText, ["read", "echo", "-codemode"]);
+			const active = harness.session.getActiveToolNames();
+			expect(active).not.toContain("codemode");
+			expect(active).toContain("read");
+			expect(active).toContain("echo");
+			let seen: string[] = [];
+			harness.setResponses([
+				(context: TranscriptContext) => {
+					seen = getCurrentTools(context.messages).map((tool) => tool.name);
+					return fauxAssistantMessage("ok");
+				},
+			]);
+			await harness.session.bindExtensions({ uiContext: createTestUiContext() });
+			await harness.session.prompt("go");
+			expect(seen).toContain("echo");
+			expect(seen).toContain("read");
+			expect(seen).not.toContain("codemode");
+		});
+
+		it("keeps codemode, recomputed once, when the tool selection has it", async () => {
+			const harness = await resume(onEraText, ["read", "echo", "codemode"]);
+			expect(harness.session.getActiveToolNames()).toContain("codemode");
+			await harness.session.bindExtensions({ uiContext: createTestUiContext() });
+			let description = "";
+			harness.setResponses([
+				(context: TranscriptContext) => {
+					description =
+						getCurrentTools(context.messages).find((tool) => tool.name === "codemode")?.description ?? "";
+					return fauxAssistantMessage("ok");
+				},
+			]);
+			await harness.session.prompt("go");
+			expect(description).toContain("Core tools (full declarations):");
+			expect(description).toContain("Other namespaces. One line each:");
+		});
+
+		it("restores a session in the current format as recorded, even without codemode in the selection", async () => {
+			const current =
+				"Run a script.\n\nCore tools (full declarations):\n(none)\n\nOther namespaces. One line each:\n(none)";
+			const harness = await resume(current, ["read", "echo", "-codemode"]);
+			expect(harness.session.getActiveToolNames()).toContain("codemode");
+		});
+	});
+
 	it("tells a script that uses Node what the sandbox has instead", async () => {
 		const harness = await setup();
 		const run = async (code: string) => {

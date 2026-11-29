@@ -118,7 +118,8 @@ interface McpServer {
 }
 
 const EXPOSURE_DESCRIPTIONS: Record<Exclude<McpExposure, "hidden">, string> = {
-	codemode: "called from codemode scripts, which find them with searchTools()",
+	codemode:
+		"called from codemode scripts, which find them with searchTools(); with codemode off, loaded through tool_search",
 	deferred: "not declared until tool_search loads them, then called directly; no codemode needed",
 	direct: "declared to the model like built-in tools",
 };

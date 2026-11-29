@@ -141,6 +141,17 @@ Changed or added:
 - `test/mcp-extension.test.ts`: a leftover `autoEnableCodemode` in `mcp.json` is no error and has no effect; the section
   text.
 
+## Review follow-up (PR 182)
+
+- Resume of a session recorded in a pre-current format (the `on` mode or older) while the current tool selection
+  (`defaultTools`, `--tools`, `--exclude-tools`, agent definition) leaves `codemode` out: `codemode` is dropped from the
+  restored tool set (`_restoreToolsFromTranscript`), so the direct tools are declared. An older version could have
+  switched codemode on by itself (`autoEnableCodemode`), which would hide the direct tools of a user who turned codemode
+  off. When the selection includes `codemode`, the old-format recompute above applies unchanged; sessions already in
+  the current format are restored as recorded.
+- Open: a fork child always gets `--tools +codemode` (`extensions/subagent/fork.ts`), even if the main session has
+  codemode off. Pre-existing, not changed here; to decide later.
+
 ## Open points (for the owner)
 
 1. `childCodemode: "inherit"` stays as a name for "codemode off". The alternative is a boolean (`childCodemode: false`),

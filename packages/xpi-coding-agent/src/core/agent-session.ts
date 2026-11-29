@@ -59,6 +59,7 @@ import {
 	streamSimple,
 } from "xpi-ai/compat";
 import { toCodemodeIdentifier } from "xpi-codemode";
+import { CODEMODE_TOOL_NAME, isIndexedDescription } from "../extensions/codemode/tool.ts";
 import { getThemeByName, theme } from "../modes/interactive/theme/theme.ts";
 import { stripFrontmatter } from "../utils/frontmatter.ts";
 import { processImage } from "../utils/image-process.ts";
@@ -2191,22 +2192,34 @@ export class AgentSession {
 			(name) =>
 				!mentioned.has(name) && !this._baseToolDefinitions.has(name) && this._isActivatedOnRegistration(name),
 		);
+		// A session recorded before the current codemode format (the `on` mode or older) may have codemode
+		// active only because an older version switched it on. When the current tool selection leaves
+		// codemode out, drop it so the user gets the direct tools visible, as the selection asks.
+		const recordedTools = getCurrentTools(systemMessages);
+		const recordedCodemode = recordedTools.find((tool) => tool.name === CODEMODE_TOOL_NAME);
+		const dropLegacyCodemode =
+			recordedCodemode !== undefined &&
+			!isIndexedDescription(recordedCodemode.description ?? "") &&
+			!this._currentSelectionHasCodemode(modifiers);
+		const recordedNames = recordedTools
+			.map((tool) => tool.name)
+			.filter((name) => !dropLegacyCodemode || name !== CODEMODE_TOOL_NAME);
 		// The recorded loadout plus the new tools, with `--tools +name`/`-name` applied.
-		const names = applyToolModifiers(
-			[...getCurrentTools(systemMessages).map((tool) => tool.name), ...newTools],
-			modifiers,
-		);
+		const names = applyToolModifiers([...recordedNames, ...newTools], modifiers);
 		// Recorded tools that are not registered yet, such as MCP tools of servers still connecting, are
 		// activated when they register. Excluded tools never register, so they are not kept pending.
 		this._pendingToolNames = new Set(names.filter((name) => this._isAllowedTool(name)));
-		this._restoredToolNames = new Set(
-			applyToolModifiers(
-				getCurrentTools(systemMessages).map((tool) => tool.name),
-				modifiers,
-			),
-		);
+		this._restoredToolNames = new Set(applyToolModifiers(recordedNames, modifiers));
 		// Ignores names that are not registered.
 		this._setActiveTools(names);
+	}
+
+	/** Whether the tool selection of this start (`defaultTools` or the initial tools, plus modifiers) includes codemode. */
+	private _currentSelectionHasCodemode(modifiers: readonly string[]): boolean {
+		const selection = this._usesDefaultTools
+			? applyToolModifiers(this.settingsManager.getDefaultTools() ?? DEFAULT_TOOL_NAMES, modifiers)
+			: (this._initialActiveToolNames ?? []);
+		return selection.includes(CODEMODE_TOOL_NAME) && this._isAllowedTool(CODEMODE_TOOL_NAME);
 	}
 
 	// =========================================================================

@@ -94,6 +94,7 @@ export class PiTerminal {
 			"--approve",
 			"--session-dir",
 			this.sessionDir,
+			// The parent session runs with codemode on (the default); every prompt of the suite drives it with a codemode script.
 			"--tools",
 			"+codemode",
 			...(o.args ?? []),
