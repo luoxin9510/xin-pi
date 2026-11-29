@@ -51,7 +51,8 @@ const saved = Object.fromEntries(ENV_NAMES.map((k) => [k, process.env[k]]));
 
 async function waitFor<T>(
 	fn: () => T | undefined | false | Promise<T | undefined | false>,
-	timeout = 30_000,
+	// Below the suite's 20 s testTimeout, so a slow wait fails here, with its own message, before the test times out.
+	timeout = 15_000,
 ): Promise<T> {
 	const start = Date.now();
 	for (;;) {
