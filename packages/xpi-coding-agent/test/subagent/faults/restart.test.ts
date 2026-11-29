@@ -6,15 +6,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { Panel } from "../../../src/extensions/subagent/panel.ts";
 import { registry } from "../../../src/extensions/subagent/registry.ts";
-import { ev, flag, loadTool, sandbox, usage } from "../helpers.ts";
+import { ev, flag, loadTool, sandbox, until, usage } from "../helpers.ts";
 
-const until = async (what: string, pred: () => boolean, ms = 8000) => {
-	const t0 = Date.now();
-	while (!pred()) {
-		if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`);
-		await new Promise((r) => setTimeout(r, 20));
-	}
-};
 // One turn done, then it hangs in a tool call until it is told to stop.
 const stuck = () => ({
 	lines: [

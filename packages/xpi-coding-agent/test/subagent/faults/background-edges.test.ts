@@ -8,15 +8,7 @@ import { test } from "node:test";
 import { scripts } from "../../../src/extensions/subagent/background.ts";
 import { readConfig } from "../../../src/extensions/subagent/config.ts";
 import { registry } from "../../../src/extensions/subagent/registry.ts";
-import { codemodeStandIn, ev, happyLines, loadTool, sandbox, usage } from "../helpers.ts";
-
-const until = async (what: string, pred: () => boolean, ms = 8000) => {
-	const t0 = Date.now();
-	while (!pred()) {
-		if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`);
-		await new Promise((r) => setTimeout(r, 20));
-	}
-};
+import { codemodeStandIn, ev, happyLines, loadTool, sandbox, until, usage } from "../helpers.ts";
 
 // The codemode stand-in on the real controller (test/subagent/helpers.ts). `run` is a codemode call.
 const wrapper = codemodeStandIn;

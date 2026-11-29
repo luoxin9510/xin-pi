@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { readConfig } from "../../../src/extensions/subagent/config.ts";
 import { registry } from "../../../src/extensions/subagent/registry.ts";
 import { responded, STAGGER_TIMEOUT_MS, stagger, WARM_MS } from "../../../src/extensions/subagent/stagger.ts";
-import { agentFile, ev, happyLines, loadTool, sandbox } from "../helpers.ts";
+import { agentFile, ev, happyLines, loadTool, sandbox, until } from "../helpers.ts";
 
 // Promise callbacks run before the next immediate; the fake clock leaves setImmediate alone.
 const settle = () => new Promise((r) => setImmediate(r));
@@ -140,13 +140,6 @@ const answer = (log: string, hold: { line: number; starts: number }) => ({
 	hold,
 });
 const logged = (log: string) => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []);
-const until = async (what: string, pred: () => boolean, ms = 8000) => {
-	const t0 = Date.now();
-	while (!pred()) {
-		if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`);
-		await new Promise((r) => setTimeout(r, 20));
-	}
-};
 
 test("staggerStart off (default): siblings start together, as before", async () => {
 	const s = sandbox();

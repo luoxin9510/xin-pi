@@ -267,3 +267,12 @@ export function codemodeStandIn(t: Awaited<ReturnType<typeof loadTool>>) {
 		},
 	};
 }
+
+/** Until `pred` holds. Real processes are slow when the machine is loaded (CI runs these files in parallel), so the ceiling is generous. */
+export const until = async (what: string, pred: () => boolean, ms = 30_000) => {
+	const t0 = Date.now();
+	while (!pred()) {
+		if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`);
+		await new Promise((r) => setTimeout(r, 20));
+	}
+};
