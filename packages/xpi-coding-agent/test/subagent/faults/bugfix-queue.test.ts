@@ -5,15 +5,8 @@ import { agentTool } from "../../../src/extensions/subagent/agent-tool.ts";
 import { readConfig } from "../../../src/extensions/subagent/config.ts";
 import { registry } from "../../../src/extensions/subagent/registry.ts";
 import { stopEverything } from "../../../src/extensions/subagent/stop-all.ts";
-import { codemodeStandIn, ev, FAKE_PI, happyLines, loadTool, sandbox, usage } from "../helpers.ts";
+import { codemodeStandIn, ev, FAKE_PI, happyLines, loadTool, sandbox, until, usage } from "../helpers.ts";
 
-const until = async (what: string, pred: () => boolean, ms = 8000) => {
-	const t0 = Date.now();
-	while (!pred()) {
-		if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`);
-		await new Promise((r) => setTimeout(r, 20));
-	}
-};
 const cfg = { maxConcurrent: 1 }; // the first loadTool of the process fixes the limit
 const hang = () => ({
 	lines: [ev.session(), ev.assistant("t1", usage(10, 5, 0.01), { stopReason: "toolUse" }), ev.tool("read")],

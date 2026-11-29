@@ -7,15 +7,8 @@ import { test } from "node:test";
 import { beginCodemodeScript } from "../../../src/extensions/codemode/scripts.ts";
 import { scripts } from "../../../src/extensions/subagent/background.ts";
 import { Panel } from "../../../src/extensions/subagent/panel.ts";
-import { codemodeStandIn, ev, loadTool, sandbox } from "../helpers.ts";
-
-const until = async (what: string, pred: () => boolean, ms = 8000) => {
-	const t0 = Date.now();
-	while (!pred()) {
-		if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`);
-		await new Promise((r) => setTimeout(r, 20));
-	}
-};
+import { registry } from "../../../src/extensions/subagent/registry.ts";
+import { codemodeStandIn, ev, loadTool, sandbox, until } from "../helpers.ts";
 
 async function setup(sessionId: string) {
 	const s = sandbox();
@@ -63,7 +56,9 @@ test("stop while paused: the waiting call ends, the script is stopped; pausing a
 	const script = scripts.list("pause-2")[0]!;
 	await until("the first agent", () => starts() === 1);
 	scripts.togglePause(script.id);
-	await new Promise((r) => setTimeout(r, 500)); // the first agent has ended and the second call is waiting
+	// The first agent has ended (its record is no longer running); the second call is held by the pause.
+	await until("the first agent's end", () => registry.get(script.agents[0] ?? "")?.status === "completed");
+	await new Promise((r) => setTimeout(r, 100)); // the next call reaches the pause gate
 	assert.equal(await scripts.stop(script.id), true);
 	await until("the stopped message", () => w.delivered.length === 1);
 	assert.match(w.delivered[0]!, /stopped\./);

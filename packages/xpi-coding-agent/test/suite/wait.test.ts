@@ -26,7 +26,7 @@ function fakeClock(start = START) {
 	let now = start;
 	let next = 0;
 	const timers = new Map<number, { at: number; fn: () => void }>();
-	const clock: WaitClock & { advance(ms: number): Promise<void>; set(time: number): void } = {
+	const clock: WaitClock & { advance(ms: number): Promise<void>; set(time: number): void; armed(): boolean } = {
 		now: () => now,
 		setTimeout: (fn, ms) => {
 			const id = ++next;
@@ -39,6 +39,8 @@ function fakeClock(start = START) {
 		set: (time) => {
 			now = time;
 		},
+		/** A timer is waiting: after a check ends the extension arms the next one, and only then may the clock move. */
+		armed: () => timers.size > 0,
 		async advance(ms) {
 			const end = now + ms;
 			for (;;) {
@@ -57,7 +59,7 @@ function fakeClock(start = START) {
 }
 
 /** Until `fn` holds (a check runs a real shell, which a loaded machine makes slow). */
-async function until(fn: () => boolean, ms = 10_000) {
+async function until(fn: () => boolean, ms = 25_000) {
 	const start = Date.now();
 	while (!fn()) {
 		if (Date.now() - start > ms) throw new Error("timed out");
@@ -191,7 +193,7 @@ describe("tools.wait", () => {
 		await t.idle();
 		await t.clock.advance(2 * MIN);
 		// The check runs a real shell: let it end (and arm the next one) before the clock moves on.
-		await until(() => t.checksRun() === 1);
+		await until(() => t.checksRun() === 1 && t.clock.armed());
 		await t.idle();
 		expect(t.custom(WAKE_CUSTOM_TYPE)).toEqual([]);
 		writeFileSync(flag, "");
@@ -206,7 +208,6 @@ describe("tools.wait", () => {
 
 	it("wakes at the deadline when the check never passed, with its last output", async () => {
 		const t = await setup();
-		const { checksRun } = t;
 		t.harness.setResponses([
 			t.wait({
 				after: "5m",
@@ -219,10 +220,9 @@ describe("tools.wait", () => {
 		await t.harness.session.prompt("ship it");
 		await t.idle();
 		for (let i = 0; i < 4 && t.custom(WAKE_CUSTOM_TYPE).length === 0; i++) {
-			const checks = checksRun();
 			await t.clock.advance(2 * MIN);
-			// Each check runs a real shell: let it end before the clock moves on.
-			await until(() => checksRun() > checks || t.custom(WAKE_CUSTOM_TYPE).length > 0);
+			// Each check runs a real shell: its end arms the next timer (or wakes); the clock moves on only then.
+			await until(() => t.clock.armed() || t.custom(WAKE_CUSTOM_TYPE).length > 0);
 			await t.idle();
 		}
 		await until(() => t.custom(WAKE_CUSTOM_TYPE).length > 0);

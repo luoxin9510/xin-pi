@@ -51,7 +51,8 @@ const saved = Object.fromEntries(ENV_NAMES.map((k) => [k, process.env[k]]));
 
 async function waitFor<T>(
 	fn: () => T | undefined | false | Promise<T | undefined | false>,
-	timeout = 10000,
+	// Below the suite's 20 s testTimeout, so a slow wait fails here, with its own message, before the test times out.
+	timeout = 15_000,
 ): Promise<T> {
 	const start = Date.now();
 	for (;;) {
@@ -1734,12 +1735,12 @@ describe("spec 02: a session that waits lets go of its process", () => {
 		const row = await waitFor(async () => {
 			const r = await find(client, id);
 			return r?.state === "failed" ? r : undefined;
-		}, 20000);
+		}, 60_000);
 		expect(row.error).toContain("could not be woken");
 		expect(readState(id)?.wakeAt).toBeUndefined();
 		await new Promise((r) => setTimeout(r, 500));
 		expect((await find(client, id))?.state).toBe("failed");
-	});
+	}, 90_000); // three real host starts after a 3 s wait: slow on a loaded CI runner (about 5 s alone)
 
 	it("a reply to a waiting session starts it with the reply; a report without a wait clears wakeAt", async () => {
 		const { client } = await startDaemon();
