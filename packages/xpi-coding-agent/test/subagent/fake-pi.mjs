@@ -6,7 +6,6 @@
 //   logFile?: string (append "start" when the process starts and "line <n>" before each line: the order of events
 //   across several children), hold?: { line, starts } (before that line, wait until the log has that many "start"
 //   entries, at most 4 s: siblings that should run at the same time are seen to, however slow the machine),
-//   tryPrimaryWrite?: string (a file name to write under the sandbox's `primary` at start; the error code is recorded),
 //   reply?: string[] (lines for a second prompt: the child stays up after `lines` and plays these when one comes),
 //   takeSteers?: boolean (answer a steer command with a user message_end carrying its text),
 //   byPrompt?: { [text]: string[] } (lines to play instead of `lines` when the prompt contains that text; first match) }
