@@ -553,6 +553,14 @@ and a session without a tool selection all start from. The codemode extension st
 a resumed branch that removed it) does not get it back on registration. When merging upstream, keep `codemode` in that
 list and keep `src/core/agent-session.ts` reading it instead of its own copy.
 
+`codemode.mode` defaults to `only` (`SETTINGS_DEFAULTS.codemode.mode`): the other tools are reached through scripts, and
+the codemode description declares `codemode.coreTools` (`read`, `edit`, `write`, `bash`) and has one line per other
+namespace. The description is frozen: `ToolLoadout.beforeRequest` and `recorded` (`src/core/extensions/types.ts`,
+`_applyToolLoadout` and `_preparePromptAndToolLoadout` in `src/core/agent-session.ts`) let the extension commit it at
+the first request and reuse the transcript's text on resume; later namespaces are a `codemode-namespaces` message
+(`extensions/codemode/announce.ts`). A subagent child that is not codemode-only gets `XPI_SUBAGENT_CHILD_CODEMODE=on`.
+See `.scratch/xpi-codemode/01-loading.md`.
+
 ## Core changes: extension flag validation
 
 An error thrown by a `session_start` handler is only reported, so an extension could not stop a run whose flag value is

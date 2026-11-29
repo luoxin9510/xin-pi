@@ -687,14 +687,39 @@
               "const": "only"
             }
           ],
-          "description": "How codemode presents tools. \"on\" keeps direct tools declared and annotates tools callable from scripts; codemode lists only tools without direct exposure. \"only\" lists every script-callable tool in codemode and does not declare active direct tools.",
-          "default": "on"
+          "description": "How codemode presents tools. \"only\" (default) declares the core tools in the codemode description, gives every other namespace one line there, and does not declare active direct tools. \"on\" keeps direct tools declared and annotates tools callable from scripts; codemode lists only tools without direct exposure. Applies to new sessions.",
+          "default": "only"
+        },
+        "coreTools": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Tools whose full declarations the codemode description carries (in \"only\" mode). Exact names; names that are not registered are skipped. Applies to new sessions.",
+          "default": [
+            "read",
+            "edit",
+            "write",
+            "bash"
+          ]
         },
         "inlineBudget": {
           "type": "number",
           "minimum": 0,
-          "description": "Estimated tokens available for inline codemode tool declarations.",
+          "description": "Estimated tokens available for the core tool declarations in the codemode description (cheapest first when they do not fit).",
           "default": 3000
+        },
+        "indexBudget": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Estimated tokens available for the one-line namespace entries of the codemode description. 0 lists none, only how many can be looked up.",
+          "default": 1200
+        },
+        "describeBudget": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Estimated tokens available for the signatures describeNamespace() returns for one namespace. Over it, the result lists each tool's name and one sentence, and describeTool([...]) gives the signatures of the ones needed. Instructions are always returned.",
+          "default": 4000
         }
       }
     },

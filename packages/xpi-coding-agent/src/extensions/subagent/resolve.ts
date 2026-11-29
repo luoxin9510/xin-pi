@@ -497,11 +497,13 @@ export function resolveChild(
 	return {
 		command: invocation.command,
 		args,
-		// A codemode-only child gets `codemode` in mode "only" from the subagent extension itself (index.ts).
+		// A codemode-only child gets `codemode` in mode "only" from the subagent extension itself (index.ts); any other child gets "on".
 		env: {
 			...(process.env as Record<string, string>),
 			XPI_SUBAGENT_DEPTH: "1",
-			...(codemode ? { XPI_SUBAGENT_CHILD_CODEMODE: "only" } : {}),
+			// "on" keeps a child that was not made codemode-only on direct tools, whatever `codemode.mode` its settings
+			// say: the built-in codemode extension reads it before them.
+			XPI_SUBAGENT_CHILD_CODEMODE: codemode ? "only" : "on",
 			...(options.team
 				? {
 						XPI_TEAM: options.team.team,

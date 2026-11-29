@@ -78,8 +78,11 @@ export const SETTINGS_DEFAULTS = {
 		reasoningDrops: false,
 	},
 	codemode: {
-		mode: "on",
+		mode: "only",
+		coreTools: ["read", "edit", "write", "bash"],
 		inlineBudget: 3000,
+		indexBudget: 1200,
+		describeBudget: 4000,
 	},
 	cacheWarming: "streaming",
 	tuiMode: "fullscreen",

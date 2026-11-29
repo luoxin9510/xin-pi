@@ -4,8 +4,8 @@ This page is a menu for taking xpi's features into another agent harness, read l
 components you want, follow each one's dependencies, and port only that set. Two levels, as in a kernel:
 
 - A **unit** is what you copy. Its files import each other, so a unit comes whole: you cannot copy half of it and build.
-  There are nine: [codemode](#codemode), [subagents](#subagents) (which needs codemode), [relay](#relay) (the `xpi-relay` package),
-  [graph](#graph) (the `xpi-graph` package; it needs codemode),
+  There are ten: [codemode](#codemode), [subagents](#subagents) (which needs codemode), [relay](#relay) (the `xpi-relay` package),
+  [graph](#graph) (the `xpi-graph` package; it needs codemode), [wait](#waits) (it needs codemode),
   [roost](#roost) (the `xpi-roost` package), the [roost adapter](#roost-adapter) (which needs roost),
   [checks](#checks), [protect](#protect) and [web](#web) (the `xpi-web` package).
 - An **option** is a feature inside a unit. It comes with the unit's files; you turn it off by a setting, or by removing
@@ -44,21 +44,24 @@ graph TD
   checks[unit: checks]
   protect[unit: protect]
   web[unit: web]
+  wait[unit: wait]
   subagents --> codemode
   relay -. hand tools, soft .-> codemode
   graph --> codemode
+  wait --> codemode
   adapter --> roost
   subagents -. options .- o1[Agent tool, names and SendMessage, background, panel and screens, workflows, fork]
   roost -. options .- o2[schedules, login service, hub]
   checks -. options .- o5[commands, timeouts, error cap, subagents]
   protect -. options .- o6[pattern lists, /protect]
   web -. options .- o7[search providers, Jina Reader fallback, allow list, custom providers]
+  wait -. options .- o8[wait, at, check, /continue]
   adapter -. options .- o3[--bg, /bg, /agents, hub wiring, scheduleLaunch]
 ```
 
 | Pick | Port these units | Host must have | Turn off what you do not want |
 |---|---|---|---|
-| [codemode](#codemode) | codemode | tool registration, worker threads (Node or Bun), WebAssembly | nothing to turn off |
+| [codemode](#codemode) | codemode | tool registration, worker threads (Node or Bun), WebAssembly; for the frozen description, `ToolLoadout.beforeRequest` and `recorded`, `pi.sendMessage` with `deliverAs` and `registerMessageRenderer` (without them, set `codemode.mode` to `on` and the description is rebuilt as the registry changes) | `codemode.mode: "on"`, `codemode.coreTools`, `codemode.indexBudget`, `codemode.describeBudget` |
 | [Agent tool](#subagents-agent-tool) | codemode, subagents | rpc mode with xpi's flags, child processes, session files, the core changes listed under [subagents](#subagents) | the other subagent options, by settings or wiring lines |
 | [names and SendMessage](#subagents-names-and-sendmessage), [background](#subagents-background), [panel and screens](#subagents-panel-and-screens), [workflows](#workflows) | codemode, subagents | as the Agent tool, plus what each option lists | the options you do not want |
 | [relay](#relay) | relay, codemode | virtual models (`core/virtual-models.ts`), the `agent_before_settle` boundary with compaction drafts, `context_with_system`, and four core changes for codemode-only tools (unlisted tools, a nested `terminate`, repair of a direct call, the hand-off signal) | `-builtin:relay`; with codemode off its tools fall back to direct tools |
@@ -87,11 +90,23 @@ Paths below are relative to the repository root; `coding-agent/` stands for `pac
   (`addons.ts`), which the subagents unit imports.
 - **Copy (one unit)**: `packages/xpi-codemode/` (no pi dependency); `coding-agent/src/extensions/codemode/`
   (`index.ts`, `tool.ts`, `execute.ts`, `execute.lazy.ts`, `worker.ts`, `scripts.ts`, `addons.ts`, `renderer.ts`);
-  `coding-agent/src/extensions/tool-search/tool.ts` (its BM25 ranker, imported by `execute.ts`). Core:
+  `coding-agent/src/extensions/tool-search/tool.ts` (its BM25 ranker, imported by `execute.ts`), plus `announce.ts` in the same directory. Core:
   `ExtensionToolContext.detachNestedCalls()` / `releaseNestedCalls()` (`src/core/nested-tool-calls.ts`,
   `src/core/agent-session.ts`, `src/core/extensions/types.ts`, `runner.ts`); optional to the host (the call is
   `ctx.detachNestedCalls?.()`), but without it a script moved to the background loses its nested-call ids at
   `agent_end`.
+- **Frozen description** (spec 01 of `.scratch/xpi-codemode`): the description declares `codemode.coreTools` and gives
+  every other namespace one line, computed once at the session's first request and reused from the transcript on resume.
+  The host provides: `ToolLoadout.beforeRequest` (true only when the loadout is applied right before a run's first
+  request: `_preparePromptAndToolLoadout` in `_prepareRun`, `src/core/agent-session.ts`) and `ToolLoadout.recorded`
+  (the descriptions `getCurrentTools` finds in the branch's system messages) in `src/core/extensions/types.ts`;
+  `pi.sendMessage(..., { deliverAs: "steer" })` and `registerMessageRenderer` for the `codemode-namespaces` message
+  (`announce.ts`); the `mcp:pending-namespaces` event-bus channel the MCP extension publishes (servers shown as
+  `(connecting)`, `src/extensions/mcp/index.ts`; optional) and its companion `mcp:connected-namespaces` (names that
+  connected, so "connected, no tools" is told apart from a failure); and the `signature` and `namespace` fields of
+  `xpi-codemode`'s `toolsJson` (`packages/xpi-codemode/src/runtime/prelude-source.ts`, `execution.ts`, `protocol.ts`),
+  which put the signature in the error for a wrong tool name. A host without `beforeRequest`/`recorded` keeps the
+  description following its registry, as before.
 - **Usage by model** (optional to the host, spec 03 section 7): `usageByModel` on `AgentToolResult` /
   `AfterToolCallResult` (`packages/xpi-agent-core/src/types.ts`), `ToolResultMessage` and the `ModelUsage` type
   (`packages/xpi-ai/src/types.ts`) and the `tool_result` event and result (`src/core/extensions/types.ts`,
@@ -115,7 +130,7 @@ Paths below are relative to the repository root; `coding-agent/` stands for `pac
   build puts the worker and the wasm file. xpi also lists `codemode` in `DEFAULT_TOOL_NAMES`
   (`coding-agent/src/core/settings-manager.ts`); keep that if you want it on by default.
 - **Verify**: `npm test` in `packages/xpi-codemode` (`outlives` is in `test/sandbox.test.ts` and
-  `test/deterministic.test.ts`); `test/suite/agent-session-codemode.test.ts`, `test/suite/codemode-scripts.test.ts`,
+  `test/deterministic.test.ts`); `test/codemode-loading.test.ts`, `test/tool-search.test.ts`, `test/suite/agent-session-codemode.test.ts`, `test/suite/codemode-scripts.test.ts`,
   `test/suite/codemode-background-nested.test.ts` in coding-agent (vitest, singly).
 - **Linux**: nothing specific. **macOS**: the same.
 - **Guide**: [`packages/xpi-codemode/README.md`](../../xpi-codemode/README.md); the core changes are in
@@ -145,7 +160,8 @@ needs the codemode unit.
 - **The child**: a subagent is your agent's CLI with the same subagent extension loaded. It gets
   `XPI_SUBAGENT_DEPTH=1` (the extension then registers no `Agent` tool) and, for codemode-only children,
   `XPI_SUBAGENT_CHILD_CODEMODE=only` (`resolve.ts`), on which `index.ts` registers `createCodemodeExtension({ mode:
-  "only" })` in the child. Your agent must pass both variables through to extensions.
+  "only" })` in the child; other children get `XPI_SUBAGENT_CHILD_CODEMODE=on`, which the built-in codemode extension reads
+  before its settings. Your agent must pass both variables through to extensions.
 - **Linux**: each child runs in its own process group (`process-tree.ts`), so stopping it or the parent's exit signals
   its whole tree; `git` on the PATH for worktree isolation. **macOS**: the same.
 - **Guide**: [Porting the subagent extension](subagent-porting.md).

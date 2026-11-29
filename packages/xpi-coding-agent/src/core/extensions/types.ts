@@ -632,6 +632,19 @@ export interface ToolLoadout {
 	getNamespace(name: string): ToolNamespace | undefined;
 	/** A tool's `promptGuidelines`. Hidden declarations leave them out of the system prompt. */
 	getPromptGuidelines(name: string): readonly string[];
+	/**
+	 * True when the loadout is applied right before a run's first request: after `session_start` and every
+	 * `before_agent_start` handler, so the tools of late-registering extensions are in. False for every other
+	 * caller (session construction, `setActiveTools()`, registry refresh, `tool_search` loads). A hook that freezes
+	 * what it returns waits for the first `true`.
+	 */
+	readonly beforeRequest: boolean;
+	/**
+	 * Descriptions of the tools the session's branch already declares (from its system messages): tool name to the
+	 * description the provider has cached. Empty for a new session. A hook that returns the recorded text keeps the
+	 * cached prefix after a resume, a fork or `/reload`.
+	 */
+	readonly recorded: ReadonlyMap<string, string>;
 }
 
 /** Changes {@link ToolDefinition.prepareLoadout} makes to what the model sees. */

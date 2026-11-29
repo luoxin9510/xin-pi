@@ -193,6 +193,8 @@ Fields:
 - `display`: `true` = show in TUI with distinct styling, `false` = hidden
 - `details`: Optional extension-specific metadata (not sent to LLM)
 
+The built-in `codemode` extension appends a `codemode-namespaces` message when a namespace appears or goes away after its description was committed (`details: { added: { name, line }[], removed: string[] }`; `content` lists the new lines). The description itself is not stored anywhere else: the leading system message and later `toolsAdded` declarations of the `codemode` tool hold the text, and a resumed or forked session reuses the last one (see [Codemode](codemode.md#the-description-is-frozen)).
+
 ### Run markers and interrupted runs
 
 Each model run writes two hidden custom entries with `customType` `xpi.run`, which do not reach the model: one when the run starts and one when it ends.

@@ -19,7 +19,7 @@
  * Evaluates to a function `(bridge, toolsJson, globalsJson, storeJson) => { settle, run, stalled }`.
  * `settle(id, ok, payload, propertiesJson, exitAfter)` settles call `id` (with `exitAfter` it ends the script like `exit()`); a rejection's `Error` gets the own properties of the
  * `propertiesJson` object, except `name`, `message`, and `stack`.
- * `toolsJson` lists `{ name, jsName, description, unlisted? }`: `tools[jsName]` and `tools[name]` call the
+ * `toolsJson` lists `{ name, jsName, description, unlisted?, namespace?, signature? }`: `tools[jsName]` and `tools[name]` call the
  * tool, and `ALL_TOOLS` lists `{ name: jsName, description }` unless the tool is `unlisted`.
  * `stalled()` reports a script that has not finished while no host call is pending: with no timers
  * or I/O in the VM, nothing can ever resume it.
@@ -214,13 +214,18 @@ export const PRELUDE_SOURCE: string = `(function (bridge, toolsJson, globalsJson
 
 	const tools = Object.create(null);
 	const allTools = [];
-	for (const { name, jsName, description, unlisted } of parse(toolsJson)) {
+	// jsName -> { namespace?, signature? } of the listed tools, for the "does not exist" error.
+	const toolInfo = new Map();
+	for (const { name, jsName, description, unlisted, namespace, signature } of parse(toolsJson)) {
 		const fn = caller("call", name);
 		// The first tool wins when two names normalize to the same identifier. An unlisted tool is callable
 		// but not part of ALL_TOOLS.
 		if (!(jsName in tools)) {
 			tools[jsName] = fn;
-			if (!unlisted) allTools.push(Object.freeze({ name: jsName, description }));
+			if (!unlisted) {
+				allTools.push(Object.freeze({ name: jsName, description }));
+				toolInfo.set(jsName, { namespace, signature });
+			}
 		}
 		if (!(name in tools)) tools[name] = fn;
 	}
@@ -230,7 +235,22 @@ export const PRELUDE_SOURCE: string = `(function (bridge, toolsJson, globalsJson
 	// Reading a member that does not exist throws an error that names the close matches, instead of
 	// a later "not a function". \`in\` checks still work.
 	const comparable = (name) => name.toLowerCase().replace(/[^a-z0-9]/g, "");
-	function guard(target, label, names, hint) {
+	// Edit distance, for a name with a typo that no substring match finds; it gives up above \`limit\`.
+	function distance(a, b, limit) {
+		if (Math.abs(a.length - b.length) > limit) return limit + 1;
+		let row = [];
+		for (let j = 0; j <= b.length; j++) row.push(j);
+		for (let i = 1; i <= a.length; i++) {
+			const next = [i];
+			for (let j = 1; j <= b.length; j++) {
+				next.push(Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)));
+			}
+			row = next;
+		}
+		return row[b.length];
+	}
+	// \`explain(property, close)\` may return the text that follows the first line of the error.
+	function guard(target, label, names, hint, explain) {
 		return new Proxy(target, {
 			get(object, property, receiver) {
 				if (typeof property !== "string" || property in object || property in Object.prototype || property === "then" || property === "toJSON") {
@@ -238,21 +258,54 @@ export const PRELUDE_SOURCE: string = `(function (bridge, toolsJson, globalsJson
 				}
 				const wanted = comparable(property);
 				const exact = names.filter((name) => comparable(name) === wanted);
-				const close = exact.length > 0 ? exact : names.filter((name) => wanted && (comparable(name).includes(wanted) || wanted.includes(comparable(name))));
+				let close = exact.length > 0 ? exact : names.filter((name) => wanted && (comparable(name).includes(wanted) || wanted.includes(comparable(name))));
+				if (close.length === 0 && wanted) {
+					// A typo: names within two edits, nearest first.
+					close = names
+						.map((name) => ({ name, d: distance(wanted, comparable(name), 2) }))
+						.filter((candidate) => candidate.d <= 2)
+						.sort((a, b) => a.d - b.d)
+						.map((candidate) => candidate.name);
+				}
 				let message = label + "." + property + " does not exist.";
 				if (close.length > 0) message += " Did you mean " + close.slice(0, 5).map((name) => label + "." + name).join(", ") + "?";
-				else if (names.length <= 20) message += " Available: " + names.join(", ") + ".";
-				if (hint) message += " " + hint;
-				message += ' Check for a member with "' + property + '" in ' + label + ".";
+				const extra = explain ? explain(property, close) : undefined;
+				if (extra !== undefined) {
+					message += extra;
+				} else {
+					if (close.length === 0 && names.length <= 20) message += " Available: " + names.join(", ") + ".";
+					if (hint) message += " " + hint;
+					message += ' Check for a member with "' + property + '" in ' + label + ".";
+				}
 				throw new TypeErrorCtor(message);
 			},
 		});
+	}
+	// With namespace and signature data (the host passes them for tools): the signature of the first close match, a
+	// pointer to its namespace, or the namespaces to look at when nothing is close.
+	function explainTool(property, close) {
+		const first = close.length > 0 ? toolInfo.get(close[0]) : undefined;
+		if (first && first.signature) {
+			let text = "\\nSignature: tools." + first.signature;
+			text += first.namespace
+				? '\\nLook up the whole namespace with: await describeNamespace("' + first.namespace + '")'
+				: '\\nLook it up with: await describeTool("' + close[0] + '")';
+			return text;
+		}
+		if (close.length > 0) return undefined;
+		const spaces = [];
+		for (const info of toolInfo.values()) {
+			if (info.namespace && !spaces.includes(info.namespace)) spaces.push(info.namespace);
+		}
+		if (spaces.length === 0) return undefined;
+		return " Namespaces: " + spaces.slice(0, 20).join(", ") + (spaces.length > 20 ? ", ..." : "") + " (await listNamespaces() lists all).";
 	}
 	const toolsProxy = guard(
 		tools,
 		"tools",
 		allTools.map((tool) => tool.name),
 		"ALL_TOOLS lists every tool; searchTools(query) finds tools by topic.",
+		explainTool,
 	);
 
 	const namespaces = new Map();

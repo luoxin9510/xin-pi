@@ -169,7 +169,7 @@ Built-in extensions add two more tools. `codemode` is on by default (it is in th
 
 ### Enable codemode
 
-`codemode` is one of the default tools, so it is on in every session. To turn it off for every session, remove it in `~/.pi/agent/settings.json` or a project's `.pi/settings.json`:
+`codemode` is one of the default tools, so it is on in every session, in `only` mode: the model reaches the other tools through scripts, and the codemode description declares `read`, `edit`, `write` and `bash` and has one line for each other namespace (`codemode.mode`, `codemode.coreTools` in [settings](settings.md#tools); [details](codemode.md#the-description-is-frozen)). To turn it off for every session, remove it in `~/.pi/agent/settings.json` or a project's `.pi/settings.json`:
 
 ```json
 {

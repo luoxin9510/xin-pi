@@ -1,0 +1,245 @@
+<title>codemode 按需加载</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* layout: one reading column; the prompt stack diagram is the one drawn object; wide tables scroll in their own box */
+:root{
+  --bg:#f6f8f9; --surface:#ffffff; --fg:#1b2530; --muted:#5b6876; --line:#d6dde3;
+  --accent:#0d6b73; --accent-soft:#e0f0f1; --warn:#8a5a00; --warn-soft:#fbefd2;
+  --frozen:#dfe6ec; --append:#e0f0f1;
+  --sans:"IBM Plex Sans","PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+  --mono:"IBM Plex Mono","SF Mono",ui-monospace,Menlo,monospace;
+}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){
+  --bg:#11161b; --surface:#19212a; --fg:#dde4ea; --muted:#93a1ae; --line:#2c3843;
+  --accent:#62c6cc; --accent-soft:#17343a; --warn:#e6b85c; --warn-soft:#3a2f14;
+  --frozen:#242f3a; --append:#17343a; color-scheme:dark } }
+:root[data-theme="dark"]{
+  --bg:#11161b; --surface:#19212a; --fg:#dde4ea; --muted:#93a1ae; --line:#2c3843;
+  --accent:#62c6cc; --accent-soft:#17343a; --warn:#e6b85c; --warn-soft:#3a2f14;
+  --frozen:#242f3a; --append:#17343a; color-scheme:dark }
+body{background:var(--bg);color:var(--fg);font-family:var(--sans);font-size:16px;line-height:1.75;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:40px 80px}
+main{max-width:900px;margin:0 auto;display:flex;flex-direction:column;gap:56px}
+section{display:flex;flex-direction:column;gap:16px;min-width:0}
+h1{font-size:2rem;line-height:1.25;font-weight:600;margin:0;text-wrap:balance}
+h2{font-size:1.35rem;line-height:1.35;font-weight:600;margin:0;padding-bottom:8px;border-bottom:1px solid var(--line);text-wrap:balance}
+h3{font-size:1.05rem;font-weight:600;margin:8px 0 0}
+p,ul,ol{margin:0;max-width:70ch}
+ul,ol{padding-left:1.3em;display:flex;flex-direction:column;gap:6px}
+a{color:var(--accent)}
+a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+code{font-family:var(--mono);font-size:.88em;background:var(--accent-soft);padding:1px 5px;border-radius:3px;overflow-wrap:anywhere}
+.lede{color:var(--muted);font-size:1.05rem}
+.meta{font-family:var(--mono);font-size:.8rem;color:var(--muted)}
+.toc{display:flex;flex-wrap:wrap;gap:8px 20px;padding:0;list-style:none;font-size:.95rem;max-width:none}
+.scroll{overflow-x:auto;border:1px solid var(--line);border-radius:6px;background:var(--surface)}
+table{border-collapse:collapse;width:100%;min-width:780px;font-size:.88rem;line-height:1.55}
+th,td{text-align:left;vertical-align:top;padding:10px 12px;border-bottom:1px solid var(--line)}
+th{font-weight:600;color:var(--muted);font-size:.8rem;white-space:nowrap}
+tr:last-child td{border-bottom:0}
+td:first-child{font-weight:600}
+.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+.tag{display:inline-block;font-size:.72rem;font-weight:500;padding:0 7px;border-radius:999px;line-height:1.7;white-space:nowrap}
+.tag.rec{background:var(--accent-soft);color:var(--accent)}
+.tag.unv{background:var(--warn-soft);color:var(--warn)}
+.why{color:var(--muted);font-size:.93rem}
+.stack{display:flex;flex-direction:column;gap:4px;font-size:.9rem;line-height:1.55}
+.stack .grp{font-family:var(--mono);font-size:.75rem;color:var(--muted);margin-top:10px}
+.stack .row{display:flex;flex-wrap:wrap;gap:4px 16px;padding:9px 14px;border-radius:4px;border:1px solid var(--line)}
+.stack .row b{flex:0 0 11em;font-weight:600}
+.stack .row span{flex:1 1 20em;min-width:0}
+.stack .frozen{background:var(--frozen)}
+.stack .append{background:var(--append)}
+.q{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:18px 20px;display:flex;flex-direction:column;gap:10px}
+.q h3{margin:0}
+.q .n{font-family:var(--mono);color:var(--accent);margin-right:8px}
+pre{font-family:var(--mono);font-size:.82rem;line-height:1.65;background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:14px 16px;overflow-x:auto;margin:0}
+</style>
+
+<main>
+<header style="display:flex;flex-direction:column;gap:12px">
+  <div class="meta">xin-pi · .scratch/xpi-codemode · 2026-11-29</div>
+  <h1>codemode 按需加载</h1>
+  <p class="lede">Claude 怎样安排自己的提示词，做到只把用得上的东西放进上下文；这些做法对应到 xpi 的 codemode 上差在哪、可以怎么改。改法部分是草案，等你讲完自己的思路后以你的为准。</p>
+  <ul class="toc">
+    <li><a href="#summary">一页结论</a></li>
+    <li><a href="#stack">Claude 的提示词长什么样</a></li>
+    <li><a href="#mech">五种机制和数字</a></li>
+    <li><a href="#rules">七条规律</a></li>
+    <li><a href="#gap">xpi 现状对照</a></li>
+    <li><a href="#plan">改法草案</a></li>
+    <li><a href="#decide">待定</a></li>
+    <li><a href="#src">资料</a></li>
+  </ul>
+</header>
+
+<section id="summary">
+  <h2>一页结论</h2>
+  <ol>
+    <li><strong>Claude 的办法只有一个套路，反复用在工具、skill、记忆、规则上：</strong>常驻一行“这是什么、什么时候用”，正文等用到再取，取来的东西追加在对话后面。</li>
+    <li><strong>“追加”是硬约束。</strong>提示词缓存按“工具 → 系统提示 → 对话”的顺序匹配前缀，改一个工具定义，整段缓存全部失效。所以按需加载的内容从不回写到前面。</li>
+    <li><strong>官方数字说明这值得做。</strong>工具延迟加载让工具定义的占用降 85%，选对工具的准确率也上升；给工具配范例让复杂参数的准确率从 72% 升到 90%；让模型写代码调工具让一类任务的 token 降 37%。</li>
+    <li><strong>xpi 的 codemode 已经做对了一半。</strong>工具结果只进脚本变量、MCP 工具默认不进清单，这两条和 Claude 一致。</li>
+    <li><strong>差的主要是四处：</strong>清单会在会话中途重算；查一个分组要两轮才拿到签名；没有范例和模板的位置；skill 和 codemode 互不相识。</li>
+  </ol>
+</section>
+
+<section id="stack">
+  <h2>Claude 的提示词长什么样</h2>
+  <p>下面是 Claude Code 一个会话里提示词的实际分层，取自写这页时所在的会话。灰色是会话开始就定下、之后不动的部分，青色是用到时才追加进来的部分。</p>
+  <div class="stack">
+    <div class="grp">会话开始时定下，之后不改（可缓存）</div>
+    <div class="row frozen"><b>十几个常用工具</b><span>完整的参数定义。读文件、改文件、跑命令、派子 agent 这些每个任务都用的。</span></div>
+    <div class="row frozen"><b>系统提示</b><span>行为规则，加上用户写的指令文件全文。</span></div>
+    <div class="grp">每类一份清单，每项一行</div>
+    <div class="row frozen"><b>其余一百多个工具</b><span>只有名字。要用时调一次工具搜索，取回完整定义。</span></div>
+    <div class="row frozen"><b>几十个 skill</b><span>名字加一句描述。描述里写明什么时候该用、什么时候不该用。正文要调用后才载入。</span></div>
+    <div class="row frozen"><b>记忆索引</b><span>每条记忆一行：标题加一句“是什么、什么时候用得上”。正文是单独的文件。</span></div>
+    <div class="row frozen"><b>子 agent 类型、MCP 说明</b><span>各一小段。</span></div>
+    <div class="grp">用到时追加在对话后面</div>
+    <div class="row append"><b>取回的工具定义</b><span>连同它的范例一起展开。</span></div>
+    <div class="row append"><b>skill 正文</b><span>作为一条消息进来；它引用的文件再按需读，附带的脚本只执行、不读入。</span></div>
+    <div class="row append"><b>记忆和规则文件</b><span>碰到相关的目录或话题时才读。</span></div>
+    <div class="row append"><b>过大的工具输出</b><span>存成文件，对话里只留路径和开头一小段。</span></div>
+  </div>
+  <p>清单里还有三个小手法，都是为了少走一轮：</p>
+  <ul>
+    <li><strong>要求一次取齐。</strong>提示里明说“把预计要用的工具放在一次搜索里取回，不要一个一个取”。</li>
+    <li><strong>打包返回。</strong>一个工具的返回结果里直接带上相关 skill 的全文，并说明“不用再去加载那个 skill”。</li>
+    <li><strong>描述里写反例。</strong>不光写什么时候用，也写“以下情况不要用”，避免误触发。</li>
+  </ul>
+</section>
+
+<section id="mech">
+  <h2>五种机制和数字</h2>
+  <p>数字来自 Anthropic 官方文档和工程博客，多数测于 2025 年底的模型，新模型上没有更新的官方数字。</p>
+  <div class="scroll"><table>
+    <thead><tr><th>机制</th><th>常驻什么</th><th>什么触发加载</th><th>加载时给多少</th><th>官方数字</th></tr></thead>
+    <tbody>
+    <tr><td>工具搜索</td>
+      <td>一个搜索工具，加 3–5 个最常用的工具。其余只有名字。</td>
+      <td>模型用关键词或正则搜。</td>
+      <td>默认 5 个工具的完整定义，范例一并展开，追加在对话里。</td>
+      <td class="num">58 个工具：约 55K → 8.7K token（省 85%）<br>选对率 79.5% → 88.1%<br>30–50 个工具起开始有必要</td></tr>
+    <tr><td>模型写代码调工具</td>
+      <td>工具定义里写清返回的字段和类型。</td>
+      <td>模型写一段代码，在里面连续调多个工具。</td>
+      <td>工具结果只进代码变量，模型只看到代码最后打印的内容。</td>
+      <td class="num">平均 43,588 → 27,297 token（省 37%）<br>例子里 200KB 数据压到 1KB</td></tr>
+    <tr><td>工具范例</td>
+      <td>不常驻。随工具定义一起展开。</td>
+      <td>工具被取回时。</td>
+      <td>每个工具 1–5 个真实数据的例子，每个约 100–200 token。只给参数复杂的工具配。</td>
+      <td class="num">复杂参数准确率 72% → 90%</td></tr>
+    <tr><td>skill 三层</td>
+      <td>每个 skill 约 100 token 的名字和描述。清单总预算是上下文窗口的 1%，超了先丢最少用的描述。</td>
+      <td>模型判断描述匹配，或用户点名。</td>
+      <td>正文建议 500 行以内；引用的文件到读时才进；附带脚本只有输出进上下文。</td>
+      <td class="num">正文 &lt;5K token</td></tr>
+    <tr><td>把 MCP 做成代码接口</td>
+      <td>一个目录结构：每个 server 一个文件夹，每个工具一个文件。</td>
+      <td>模型读它要用的那个文件，或用带详细程度参数的搜索。</td>
+      <td>三档：只要名字、名字加描述、完整签名。</td>
+      <td class="num">150,000 → 2,000 token（省 98.7%）</td></tr>
+    </tbody>
+  </table></div>
+  <p>同一篇博客还提到：成功的脚本可以存下来，配一句描述，之后像 skill 一样只常驻描述。这和你说的模板是同一个想法。</p>
+</section>
+
+<section id="rules">
+  <h2>七条规律</h2>
+  <ol>
+    <li><strong>前面的不动，新东西追加。</strong>清单在会话开始时定下；之后加载的任何内容都作为新消息出现。</li>
+    <li><strong>常驻的每一项只回答两个问题：</strong>这是什么，什么时候用。怎么用留到加载时再说。</li>
+    <li><strong>只有每个任务都用的才配常驻全文。</strong>官方建议是 3–5 个工具。</li>
+    <li><strong>一次给够。</strong>加载一个东西时，把紧接着会用到的一起带回来：签名、范例、相关说明。</li>
+    <li><strong>清单有预算，超了有明确的丢弃顺序。</strong>先丢最少用的，而且让模型知道有东西被省略了。</li>
+    <li><strong>大的结果不进上下文。</strong>进脚本变量，或落盘留预览。</li>
+    <li><strong>工具自己要好用。</strong>描述前部放用户会说的关键词；写清返回格式；报错写成“应该怎么改”。</li>
+  </ol>
+</section>
+
+<section id="gap">
+  <h2>xpi 现状对照</h2>
+  <p>读的是 <code>origin/main</code> 4189225a2。</p>
+  <div class="scroll"><table>
+    <thead><tr><th>规律</th><th>xpi 的 codemode 现在</th><th>判断</th></tr></thead>
+    <tbody>
+      <tr><td>前面的不动</td><td>可用工具的声明写在 codemode 工具的描述里。工具集一变（MCP 连上、工具被激活），描述就重算。</td><td>有风险。重算一次，整个会话的缓存失效。实际发生的频率要量 <span class="tag unv">未核实</span></td></tr>
+      <tr><td>常驻只写“是什么、何时用”</td><td>内置工具的完整声明按 3000 token 预算尽量塞进描述，塞不下的不显示。MCP 工具默认不进描述，系统提示里每个 server 一行摘要。</td><td>MCP 部分已符合。内置和扩展工具是“能塞就塞”，没有明确的常驻名单。</td></tr>
+      <tr><td>一次给够</td><td><code>describeNamespace</code> 只返回分组说明和工具名字。要签名还得再调 <code>describeTool</code> 或 <code>searchTools</code>。</td><td>查一个分组要两轮。</td></tr>
+      <tr><td>范例</td><td>扩展 API 没有范例字段。codemode 的描述里没有任何示例脚本。</td><td>缺。模板要做的正是这一块。</td></tr>
+      <tr><td>skill 渐进加载</td><td>系统提示列名字、描述、路径；模型自己读 <code>SKILL.md</code>。附带文件没有特殊处理，和 codemode 没有联动。</td><td>前两层符合。第三层（脚本只执行不读入）和模板没有。</td></tr>
+      <tr><td>大的结果不进上下文</td><td>脚本里工具结果进变量，模型只看脚本返回的内容。后台脚本的结果超过 8KB 写文件。</td><td>已符合。前台脚本的输出上限 <span class="tag unv">未核实</span></td></tr>
+      <tr><td>工具自己好用</td><td><code>bash</code> 返回结构化对象；<code>read</code>、<code>edit</code>、<code>write</code> 返回文本。调错工具名或参数时的报错内容 <span class="tag unv">未核实</span></td><td>返回类型不齐。报错要看了再定。</td></tr>
+      <tr><td>第三方能参与</td><td>往脚本里加全局函数的机制只有内置扩展能用，没有公开导出。</td><td>扩展要带模板的话，这里得开放。</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="plan">
+  <h2>改法草案</h2>
+  <p>按对效果的把握从大到小排。每一项后面是它对应的规律。</p>
+  <ol>
+    <li><strong>清单冻结。</strong>会话开始时算一次，之后不重算。中途新出现的工具，用一条追加消息告诉模型有哪些新分组可查。<span class="why">规律 1</span></li>
+    <li><strong>明确的常驻名单，其余每个分组一行。</strong>核心工具给完整声明；其他分组只写名字、一句用途、里面有几个工具和模板。预算不够时按使用次数从少到多省略，并写明省略了几个。<span class="why">规律 2、3、5</span></li>
+    <li><strong><code>describeNamespace</code> 一次给够。</strong>返回这个分组的全部签名、返回格式、范例、模板列表和使用说明，并支持一次查多个分组。<span class="why">规律 4</span></li>
+    <li><strong>工具可以带范例。</strong>注册工具时多一个可选字段，放 1–3 个调用范例，只在这个工具被查到时展示。<span class="why">规律 4、7</span></li>
+    <li><strong>模板。</strong>由 skill、扩展、MCP 和你自己的目录提供。常驻的只有分组那一行里的“几个模板”；模板的名字和一句描述随分组展开；源码再按需看。<span class="why">规律 2、4</span></li>
+    <li><strong>加载 skill 时打包返回。</strong>skill 正文、它用到的工具签名、它的模板，一次带回。<span class="why">规律 4</span></li>
+    <li><strong>报错带上正确的签名和最接近的候选。</strong>模型猜错时，下一轮就能改对，不用专门去查。<span class="why">规律 7</span></li>
+    <li><strong>核心工具补齐返回类型，</strong>描述里写清返回的字段。<span class="why">规律 7</span></li>
+  </ol>
+  <h3>模板在三层里的样子</h3>
+<pre>常驻（工具描述里，冻结）
+  ## web      联网搜索和抓取 · 4 个工具 · 2 个模板
+  ## memory   跨会话记忆 · 3 个工具 · 1 个模板
+
+按需（describeNamespace("web") 的返回）
+  工具签名 + 返回格式 + 范例
+  模板：
+    search_then_fetch  先搜再并行抓前 N 条，返回摘要
+    crawl_docs         顺着文档站目录抓全套页面
+
+细节（describeTemplate("web.search_then_fetch")）
+  模板源码，可以直接调用，也可以照着改</pre>
+  <h3>先量再改</h3>
+  <p>用现有的 evals，对 Haiku 和 Opus 各量四个数：每个任务用了几轮、其中几轮是在查工具、调错工具或参数的次数、总 token，再加缓存命中率。每做完一项重新量一次。官方也提醒，工具少于 10 个时搜索类机制没有收益，所以每一项都要用数字决定留不留。</p>
+</section>
+
+<section id="decide">
+  <h2>待定</h2>
+  <div class="q"><h3><span class="n">1</span>你的思路</h3>
+    <p>这页的改法是按 Claude 的做法推出来的草案。你说会给一套自己的思路，和这里冲突的地方以你的为准，我再改这一页。</p></div>
+  <div class="q"><h3><span class="n">2</span>模板是给模型读的范例，还是能直接调用的函数？</h3>
+    <ul>
+      <li><span class="tag rec">推荐</span> 两种都支持：模板是带说明的函数，可以直接调用，也可以看源码后改写。</li>
+      <li>只作范例。实现最简单，但小模型每次仍要输出整段脚本。</li>
+    </ul></div>
+  <div class="q"><h3><span class="n">3</span>MCP 的模板从哪来？</h3>
+    <ul>
+      <li><span class="tag rec">推荐</span> 只认本地配置里你为这个 server 写的模板；server 自己提供的只当范例展示，不直接执行。</li>
+      <li>server 提供的也能直接调用。方便，但等于让外部代码在脚本里调用你的全部工具。</li>
+    </ul></div>
+  <div class="q"><h3><span class="n">4</span>哪些工具永远常驻？</h3>
+    <p>初步想法：read、edit、write、bash、搜索类，加上派子 agent 的函数。官方建议是 3–5 个，这里已经略多。</p></div>
+  <div class="q"><h3><span class="n">5</span>第 2 项的代价能接受吗？</h3>
+    <p>非核心分组只留一行，意味着模型第一次用某组工具时必然多一轮查询。换来的是清单稳定、预算可控。按使用次数常驻可以把常用的补回来。</p></div>
+</section>
+
+<section id="src">
+  <h2>资料</h2>
+  <p>完整报告在 <code>~/Developer/xin-pi/.scratch/xpi-memory/research/05-claude-loading.md</code>，每条事实带来源和英文原文。</p>
+  <ul>
+    <li><a href="https://www.anthropic.com/engineering/advanced-tool-use">Introducing advanced tool use</a>：工具搜索、写代码调工具、工具范例三者的数字</li>
+    <li><a href="https://www.anthropic.com/engineering/code-execution-with-mcp">Code execution with MCP</a>：把 MCP 工具做成代码接口</li>
+    <li><a href="https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool">Tool search tool</a>、<a href="https://platform.claude.com/docs/en/agents-and-tools/tool-use/programmatic-tool-calling">Programmatic tool calling</a></li>
+    <li><a href="https://platform.claude.com/docs/en/agents-and-tools/agent-skills/overview">Agent Skills overview</a>、<a href="https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices">best practices</a></li>
+    <li><a href="https://platform.claude.com/docs/en/build-with-claude/prompt-caching">Prompt caching</a>：哪些改动让哪一级缓存失效</li>
+    <li><a href="https://code.claude.com/docs/en/mcp">Claude Code MCP</a>、<a href="https://code.claude.com/docs/en/skills">skills</a>、<a href="https://code.claude.com/docs/en/context-window">context window</a></li>
+    <li><a href="https://www.anthropic.com/engineering/writing-tools-for-agents">Writing effective tools for agents</a></li>
+  </ul>
+  <p class="why">局限：“Claude 的提示词长什么样”一节来自对单个会话的直接观察，不是官方文档；官方数字多数测于 2025 年底的模型；Claude Code 内部的工具搜索用什么算法没有公开说明。</p>
+</section>
+</main>
