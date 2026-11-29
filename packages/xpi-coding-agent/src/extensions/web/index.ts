@@ -13,7 +13,7 @@ import {
 	type SearchContext,
 	type WebConfig,
 } from "xpi-web";
-import { getAgentDir } from "../../config.ts";
+import { getAgentDir, isBunRuntime } from "../../config.ts";
 import type { ExtensionAPI, ExtensionContext } from "../../core/extensions/types.ts";
 import { createHttpDispatcherOptions, withUndiciErrorListener } from "../../core/http-dispatcher.ts";
 import { SettingsManager } from "../../core/settings-manager.ts";
@@ -25,10 +25,14 @@ import { registerWebTools } from "./tools.ts";
 interface SessionRuntime {
 	key: string;
 	config: WebConfig;
-	/** For page fetches and everything but a provider's own endpoint: no host is exempt. */
-	dispatcher: EnvHttpProxyAgent;
+	/**
+	 * For page fetches and everything but a provider's own endpoint: no host is exempt. Undefined under Bun: its
+	 * built-in `undici` is a stub whose agents have no `close` and whose `fetch` ignores the dispatcher, so the
+	 * connect-time address check cannot run there; the per-request and per-redirect checks still do.
+	 */
+	dispatcher: EnvHttpProxyAgent | undefined;
 	/** For a search provider's requests to its configured endpoint: that endpoint's host is not address-checked. */
-	endpointDispatcher: EnvHttpProxyAgent;
+	endpointDispatcher: EnvHttpProxyAgent | undefined;
 }
 
 export default function webExtension(pi: ExtensionAPI) {
@@ -53,8 +57,8 @@ export default function webExtension(pi: ExtensionAPI) {
 	}
 
 	function closeRuntime(): void {
-		void runtime?.dispatcher.close().catch(() => {});
-		void runtime?.endpointDispatcher.close().catch(() => {});
+		void runtime?.dispatcher?.close().catch(() => {});
+		void runtime?.endpointDispatcher?.close().catch(() => {});
 		runtime = undefined;
 	}
 
@@ -78,10 +82,10 @@ export default function webExtension(pi: ExtensionAPI) {
 		runtime = {
 			key,
 			config,
-			dispatcher: withUndiciErrorListener(createWebDispatcher(config)),
-			endpointDispatcher: withUndiciErrorListener(
-				createWebDispatcher(config, undefined, configuredEndpoints(config.search)),
-			),
+			dispatcher: isBunRuntime ? undefined : withUndiciErrorListener(createWebDispatcher(config)),
+			endpointDispatcher: isBunRuntime
+				? undefined
+				: withUndiciErrorListener(createWebDispatcher(config, undefined, configuredEndpoints(config.search))),
 		};
 		return runtime;
 	}

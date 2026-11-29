@@ -494,8 +494,10 @@ The options below come with the unit. Each says how to turn it off.
   `session_shutdown`; a settings reader that gives the user's and the project's files apart; a resolver for `$NAME` and
   `!command` values; a model registry for OpenAI and Kimi search (optional); the host's HTTP dispatcher options (for
   `httpProxy`). Two small core changes in `core/http-dispatcher.ts`: `createHttpDispatcherOptions` (the options of the
-  global dispatcher, now one function) and the exported `withUndiciErrorListener`. `xpi-web` calls undici's own
-  `fetch`, so the process's `fetch` can be anything.
+  global dispatcher, now one function) and the exported `withUndiciErrorListener`. On Node, `xpi-web` calls undici's
+  own `fetch`, so the process's `fetch` can be anything. On Bun, `undici` is Bun's stub (agents without `close`,
+  `dispatcher` ignored): no dispatcher is created, the connect-time address check does not run, and Bun's own `fetch`
+  applies the proxy variables.
   For GitHub URLs, optionally: `git` and `gh` on the `PATH`, and a process API that starts a command without a shell and
   kills its process group.
 - **Copy (one unit)**: `packages/xpi-web/` (`src/`, `LICENSE`; dependencies `defuddle`, `@mozilla/readability`,
@@ -510,7 +512,9 @@ The options below come with the unit. Each says how to turn it off.
   answer in `198.18.0.0/15`, which the network rules allow. GitHub URLs need `git` or `gh`: on Linux and macOS they are
   usually there (`brew install gh` on macOS); on Windows they are often missing, and then a GitHub URL is fetched as a page
   with a note. A clone goes under `<agent dir>/web/github`; a stale one is recognised through `/proc` on Linux and
-  `kill(pid, 0)` elsewhere. Windows: pages work the same.
+  `kill(pid, 0)` elsewhere. Windows: pages work the same. **Bun binaries** (all platforms): linkedom's optional
+  `require("canvas")` is left external (`--external canvas` in `scripts/build-binaries.sh`); the network rules are the
+  pre-request and per-redirect checks only (no DNS rebinding check), as upstream.
 - **Guide**: [Porting the web tools](web-porting.md) (the package API, the extension files, host capabilities, what to
   rewrite, verification, bundling) and [Web search and fetch](web.md) (the user docs).
 
