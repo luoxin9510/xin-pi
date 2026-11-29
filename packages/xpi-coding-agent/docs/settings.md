@@ -18,9 +18,11 @@ Add `"$schema": "https://pi.dev/schemas/settings.schema.json"` to `settings.json
 | `enabledModels` | `string[]` | All available models | Model patterns used for startup selection and model cycling. Uses the same format as `--models`. |
 | `models` | `Record<string, string>` | None | Model aliases, alias to a model reference (`provider/id`, an id or a pattern, or `inherit`). Overrides the built-in aliases `opus`, `sonnet`, `haiku`, `fable`. Shared by extensions (`ctx.complete({ model: "cheap" })`, see [Extensions](extensions.md#ctxcompleteoptions)) and subagents; `subagent.models` wins for subagents. |
 | `hideThinkingBlock` | boolean | `false` | Hide thinking blocks in the transcript. |
-| `showCacheMissNotices` | boolean | `false` | Show notices for significant cache misses, successful cache warming, compaction usage, and provider recovery. |
-| `cacheWarming` | `"off" \| "streaming" \| "idle"` | `"streaming"` | Keep eligible provider prompt caches warm during active runs or, with `"idle"`, between runs. Global setting only. |
-
+| `notices.cacheMisses` | boolean | `false` | Show a notice when a response re-bills a significant part of the prompt cache, such as after a model switch or an idle gap. |
+| `notices.cacheWarming` | boolean | `false` | Show the cost of cache warming requests. |
+| `notices.compactionCosts` | boolean | `false` | Show the cost of compactions and branch summaries. |
+| `notices.reasoningDrops` | boolean | `false` | Show a notice when a provider drops reasoning items from a request, such as OpenAI reasoning items after a prefix mismatch or Anthropic thinking blocks during recovery. |
+| `cacheWarming` | `"off" \| "streaming" \| "idle"` | `"streaming"` | Keep eligible provider prompt caches warm during active runs or, with `"idle"`, for up to 30 minutes between runs. Global setting only. |
 Cache warming runs only when the model declares a cache lifetime and Pi estimates at least $0.05 in avoided cache-miss cost. Refresh usage counts toward session totals but does not enter model context. `/session` shows the next decision; extensions can override it with `cache_warming_decision`. A virtual model can also ask for the cached prefix of one of its roles to be held while another role has the work; `cacheWarming: "off"` disables that too, and it ends with the agent run in every mode (see [Virtual models](virtual-models.md#keep-a-prefix-cached)). See [Prompt Cache Lifetimes](models.md#describe-model-input-and-caching).
 
 See [Choose a Model](models.md) for model selection and thinking controls.
@@ -268,11 +270,10 @@ is not read. Keys of the wrong type are ignored.
 The environment and dispatch keys apply to each session `xpi --bg`, `/bg`, `/bg-fork` and the hub start. What the hub
 changes (a preset, the grouping) is written to your own `settings.json`, never to a project's.
 
-## Updates, telemetry, and warnings
+## Updates and warnings
 
 | Setting | Type | Default | Description |
 |---|---|---|---|
 | `collapseChangelog` | boolean | `false` | Show a condensed changelog after an update. Also condenses extension package changelogs to one line per package. |
-| `enableInstallTelemetry` | boolean | `true` | Enable anonymous install/update reporting and selected provider attribution headers. Does not control update checks. |
 | `enableAnalytics` | boolean | `false` | Opt in to analytics data sharing. Currently used only by the experimental first-run setup. |
 | `warnings.anthropicExtraUsage` | boolean | `true` | Warn when Anthropic subscription authentication may use paid extra usage. |

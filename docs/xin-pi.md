@@ -64,7 +64,7 @@ relative to the repo root; `coding-agent/` stands for `packages/xpi-coding-agent
   Tests: the package's vitest suite (the namespace tests need Linux user namespaces), `test/subagent/shadow-git/*.test.ts`
   (offline; `namespace.test.ts` runs the namespace backend end to end where it works), and by hand on Haiku
   `test/subagent/real/24-shadow-git.test.ts` (part of `test:subagent:real`).
-- App-config environment variables carry the prefix `XPI_` instead of `PI_` (`XPI_OFFLINE`, `XPI_TELEMETRY`,
+- App-config environment variables carry the prefix `XPI_` instead of `PI_` (`XPI_OFFLINE`, `XPI_CODING_AGENT_DIR`,
   `XPI_PACKAGE_DIR`, `XPI_SKIP_VERSION_CHECK`, ...). The list of renamed names is `ENV_VARS` in `scripts/xpi-rename.mjs`.
   CI secrets, build constants and release tooling variables keep their names.
 - Removed from the monorepo: `packages/chord`, `packages/durable`, `packages/env`, `apps/p2`, `apps/p3` (coding-agent, ai,
@@ -227,6 +227,24 @@ Translating a third-party extension that targets upstream pi (pi-roost, critic-g
 `node scripts/xpi-rename.mjs <its directory>` (imports of `@earendil-works/pi-coding-agent`, `pi-ai`, `pi-tui` and
 `pi-agent-core` become `xpi-coding-agent`, `xpi-ai`, `xpi-tui`, `xpi-agent-core`; `PI_*` names become `XPI_*`), fix its
 `package.json` dependencies by hand, and load it with `xpi -e <dir>` to see if it works. Nothing does this at load time.
+
+Ports so far (`/upstream` lists every upstream commit since the fork point, ported or not; start the next survey after
+the last commit below):
+
+| PR | Upstream range | Notes |
+|---|---|---|
+| #92, #93 | picks from the fork point to `d36266e06` (2026-11-13, v1.5.2 and main) | one commit per item |
+| this port (2026-11-29) | everything in our packages from `d36266e06` to `b9aae3596` (v1.6.0, v1.6.1, v1.7.0 and main of 2026-11-29), plus the code commits of the earlier range that #92 and #93 had not taken | one squashed commit; the upstream SHAs are in its message |
+
+Left out on purpose in the last port: upstream's apps and packages we removed (p2, p3, chord, durable, env), release and
+changelog commits, the reverted first MCP `2026-07-28` attempt and the reverted "notices on by default", the
+preferred-partner rows and tests of `/login` (`683a7a868`, not in xin-pi), `cacheWarming` defaulting to `"idle"`
+(`7bcc15c92`), the self-update code and tests (`e72551e19`, `e3fa711f4`'s test; xpi does not update itself), and the
+Windows `find` path matching through minimatch (`463b8f893`), which conflicts with our anchored patterns from #92 and is
+open for a Windows-tested port.
+Adapted rather than taken as is: retry and overflow patterns went into `xpi-ai/src/utils/error-kind.ts`; the resume
+command (`--agent-dir`, OSC 7577) lives in `coding-agent/src/utils/resume-command.ts` so builtin:roost can use it;
+`cacheWarming` keeps xin-pi's `"streaming"` default and `codemode` stays a default tool in the docs.
 
 Dry run of the procedure (2026-11-09, recorded in ticket 07): upstream had no commits after the fork point, so the
 upstream commit `566344046` (a 3-line retry-pattern fix in `packages/ai`) was reverted in our tree on a throwaway branch,
