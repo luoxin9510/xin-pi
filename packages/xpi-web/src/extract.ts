@@ -17,6 +17,7 @@ import type { DomDocument } from "./dom.ts";
 import { extractPDFToMarkdown, isPDF, PDF_MAX_SIZE_MB } from "./pdf-extract.ts";
 import { extractRSCContent } from "./rsc-extract.ts";
 import { dispatcherInit, fetchRemoteUrl, type Lookup, validateRemoteUrl } from "./ssrf-protection.ts";
+import { PDF_CACHE_DIR } from "./storage.ts";
 
 const DEFAULT_TIMEOUT_MS = 30000;
 const CONCURRENT_LIMIT = 3;
@@ -447,7 +448,9 @@ async function readViaHttp(
 		try {
 			const buffer = await readResponseBufferWithLimit(response, maxResponseSize, pdfSizeLimitError);
 			if (signal?.aborted) return abortedResult(url);
-			const result = await extractPDFToMarkdown(buffer, url, { outputDir: join(options.config.cacheDir, "pdf") });
+			const result = await extractPDFToMarkdown(buffer, url, {
+				outputDir: join(options.config.cacheDir, PDF_CACHE_DIR),
+			});
 			return {
 				url,
 				title: result.title,

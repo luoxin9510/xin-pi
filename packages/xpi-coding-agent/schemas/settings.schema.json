@@ -1398,6 +1398,224 @@
       "additionalProperties": true,
       "description": "Settings of xpi roost (background sessions and the hub)."
     },
+    "web": {
+      "type": "object",
+      "properties": {
+        "exa": {
+          "type": "object",
+          "properties": {
+            "apiKey": {
+              "type": "string",
+              "description": "API key for Exa (the keyless hosted endpoint is used without one). A literal, `$NAME` or `${NAME}` (an environment variable) or `!command`."
+            },
+            "baseUrl": {
+              "type": "string",
+              "description": "Replaces the API root of Exa (a gateway or a mirror). Reached even on a private address."
+            }
+          },
+          "additionalProperties": true,
+          "description": "Settings of the Exa search provider."
+        },
+        "brave": {
+          "type": "object",
+          "properties": {
+            "apiKey": {
+              "type": "string",
+              "description": "API key for Brave Search. A literal, `$NAME` or `${NAME}` (an environment variable) or `!command`."
+            },
+            "baseUrl": {
+              "type": "string",
+              "description": "Replaces the API root of Brave Search (a gateway or a mirror). Reached even on a private address."
+            }
+          },
+          "additionalProperties": true,
+          "description": "Settings of the Brave Search search provider."
+        },
+        "tavily": {
+          "type": "object",
+          "properties": {
+            "apiKey": {
+              "type": "string",
+              "description": "API key for Tavily. A literal, `$NAME` or `${NAME}` (an environment variable) or `!command`."
+            },
+            "baseUrl": {
+              "type": "string",
+              "description": "Replaces the API root of Tavily (a gateway or a mirror). Reached even on a private address."
+            }
+          },
+          "additionalProperties": true,
+          "description": "Settings of the Tavily search provider."
+        },
+        "jina": {
+          "type": "object",
+          "properties": {
+            "apiKey": {
+              "type": "string",
+              "description": "API key for Jina Search (s.jina.ai). A literal, `$NAME` or `${NAME}` (an environment variable) or `!command`."
+            },
+            "baseUrl": {
+              "type": "string",
+              "description": "Replaces the API root of Jina Search (s.jina.ai) (a gateway or a mirror). Reached even on a private address."
+            }
+          },
+          "additionalProperties": true,
+          "description": "Settings of the Jina Search (s.jina.ai) search provider."
+        },
+        "searxng": {
+          "type": "object",
+          "required": [
+            "baseUrl"
+          ],
+          "properties": {
+            "baseUrl": {
+              "type": "string",
+              "description": "Base URL of a SearXNG instance. Reached even on a private address."
+            },
+            "headers": {
+              "type": "object",
+              "patternProperties": {
+                "^.*$": {
+                  "type": "string"
+                }
+              },
+              "description": "Extra headers; values are resolved."
+            }
+          },
+          "additionalProperties": true,
+          "description": "Settings of the SearXNG search provider (self-hosted)."
+        },
+        "customProviders": {
+          "type": "object",
+          "patternProperties": {
+            "^.*$": {
+              "type": "object",
+              "required": [
+                "url",
+                "fields"
+              ],
+              "properties": {
+                "url": {
+                  "type": "string",
+                  "description": "Endpoint of the search API (http or https), no credentials in it."
+                },
+                "method": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "const": "GET"
+                    },
+                    {
+                      "type": "string",
+                      "const": "POST"
+                    }
+                  ],
+                  "default": "GET"
+                },
+                "apiKey": {
+                  "type": "string",
+                  "description": "Resolved like the other keys."
+                },
+                "apiKeyHeader": {
+                  "type": "string",
+                  "description": "Header that carries `apiKey` (use this or `apiKeyQuery`)."
+                },
+                "apiKeyPrefix": {
+                  "type": "string",
+                  "description": "Prefix of the header value, for example `Bearer `."
+                },
+                "apiKeyQuery": {
+                  "type": "string",
+                  "description": "Query parameter that carries `apiKey`."
+                },
+                "headers": {
+                  "type": "object",
+                  "patternProperties": {
+                    "^.*$": {
+                      "type": "string"
+                    }
+                  },
+                  "description": "Extra headers; values are resolved."
+                },
+                "query": {
+                  "type": "object",
+                  "patternProperties": {
+                    "^.*$": {
+                      "type": "string"
+                    }
+                  },
+                  "description": "Query parameters; `{query}` and `{count}` in a value are replaced."
+                },
+                "body": {
+                  "type": "object",
+                  "patternProperties": {
+                    "^.*$": {}
+                  },
+                  "description": "JSON body (POST only)."
+                },
+                "results": {
+                  "type": "string",
+                  "description": "Path to the result array in the response; empty: the response itself."
+                },
+                "fields": {
+                  "type": "object",
+                  "required": [
+                    "title",
+                    "url"
+                  ],
+                  "properties": {
+                    "title": {
+                      "type": "string"
+                    },
+                    "url": {
+                      "type": "string"
+                    },
+                    "snippet": {
+                      "type": "string"
+                    }
+                  },
+                  "description": "Paths of the fields of one result."
+                }
+              },
+              "additionalProperties": true
+            }
+          },
+          "description": "Search providers you define: name (lowercase letters, digits, `-`) to endpoint. A name may not be a built-in provider."
+        },
+        "search": {
+          "type": "object",
+          "properties": {
+            "order": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Provider ids to try first, in this order. Default: SearXNG, OpenAI, Brave, Tavily, Jina, Kimi and your custom providers (the configured ones), then Exa, then DuckDuckGo. A project's settings may set this."
+            }
+          },
+          "additionalProperties": true
+        },
+        "fetch": {
+          "type": "object",
+          "properties": {
+            "jinaReader": {
+              "type": "boolean",
+              "description": "Send a page to Jina Reader (r.jina.ai) when the local fetch fails or extracts nothing. A project's settings may only turn it off.",
+              "default": true
+            }
+          },
+          "additionalProperties": true
+        },
+        "allow": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Hosts (`example.com`, `*.example.com`) or CIDR ranges (`10.0.0.0/8`, a bare IP) that web_fetch may reach although they are private. Read from the user's settings only."
+        }
+      },
+      "additionalProperties": true,
+      "description": "Settings of the built-in web tools (web_search, web_fetch, web_read)."
+    },
     "showCacheMissNotices": {
       "type": "boolean",
       "description": "Legacy setting migrated to notices.",

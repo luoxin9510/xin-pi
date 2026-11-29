@@ -4,11 +4,11 @@ This page is a menu for taking xpi's features into another agent harness, read l
 components you want, follow each one's dependencies, and port only that set. Two levels, as in a kernel:
 
 - A **unit** is what you copy. Its files import each other, so a unit comes whole: you cannot copy half of it and build.
-  There are nine: [codemode](#codemode), [subagents](#subagents) (which needs codemode), [relay](#relay) (the `xpi-relay` package),
+  There are ten: [codemode](#codemode), [subagents](#subagents) (which needs codemode), [relay](#relay) (the `xpi-relay` package),
   [graph](#graph) (the `xpi-graph` package; it needs codemode),
   [roost](#roost) (the `xpi-roost` package), the [roost adapter](#roost-adapter) (which needs roost) and
   [shadow-git](#shadow-git) (the `xpi-shadow-git` package; its isolation option needs subagents) and
-  [checks](#checks) and [protect](#protect).
+  [checks](#checks), [protect](#protect) and [web](#web) (the `xpi-web` package).
 - An **option** is a feature inside a unit. It comes with the unit's files; you turn it off by a setting, or by removing
   the line that wires it in (named in each option), not by leaving files out.
 
@@ -45,6 +45,7 @@ graph TD
   shadowgit[unit: shadow-git]
   checks[unit: checks]
   protect[unit: protect]
+  web[unit: web]
   subagents --> codemode
   relay -. hand tools, soft .-> codemode
   graph --> codemode
@@ -55,6 +56,7 @@ graph TD
   shadowgit -. options .- o4[local-only paths, scope, --gitfile, xpi integration, isolation]
   checks -. options .- o5[commands, timeouts, error cap, subagents]
   protect -. options .- o6[pattern lists, /protect]
+  web -. options .- o7[search providers, Jina Reader fallback, allow list, custom providers]
   adapter -. options .- o3[--bg, /bg, /agents, hub wiring, scheduleLaunch]
 ```
 
@@ -70,11 +72,12 @@ graph TD
 | [waits](#waits) | wait, codemode | the two core hooks of the entry (`ctx.runTool`, `continue_request`) and `blocked` on a tool call's outcome; a nested `terminate`; the `agent_before_settle` boundary with `custom` drafts; `input`, `session_start`, `agent_settled`, `pi.sendMessage` with `triggerTurn`, `pi.registerCommand` | `-builtin:wait` |
 | [checks](#checks) | checks | tool effects on `tool_call`, the `turn_end` boundary with `custom_message` drafts and its `terminated` field (core change, see the entry), `registerMessageRenderer`, `ctx.signal`, `ui.setStatus` | nothing to turn off but the `checks.commands` setting |
 | [protect](#protect) | protect | tool effects and `input` on `tool_call` with `{ block, reason }`, `pi.getSettings()`, `pi.registerCommand`, `ctx.ui.notify`; a settings layer merge that concatenates the two `protect` lists (core change, see the entry) | the two `protect` lists emptied, or the wiring line left out |
+| [web](#web) | web (`xpi-web`) | tool registration with `effect`, `outputSchema` and `structuredContent`, `pi.appendEntry` with `session_start` and `session_tree`, a settings reader that gives the user's and the project's files apart, undici as the HTTP client with its own `fetch` installed, optionally a model registry for OpenAI and Kimi search | `-builtin:web`; Jina Reader by `web.fetch.jinaReader`; each provider by leaving its key out |
 | [roost session side](#roost-session-side), [hub](#roost-hub) | roost, roost adapter | extension events, flags and commands; a TUI library like `xpi-tui` for the hub | `/agents` and the hub, by removing their registrations |
 
 A pick never needs a unit outside its row: the import graphs of `extensions/relay/index.ts` (with the `xpi-relay` package),
 `extensions/graph/index.ts` (with the `xpi-graph` package, `utils/literal.ts`, `projectDirs` of `extensions/subagent/discovery.ts`, `extensions/checks/runner.ts` and `extensions/protect/match.ts`),
-`extensions/codemode/index.ts`, `extensions/subagent/index.ts`, `extensions/roost/index.ts`, `extensions/checks/index.ts`, `extensions/protect/index.ts` and xpi-roost's three
+`extensions/codemode/index.ts`, `extensions/subagent/index.ts`, `extensions/roost/index.ts`, `extensions/checks/index.ts`, `extensions/protect/index.ts`, `extensions/web/index.ts` (with the `xpi-web` package) and xpi-roost's three
 process entries reach only the files listed in their units (plus the host's own `core/`, `modes/`, `utils/`,
 `cli/args.ts` and `config.ts`, and, for subagents, the MCP built-in's `config.ts` named in its entry).
 
@@ -479,6 +482,31 @@ The options below come with the unit. Each says how to turn it off.
   `/tmp` to `/private/tmp` real path handled by matching the real path against the real project root. Windows: case-insensitive;
   drive, UNC and `\\?\` paths are rewritten to `/` paths without a colon before matching.
 - **Guide**: this entry and [Protected paths](protect.md); there is no separate protect porting guide.
+
+## web
+
+- **Gives**: `web_search` (a provider chain with fallback, keyless by default), `web_fetch` (page to markdown, PDF to
+  text, Jina Reader fallback, private networks refused) and `web_read` (stored content by handle, paged or searched).
+  Read tools for the model and for codemode scripts. See [Web search and fetch](web.md).
+- **Depends on**: no other unit. Host capabilities: tool registration with `effect`, `outputSchema`, `structuredContent`
+  and `prepareArguments`; `pi.appendEntry` and `ctx.sessionManager.getEntries()`; `session_start`, `session_tree`,
+  `session_shutdown`; a settings reader that gives the user's and the project's files apart; a resolver for `$NAME` and
+  `!command` values; a model registry for OpenAI and Kimi search (optional); the host's HTTP dispatcher options (for
+  `httpProxy`). Two small core changes in `core/http-dispatcher.ts`: `createHttpDispatcherOptions` (the options of the
+  global dispatcher, now one function) and the exported `withUndiciErrorListener`. The process's `fetch` must be
+  undici's (xpi installs it with `undici.install()` in `configureHttpDispatcher`).
+- **Copy (one unit)**: `packages/xpi-web/` (`src/`, `LICENSE`; dependencies `defuddle`, `@mozilla/readability`,
+  `linkedom`, `turndown`, `unpdf`, `p-limit`, `undici`, pinned) and `coding-agent/src/extensions/web/` (`index.ts`,
+  `settings.ts`, `credentials.ts`, `tools.ts`), registered in `src/extensions/index.ts` as `builtin:web`
+  (`replaceable: true`). The `web` block of `src/core/settings-schema.ts` and `schemas/settings.schema.json`.
+- **Rewrite**: the settings namespace `web.*`, the cache directory (`<agent dir>/web`), the `XPI_OFFLINE` check, the
+  tool names and their prompt snippets, the package name in imports.
+- **Verify**: `npm test` in `packages/xpi-web` and `test/web-extension.test.ts` in coding-agent (vitest, singly; both
+  offline). A real-model run is by hand.
+- **Linux**: the reference; no native dependency (PDF text is pdfjs in JavaScript). **macOS**: the same; fake-IP proxies
+  answer in `198.18.0.0/15`, which the network rules allow. Windows: works the same.
+- **Guide**: [Porting the web tools](web-porting.md) (the package API, the extension files, host capabilities, what to
+  rewrite, verification, bundling) and [Web search and fetch](web.md) (the user docs).
 
 ## roost
 

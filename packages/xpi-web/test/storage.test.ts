@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, utimesSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, test, vi } from "vitest";
 import type { ExtractedContent } from "../src/extract.ts";
-import { RESULT_ENTRY_TYPE, ResultStore, type StoredSearchData } from "../src/storage.ts";
+import { PDF_CACHE_DIR, RESULT_ENTRY_TYPE, ResultStore, type StoredSearchData } from "../src/storage.ts";
 import { makeTempDir } from "./helpers.ts";
 
 afterEach(() => {
@@ -76,6 +76,20 @@ describe("result store", () => {
 
 		store.pruneExpiredFetchCache(now + 61 * 60 * 1000);
 		assert.deepEqual(readdirSync(dir), []);
+	});
+
+	test("pruning also removes extracted PDF texts older than the time to live", () => {
+		const cacheDir = makeTempDir();
+		const store = new ResultStore(cacheDir);
+		const pdfDir = join(cacheDir, PDF_CACHE_DIR);
+		mkdirSync(pdfDir);
+		writeFileSync(join(pdfDir, "old.md"), "old");
+		writeFileSync(join(pdfDir, "new.md"), "new");
+		const now = Date.now();
+		utimesSync(join(pdfDir, "old.md"), new Date(now - 61 * 60 * 1000), new Date(now - 61 * 60 * 1000));
+
+		store.pruneExpiredFetchCache(now);
+		assert.deepEqual(readdirSync(pdfDir), ["new.md"]);
 	});
 
 	test("the default limits are 128 entries and 128 MB", () => {

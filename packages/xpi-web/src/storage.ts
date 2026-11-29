@@ -22,6 +22,7 @@ import type { QueryResultData } from "./search/types.ts";
 const CACHE_TTL_MS = 60 * 60 * 1000;
 const FETCH_CACHE_DIR = "web-search-cache";
 const FETCH_CACHE_VERSION = 1;
+export const PDF_CACHE_DIR = "pdf";
 const CACHE_KEY_PATTERN = /^[A-Za-z0-9_-]+\.json$/;
 const CACHE_TMP_PATTERN = /^[A-Za-z0-9_-]+\.json\.\d+\.\d+(?:\.[a-f0-9]{32})?\.tmp$/;
 const CACHE_ID_PATTERN = /^[A-Za-z0-9_-]+$/;
@@ -245,6 +246,20 @@ function unlinkCacheFile(dir: string, file: CacheFile): boolean {
 	} catch (err) {
 		return (err as NodeJS.ErrnoException).code === "ENOENT";
 	}
+}
+
+/** Deletes the extracted PDF texts (`<cacheRoot>/pdf/*.md`, written by extractPDFToMarkdown) older than the store's time to live. */
+function prunePdfDir(cacheRoot: string, now: number): void {
+	const dir = join(cacheRoot, PDF_CACHE_DIR);
+	try {
+		for (const entry of readdirSync(dir)) {
+			const path = join(dir, entry);
+			try {
+				const info = lstatSync(path);
+				if (info.isFile() && !info.isSymbolicLink() && now - info.mtimeMs >= CACHE_TTL_MS) unlinkSync(path);
+			} catch {}
+		}
+	} catch {}
 }
 
 function pruneFetchCache(
@@ -497,6 +512,7 @@ export class ResultStore {
 		try {
 			pruneFetchCache(this.cacheDir, now, limits);
 		} catch {}
+		prunePdfDir(this.cacheDir, now);
 	}
 
 	storeResult(id: string, data: StoredSearchData): void {

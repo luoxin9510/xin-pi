@@ -38,6 +38,9 @@ to npm), environment variables are `XPI_*`, and these built-in extensions are ad
 - [checks](packages/xpi-coding-agent/docs/checks.md): after a turn that changed something, runs the commands in the
   `checks.commands` setting (type checker, linter) and shows the model the errors that are new, before its next request.
   Off until you name commands.
+- [web](packages/xpi-coding-agent/docs/web.md): `web_search`, `web_fetch` and `web_read` search the web and read pages and
+  PDFs as text with no API key needed; private networks are refused unless `web.allow` lists them. Not registered under
+  `--offline`; `-builtin:web` turns it off.
 - [wait](packages/xpi-coding-agent/docs/wait.md): the model ends its run with `tools.wait` (until a time, or until a
   shell check passes) instead of sleeping or polling; it gets a note and goes on when the wait ends, and a closed
   session finds the wait again when it is reopened.
@@ -103,6 +106,7 @@ published to npm (it bundles the others).
 | **[xpi-shadow-git](packages/xpi-shadow-git)** | A private git history over a workspace owned by another version control system, with `import` and `export` as the sync point (`xpi sg`; see [shadow-git](packages/xpi-coding-agent/docs/shadow-git.md)) |
 | **[xpi-relay](packages/xpi-relay)** | Relay: a lead model plans and reviews, a worker model builds, in one session; the control flow, records and host interface (private, ships inside `xpi-coding-agent`; see [relay](packages/xpi-coding-agent/docs/relay.md)) |
 | **[xpi-graph](packages/xpi-graph)** | Flow control by a graph: nodes and hard edges in one session; the file format, the checks at load, the state read from the session and the report of a run (private, ships inside `xpi-coding-agent`; see [graph](packages/xpi-coding-agent/docs/graph.md)) |
+| **[xpi-web](packages/xpi-web)** | Web search and page fetch for xpi: the provider chain, page and PDF extraction, the private-network guard and the result store; forked from pi-web-access (private, ships inside `xpi-coding-agent`; see [web](packages/xpi-coding-agent/docs/web.md)) |
 | **[xpi-roost](packages/xpi-roost)** | Background sessions: the roost daemon, PTY host, the hub, schedules and their library (private, ships inside `xpi-coding-agent`) |
 
 ## Permissions & Containerization

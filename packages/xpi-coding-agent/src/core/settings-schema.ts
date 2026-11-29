@@ -649,6 +649,123 @@ const RoostSettingsSchema = Type.Object(
 	{ additionalProperties: true, description: "Settings of xpi roost (background sessions and the hub)." },
 );
 
+// The `web` block (built-in web tools: web_search, web_fetch, web_read). `builtin:web` (extensions/web/settings.ts)
+// resolves it: values are literals, `$NAME`, `${NAME}` or `!command`, and a project's settings may set only
+// `search.order` and `fetch.jinaReader` (false): keys, base URLs, custom providers and `allow` come from the user's
+// settings only.
+const WebApiProviderSchema = (name: string, extra: string) =>
+	Type.Object(
+		{
+			apiKey: Type.Optional(
+				Type.String({
+					description: `API key for ${name}${extra}. A literal, \`$NAME\` or \`\${NAME}\` (an environment variable) or \`!command\`.`,
+				}),
+			),
+			baseUrl: Type.Optional(
+				Type.String({
+					description: `Replaces the API root of ${name} (a gateway or a mirror). Reached even on a private address.`,
+				}),
+			),
+		},
+		{ additionalProperties: true, description: `Settings of the ${name} search provider.` },
+	);
+
+const WebCustomProviderSchema = Type.Object(
+	{
+		url: Type.String({ description: "Endpoint of the search API (http or https), no credentials in it." }),
+		method: Type.Optional(Type.Union([Type.Literal("GET"), Type.Literal("POST")], { default: "GET" })),
+		apiKey: Type.Optional(Type.String({ description: "Resolved like the other keys." })),
+		apiKeyHeader: Type.Optional(
+			Type.String({ description: "Header that carries `apiKey` (use this or `apiKeyQuery`)." }),
+		),
+		apiKeyPrefix: Type.Optional(Type.String({ description: "Prefix of the header value, for example `Bearer `." })),
+		apiKeyQuery: Type.Optional(Type.String({ description: "Query parameter that carries `apiKey`." })),
+		headers: Type.Optional(
+			Type.Record(Type.String(), Type.String(), { description: "Extra headers; values are resolved." }),
+		),
+		query: Type.Optional(
+			Type.Record(Type.String(), Type.String(), {
+				description: "Query parameters; `{query}` and `{count}` in a value are replaced.",
+			}),
+		),
+		body: Type.Optional(Type.Record(Type.String(), Type.Unknown(), { description: "JSON body (POST only)." })),
+		results: Type.Optional(
+			Type.String({ description: "Path to the result array in the response; empty: the response itself." }),
+		),
+		fields: Type.Object(
+			{
+				title: Type.String(),
+				url: Type.String(),
+				snippet: Type.Optional(Type.String()),
+			},
+			{ description: "Paths of the fields of one result." },
+		),
+	},
+	{ additionalProperties: true },
+);
+
+const WebSettingsSchema = Type.Object(
+	{
+		exa: Type.Optional(WebApiProviderSchema("Exa", " (the keyless hosted endpoint is used without one)")),
+		brave: Type.Optional(WebApiProviderSchema("Brave Search", "")),
+		tavily: Type.Optional(WebApiProviderSchema("Tavily", "")),
+		jina: Type.Optional(WebApiProviderSchema("Jina Search (s.jina.ai)", "")),
+		searxng: Type.Optional(
+			Type.Object(
+				{
+					baseUrl: Type.String({
+						description: "Base URL of a SearXNG instance. Reached even on a private address.",
+					}),
+					headers: Type.Optional(
+						Type.Record(Type.String(), Type.String(), { description: "Extra headers; values are resolved." }),
+					),
+				},
+				{ additionalProperties: true, description: "Settings of the SearXNG search provider (self-hosted)." },
+			),
+		),
+		customProviders: Type.Optional(
+			Type.Record(Type.String(), WebCustomProviderSchema, {
+				description:
+					"Search providers you define: name (lowercase letters, digits, `-`) to endpoint. A name may not be a built-in provider.",
+			}),
+		),
+		search: Type.Optional(
+			Type.Object(
+				{
+					order: Type.Optional(
+						Type.Array(Type.String(), {
+							description:
+								"Provider ids to try first, in this order. Default: SearXNG, OpenAI, Brave, Tavily, Jina, Kimi and your custom providers (the configured ones), then Exa, then DuckDuckGo. A project's settings may set this.",
+						}),
+					),
+				},
+				{ additionalProperties: true },
+			),
+		),
+		fetch: Type.Optional(
+			Type.Object(
+				{
+					jinaReader: Type.Optional(
+						Type.Boolean({
+							description:
+								"Send a page to Jina Reader (r.jina.ai) when the local fetch fails or extracts nothing. A project's settings may only turn it off.",
+							default: true,
+						}),
+					),
+				},
+				{ additionalProperties: true },
+			),
+		),
+		allow: Type.Optional(
+			Type.Array(Type.String(), {
+				description:
+					"Hosts (`example.com`, `*.example.com`) or CIDR ranges (`10.0.0.0/8`, a bare IP) that web_fetch may reach although they are private. Read from the user's settings only.",
+			}),
+		),
+	},
+	{ additionalProperties: true, description: "Settings of the built-in web tools (web_search, web_fetch, web_read)." },
+);
+
 export const SettingsSchema = Type.Object(
 	{
 		$schema: Type.Optional(Type.String({ description: "JSON Schema reference." })),
@@ -916,6 +1033,7 @@ export const SettingsSchema = Type.Object(
 		checks: Type.Optional(ChecksSettingsSchema),
 		protect: Type.Optional(ProtectSettingsSchema),
 		roost: Type.Optional(RoostSettingsSchema),
+		web: Type.Optional(WebSettingsSchema),
 		showCacheMissNotices: Type.Optional(
 			Type.Boolean({
 				description: "Legacy setting migrated to notices.",

@@ -54,7 +54,7 @@ const ignoreUndiciDispatcherError = (_error: unknown): void => {};
 // Undici can emit an internal Client "error" while terminating a mid-stream
 // fetch body. The body stream still rejects through reader.read(); this listener
 // only prevents EventEmitter's unhandled "error" special case from crashing pi.
-function withUndiciErrorListener<T extends undici.Dispatcher>(dispatcher: T): T {
+export function withUndiciErrorListener<T extends undici.Dispatcher>(dispatcher: T): T {
 	if (dispatcher instanceof EventEmitter) {
 		EventEmitter.prototype.on.call(dispatcher, "error", ignoreUndiciDispatcherError);
 	}
@@ -78,25 +78,33 @@ function createUndiciOriginDispatcher(origin: string | URL, options: object): un
 	);
 }
 
-export function configureHttpDispatcher(timeoutMs: number = DEFAULT_HTTP_IDLE_TIMEOUT_MS): void {
+/**
+ * The options of xpi's global dispatcher (idle timeouts, proxy tunnelling, connect timeouts). `builtin:web` builds its
+ * own dispatcher from them, with an address check added to `connect`, so the proxy variables still apply there.
+ */
+export function createHttpDispatcherOptions(
+	timeoutMs: number = DEFAULT_HTTP_IDLE_TIMEOUT_MS,
+): undici.EnvHttpProxyAgent.Options {
 	const normalizedTimeoutMs = parseHttpIdleTimeoutMs(timeoutMs);
 	if (normalizedTimeoutMs === undefined) {
 		throw new Error(`Invalid HTTP idle timeout: ${String(timeoutMs)}`);
 	}
-	const dispatcher = withUndiciErrorListener(
-		new undici.EnvHttpProxyAgent({
-			allowH2: false,
-			// Keep HTTP origins on CONNECT tunnels as they were before Undici 8.7.
-			proxyTunnel: true,
-			bodyTimeout: normalizedTimeoutMs,
-			connect: {
-				autoSelectFamilyAttemptTimeout: DEFAULT_AUTO_SELECT_FAMILY_ATTEMPT_TIMEOUT_MS,
-			},
-			headersTimeout: normalizedTimeoutMs,
-			clientFactory: createUndiciClient,
-			factory: createUndiciOriginDispatcher,
-		}),
-	);
+	return {
+		allowH2: false,
+		// Keep HTTP origins on CONNECT tunnels as they were before Undici 8.7.
+		proxyTunnel: true,
+		bodyTimeout: normalizedTimeoutMs,
+		connect: {
+			autoSelectFamilyAttemptTimeout: DEFAULT_AUTO_SELECT_FAMILY_ATTEMPT_TIMEOUT_MS,
+		},
+		headersTimeout: normalizedTimeoutMs,
+		clientFactory: createUndiciClient,
+		factory: createUndiciOriginDispatcher,
+	};
+}
+
+export function configureHttpDispatcher(timeoutMs: number = DEFAULT_HTTP_IDLE_TIMEOUT_MS): void {
+	const dispatcher = withUndiciErrorListener(new undici.EnvHttpProxyAgent(createHttpDispatcherOptions(timeoutMs)));
 	undici.setGlobalDispatcher(dispatcher);
 	// Keep fetch and the dispatcher on the same undici implementation. Node 26.0's
 	// bundled fetch can otherwise consume compressed responses through npm undici's
