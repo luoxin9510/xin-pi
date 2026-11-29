@@ -13,8 +13,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Every job has timeout-minutes: 30 (the slowest takes about 6) so a hung job fails instead of waiting for the 360 default.
   build-check:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -38,6 +40,7 @@ jobs:
   test:
     name: test (${{ matrix.name }})
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -113,6 +116,7 @@ jobs:
 
   mcp-conformance:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -137,6 +141,7 @@ jobs:
   # with the `build` and `smoke-test` jobs in release.yml.
   bun-binary:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -202,6 +207,7 @@ jobs:
   package-install:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
