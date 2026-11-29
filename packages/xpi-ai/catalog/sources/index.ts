@@ -13,6 +13,7 @@ import {
 	type ModelsDevV2Catalog,
 } from "./models-dev.ts";
 import { fetchOpenRouterCatalog, type OpenRouterCatalog } from "./openrouter.ts";
+import { retryTransient } from "./retry.ts";
 import { type AiGatewayCatalog, fetchAiGatewayCatalog } from "./vercel-ai-gateway.ts";
 
 export const NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1";
@@ -67,13 +68,14 @@ export async function fetchRadiusCatalog(): Promise<RadiusCatalog> {
 
 /**
  * Fetch every upstream source. In strict mode any failure aborts generation;
- * otherwise a failed source contributes nothing.
+ * otherwise a failed source contributes nothing. Transient failures (network
+ * errors, HTTP 429/5xx) are retried first; see `retryTransient`.
  */
 export async function loadCatalogSources(strict: boolean): Promise<CatalogSources> {
 	async function load<T>(label: string, fetcher: () => Promise<T>, fallback: T): Promise<T> {
 		try {
 			console.log(`Fetching ${label}...`);
-			return await fetcher();
+			return await retryTransient(label, fetcher);
 		} catch (error) {
 			console.error(`Failed to fetch ${label}:`, error);
 			if (strict) throw error;
