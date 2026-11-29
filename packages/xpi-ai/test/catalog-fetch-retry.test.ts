@@ -31,6 +31,23 @@ describe("isTransientFetchError", () => {
 		expect(isTransientFetchError(new Error("Could not load Radius config from x: 502: bad gateway"))).toBe(true);
 	});
 
+	it("accepts a body cut mid-read and a per-attempt timeout", () => {
+		const terminated = new TypeError("terminated", {
+			cause: Object.assign(new Error("other side closed"), { code: "UND_ERR_SOCKET" }),
+		});
+		expect(isTransientFetchError(terminated)).toBe(true);
+		expect(isTransientFetchError(AbortSignal.abort(new DOMException("timed out", "TimeoutError")).reason)).toBe(true);
+	});
+
+	it("ignores a status quoted inside a response body or a parse error", () => {
+		const body = '{"error":"upstream: 503"}';
+		expect(
+			isTransientFetchError(new Error(`Could not load Radius config from https://r.example: 404: ${body}`)),
+		).toBe(false);
+		expect(isTransientFetchError(new SyntaxError("Unexpected token in JSON: returned 503"))).toBe(false);
+		expect(isTransientFetchError(new Error("models.dev API returned 404 then returned 503 upstream"))).toBe(false);
+	});
+
 	it("rejects 4xx and parse errors", () => {
 		expect(isTransientFetchError(new Error("models.dev API returned 404"))).toBe(false);
 		expect(isTransientFetchError(new SyntaxError("Unexpected token < in JSON"))).toBe(false);
@@ -71,6 +88,22 @@ describe("retryTransient", () => {
 			),
 		).rejects.toThrow("x returned 503");
 		expect(calls).toBe(3);
+	});
+
+	it("gives each attempt a fresh abort signal", async () => {
+		const h = harness();
+		const signals: AbortSignal[] = [];
+		await retryTransient(
+			"x",
+			async (signal) => {
+				signals.push(signal);
+				if (signals.length < 2) throw new Error("x returned 502");
+			},
+			h.options,
+		);
+		expect(signals).toHaveLength(2);
+		expect(signals[0]).not.toBe(signals[1]);
+		expect(signals.every((signal) => !signal.aborted)).toBe(true);
 	});
 
 	it("does not retry non-transient errors", async () => {

@@ -35,8 +35,8 @@ export interface CatalogSources {
 	radius: RadiusCatalog;
 }
 
-async function fetchJson<T>(url: string, label: string): Promise<T> {
-	const response = await fetch(url);
+async function fetchJson<T>(url: string, label: string, signal?: AbortSignal): Promise<T> {
+	const response = await fetch(url, { signal });
 	if (!response.ok) throw new Error(`${label} returned ${response.status}`);
 	return (await response.json()) as T;
 }
@@ -45,8 +45,8 @@ export function normalizeNvidiaModelId(modelId: string): string {
 	return modelId.toLowerCase().replaceAll("_", ".");
 }
 
-async function fetchNvidiaModelIds(): Promise<Map<string, string>> {
-	const data = await fetchJson<{ data?: { id: string }[] }>(`${NVIDIA_BASE_URL}/models`, "NVIDIA NIM API");
+async function fetchNvidiaModelIds(signal?: AbortSignal): Promise<Map<string, string>> {
+	const data = await fetchJson<{ data?: { id: string }[] }>(`${NVIDIA_BASE_URL}/models`, "NVIDIA NIM API", signal);
 	const modelIds = new Map<string, string>();
 	for (const model of data.data ?? []) {
 		modelIds.set(model.id, model.id);
@@ -55,8 +55,8 @@ async function fetchNvidiaModelIds(): Promise<Map<string, string>> {
 	return modelIds;
 }
 
-export async function fetchRadiusCatalog(): Promise<RadiusCatalog> {
-	const config = await loadRadiusGatewayConfig(DEFAULT_RADIUS_GATEWAY);
+export async function fetchRadiusCatalog(signal?: AbortSignal): Promise<RadiusCatalog> {
+	const config = await loadRadiusGatewayConfig(DEFAULT_RADIUS_GATEWAY, undefined, signal);
 	const chat = getRadiusModelsFromConfig("radius", config);
 	if (chat.length === 0) throw new Error("Radius API returned no models");
 	return {
@@ -72,7 +72,7 @@ export async function fetchRadiusCatalog(): Promise<RadiusCatalog> {
  * errors, HTTP 429/5xx) are retried first; see `retryTransient`.
  */
 export async function loadCatalogSources(strict: boolean): Promise<CatalogSources> {
-	async function load<T>(label: string, fetcher: () => Promise<T>, fallback: T): Promise<T> {
+	async function load<T>(label: string, fetcher: (signal: AbortSignal) => Promise<T>, fallback: T): Promise<T> {
 		try {
 			console.log(`Fetching ${label}...`);
 			return await retryTransient(label, fetcher);
@@ -85,12 +85,17 @@ export async function loadCatalogSources(strict: boolean): Promise<CatalogSource
 
 	const modelsDev = await load(
 		"models.dev catalog",
-		() => fetchJson<ModelsDevV2Catalog>(MODELS_DEV_URL, "models.dev API"),
+		(signal) => fetchJson<ModelsDevV2Catalog>(MODELS_DEV_URL, "models.dev API", signal),
 		{},
 	);
 	const modelsDevDecisions = await load(
 		"models.dev decision models",
-		() => fetchJson<Record<string, ModelsDevDecisionMetadata>>(MODELS_DEV_DECISIONS_URL, "models.dev decision API"),
+		(signal) =>
+			fetchJson<Record<string, ModelsDevDecisionMetadata>>(
+				MODELS_DEV_DECISIONS_URL,
+				"models.dev decision API",
+				signal,
+			),
 		{},
 	);
 	const nvidiaModelIds = modelsDev.nvidia?.models

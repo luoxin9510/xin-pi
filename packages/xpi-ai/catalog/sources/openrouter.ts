@@ -130,19 +130,19 @@ export function buildOpenRouterCatalog(
 	return { chat, images, classifiers };
 }
 
-async function fetchOpenRouterList(query: string): Promise<OpenRouterModelListItem[]> {
-	const response = await fetch(`${OPENROUTER_MODELS_URL}${query}`);
+async function fetchOpenRouterList(query: string, signal?: AbortSignal): Promise<OpenRouterModelListItem[]> {
+	const response = await fetch(`${OPENROUTER_MODELS_URL}${query}`, { signal });
 	if (!response.ok) throw new Error(`OpenRouter API returned ${response.status}`);
 	const data = (await response.json()) as { data?: OpenRouterModelListItem[] };
 	return data.data ?? [];
 }
 
 /** Fetch the tool-capable chat, image, and decision listings. */
-export async function fetchOpenRouterCatalog(): Promise<OpenRouterCatalog> {
+export async function fetchOpenRouterCatalog(signal?: AbortSignal): Promise<OpenRouterCatalog> {
 	const [listed, imageListed, decisionListed] = await Promise.all([
-		fetchOpenRouterList(""),
-		fetchOpenRouterList("?output_modalities=image"),
-		fetchOpenRouterList("?output_modalities=decisions"),
+		fetchOpenRouterList("", signal),
+		fetchOpenRouterList("?output_modalities=image", signal),
+		fetchOpenRouterList("?output_modalities=decisions", signal),
 	]);
 	return buildOpenRouterCatalog(listed, imageListed, decisionListed);
 }
