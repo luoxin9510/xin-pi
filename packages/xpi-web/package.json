@@ -1,0 +1,57 @@
+{
+	"name": "xpi-web",
+	"version": "1.19.0",
+	"private": true,
+	"description": "Web page fetch and extraction, the private-network guard and the result store behind xpi's web tools (forked from pi-web-access)",
+	"type": "module",
+	"main": "./dist/index.js",
+	"types": "./dist/index.d.ts",
+	"exports": {
+		".": {
+			"source": "./src/index.ts",
+			"types": "./dist/index.d.ts",
+			"import": "./dist/index.js"
+		}
+	},
+	"sideEffects": false,
+	"files": [
+		"dist",
+		"README.md",
+		"LICENSE"
+	],
+	"scripts": {
+		"clean": "node ../../scripts/package-files.mjs clean dist",
+		"build": "tsc -p tsconfig.build.json",
+		"test": "vitest --run",
+		"prepublishOnly": "npm run clean && npm run build"
+	},
+	"keywords": [
+		"web",
+		"fetch",
+		"agents"
+	],
+	"author": "luoxin9510",
+	"license": "MIT",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/luoxin9510/xin-pi.git",
+		"directory": "packages/xpi-web"
+	},
+	"engines": {
+		"node": ">=22.19.0"
+	},
+	"dependencies": {
+		"@mozilla/readability": "0.6.0",
+		"defuddle": "0.19.3",
+		"linkedom": "0.16.11",
+		"p-limit": "6.2.0",
+		"turndown": "7.2.4",
+		"undici": "8.12.4",
+		"unpdf": "1.8.0"
+	},
+	"devDependencies": {
+		"@types/node": "22.19.19",
+		"@types/turndown": "5.0.6",
+		"vitest": "4.1.12"
+	}
+}

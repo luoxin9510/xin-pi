@@ -179,7 +179,7 @@ Resource paths in user settings resolve from the agent directory. Paths in proje
 
 Resource arrays support glob exclusions with `!pattern`, exact inclusion with `+path`, and exact exclusion with `-path`. Pi loads resources listed in both user-level and project settings.
 
-The built-in extensions are named `builtin:mcp`, `builtin:llama.cpp`, `builtin:codemode`, `builtin:tool-search`, `builtin:subagent`, `builtin:relay`, `builtin:graph`, `builtin:upstream`, `builtin:commit`, `builtin:checks`, `builtin:protect`, `builtin:shadow-git`, and `builtin:roost` in `extensions`. They load by default; `-builtin:mcp` disables one. A `+builtin:<name>` or `-builtin:<name>` entry in project settings overrides the user setting. `pi config` lists them under Built-in. `--no-extensions` disables them too, and `-e builtin:<name>` loads one explicitly; `-e` cannot disable one (`-e -builtin:<name>` is an error).
+The built-in extensions are named `builtin:mcp`, `builtin:llama.cpp`, `builtin:codemode`, `builtin:tool-search`, `builtin:subagent`, `builtin:relay`, `builtin:graph`, `builtin:upstream`, `builtin:commit`, `builtin:checks`, `builtin:protect`, `builtin:shadow-git`, `builtin:roost`, and `builtin:web` in `extensions`. They load by default; `-builtin:mcp` disables one. A `+builtin:<name>` or `-builtin:<name>` entry in project settings overrides the user setting. `pi config` lists them under Built-in. `--no-extensions` disables them too, and `-e builtin:<name>` loads one explicitly; `-e` cannot disable one (`-e -builtin:<name>` is an error).
 
 ## Subagents
 
@@ -240,6 +240,28 @@ trusted.
 |---|---|---|---|
 | `protect.secret` | string[] | `.env`, `.env.*`, `!.env.example`, `!.env.sample`, `*.pem`, `*.key`, `id_rsa*`, `id_ed25519*`, `!*.pub` | Patterns of paths that can be neither read nor written. Your entries come after the defaults. |
 | `protect.readOnly` | string[] | `.git/`, `node_modules/` | Patterns of paths that can be read but not written. |
+
+## Web search and fetch
+
+The `web` block configures the built-in web tools (`web_search`, `web_fetch`, `web_read`; see [Web search and fetch](web.md)).
+Keys and header values are literals, `$NAME` or `${NAME}` (an environment variable) or `!command` (its output), as in
+`models.json`. The environment variables of pi-web-access are not read: write `"$BRAVE_API_KEY"`. Only your user
+settings set keys, base URLs, `customProviders` and `allow`; a trusted project's settings may set only `web.search.order`
+and `web.fetch.jinaReader` (and only to `false`), and anything else there is ignored with one notice. Not registered
+under `--offline`; `"extensions": ["-builtin:web"]` turns it off.
+
+| Setting | Type | Default | Description |
+|---|---|---|---|
+| `web.exa.apiKey`, `web.exa.baseUrl` | string | none | Optional key for Exa; its keyless hosted endpoint is used without one. |
+| `web.brave.apiKey`, `web.tavily.apiKey`, `web.jina.apiKey` | string | none | API key of the provider (Jina here is Jina Search). The provider is used when it has a key. |
+| `web.<provider>.baseUrl` | string | the provider's | Replaces the API root (a gateway, a mirror); reached even on a private address. |
+| `web.searxng.baseUrl`, `web.searxng.headers` | string, object | none | A self-hosted SearXNG; the provider is used when it has a base URL. Reached even on a private address. |
+| `web.customProviders` | object | none | Search providers you define, by name (lowercase letters, digits, `-`; not a built-in name): `url`, `method`, `apiKey` with `apiKeyHeader` (and `apiKeyPrefix`) or `apiKeyQuery`, `headers`, `query`, `body`, `results`, `fields`. |
+| `web.search.order` | string[] | SearXNG, OpenAI, Brave, Tavily, Jina, Kimi, custom, then Exa, then DuckDuckGo | Provider ids tried first, in this order. A project's settings may set it. |
+| `web.fetch.jinaReader` | boolean | `true` | Send a page to Jina Reader when the local fetch fails or extracts nothing (never for a refused URL, a 404 or 410). A project's settings may only set `false`. |
+| `web.allow` | string[] | none | Hosts (`example.com`, `*.example.com`) or CIDR ranges that `web_fetch` may reach although they are private. |
+
+OpenAI and Kimi search take their credentials from xpi's model registry (your login), not from this block.
 
 ## Background sessions
 

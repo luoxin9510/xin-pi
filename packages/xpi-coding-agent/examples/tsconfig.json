@@ -92,6 +92,9 @@
 			"xpi-shadow-git": [
 				"../../../packages/xpi-shadow-git/src/index.ts"
 			],
+			"xpi-web": [
+				"../../../packages/xpi-web/src/index.ts"
+			],
 			"typebox": [
 				"../../../node_modules/typebox"
 			],

@@ -181,6 +181,14 @@
           "path": "shadow-git.md"
         },
         {
+          "title": "Web search and fetch",
+          "path": "web.md"
+        },
+        {
+          "title": "Porting the web tools",
+          "path": "web-porting.md"
+        },
+        {
           "title": "Slash Commands",
           "path": "slash-commands.md"
         },

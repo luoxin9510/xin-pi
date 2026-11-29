@@ -81,6 +81,20 @@ const httpsProxyAgentNamedExportPlugin = {
 	},
 };
 
+// linkedom (xpi-web) does `try { require("canvas") } catch { require("./canvas-shim.cjs") }`. Where the native `canvas`
+// package is installed (it is, as a dev dependency of the workspace), esbuild would follow the require into its
+// `.node` bindings and fail. The bundle never uses a real canvas, so the require throws and linkedom takes its shim.
+const canvasShimPlugin = {
+	name: "canvas-shim",
+	setup(build) {
+		build.onResolve({ filter: /^canvas$/ }, (args) => ({ path: args.path, namespace: "canvas-shim" }));
+		build.onLoad({ filter: /.*/, namespace: "canvas-shim" }, () => ({
+			contents: 'throw new Error("canvas is not bundled");',
+			loader: "js",
+		}));
+	},
+};
+
 function commonBuildOptions() {
 	return {
 		absWorkingDir: repoRoot,
@@ -99,7 +113,7 @@ function commonBuildOptions() {
 		// package replaces it with a synchronous lazy require so jiti loads only
 		// when importing an extension; Babel remains deferred until a cache miss
 		// needs transformation.
-		plugins: [lazyJitiPlugin, httpsProxyAgentNamedExportPlugin],
+		plugins: [lazyJitiPlugin, httpsProxyAgentNamedExportPlugin, canvasShimPlugin],
 		sourcemap: false,
 		target: "node22.19",
 		// Do not apply the monorepo's source-oriented path aliases while bundling

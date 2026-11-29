@@ -11,7 +11,7 @@ relative to the repo root; `coding-agent/` stands for `packages/xpi-coding-agent
   stays the shared `~/.pi/agent` (and `.pi/` in projects); override the agent dir with `XPI_CODING_AGENT_DIR` and the
   session dir with `XPI_CODING_AGENT_SESSION_DIR`.
 - Packages are unscoped `xpi-*`, directory name equal to package name: `xpi-ai`, `xpi-agent-core`, `xpi-tui`,
-  `xpi-coding-agent`, `xpi-codemode`, `xpi-mcp`, `xpi-schema`, `xpi-telemetry`, `xpi-evals`, `xpi-roost`, `xpi-shadow-git`, `xpi-relay`, `xpi-graph`. All share one
+  `xpi-coding-agent`, `xpi-codemode`, `xpi-mcp`, `xpi-schema`, `xpi-telemetry`, `xpi-evals`, `xpi-roost`, `xpi-shadow-git`, `xpi-relay`, `xpi-graph`, `xpi-web`. All share one
   version. Only `xpi-coding-agent` (the CLI, a self-contained bundle) is published to npm; see [Releasing](#releasing).
 - `xpi-roost` (private) is pi-roost's daemon, PTY host and library, ported for background sessions (specs:
   `.scratch/xpi-roost/01-roost-core.md`, and `02-schedules.md` for schedules and the login service). It imports nothing
@@ -141,6 +141,20 @@ relative to the repo root; `coding-agent/` stands for `packages/xpi-coding-agent
     `settings-manager.ts` concatenates the two lists across layers. Loads in subagents. User docs:
     [protect.md](../packages/xpi-coding-agent/docs/protect.md). Tests: `test/protect-match.test.ts`,
     `test/suite/protect.test.ts` (faux provider, nested codemode write), `test/settings-manager.test.ts`.
+  - `web` (`src/extensions/web/`, off with `-builtin:web`, replaceable, not registered under `--offline`): `web_search`,
+    `web_fetch` and `web_read` over the private `xpi-web` package, a hard fork of pi-web-access (spec:
+    `.scratch/xpi-web/01-xpi-web.md`). `index.ts` builds one `ResultStore` under `<agent dir>/web`, resolves the
+    `web` settings per session (`settings.ts`: the user's and the project's files apart, a project may set only
+    `search.order` and `fetch.jinaReader: false`, one notice for what it ignored) and keeps one checked dispatcher
+    (`createWebDispatcher`, built from `createHttpDispatcherOptions()` so `httpProxy`, the proxy variables and idle
+    timeouts apply). `credentials.ts` gives OpenAI and Kimi search the model registry's key. The tools are `effect:
+    "read"` with `outputSchema` and `structuredContent`; stored results go to the session as `web-search-results`
+    custom entries and are restored on `session_start` and `session_tree`. Core changes: `core/http-dispatcher.ts`
+    exports `createHttpDispatcherOptions` (the options `configureHttpDispatcher` always used) and
+    `withUndiciErrorListener`; the `web` block in `settings-schema.ts`. A subagent child has its own extension
+    instance, so its handles do not open in the parent (`web_read` says so). User docs:
+    [web.md](../packages/xpi-coding-agent/docs/web.md). Tests: `packages/xpi-web/test/`,
+    `test/web-extension.test.ts`.
   - `roost` (`src/extensions/roost/`, off with `-builtin:roost`): the session side of background sessions. In every
     session (not in a subagent child) the session write lock, `<session file>.lock`, taken at `session_start` and
     released at `session_shutdown` (DM-8: the daemon refuses to start a session on a locked file). It imports only
@@ -250,6 +264,30 @@ Dry run of the procedure (2026-11-09, recorded in ticket 07): upstream had no co
 upstream commit `566344046` (a 3-line retry-pattern fix in `packages/ai`) was reverted in our tree on a throwaway branch,
 then ported with the steps above. The renamed patch applied cleanly, `xpi-rename --check` was clean, the package's
 retry test passed and `npm run check` was green. The branch was not merged.
+
+## Keeping up with pi-web-access
+
+`packages/xpi-web` and `builtin:web` are a hard fork of [pi-web-access](https://github.com/nicobailon/pi-web-access)
+(nicobailon, MIT; the `LICENSE` is in `packages/xpi-web/`). The fork point is commit `4427fb204` (2026-11-26, version
+0.48.0). Like pi, upstream is read and ported from by hand, never merged, and there is no remote for it in this repo:
+read its releases and commits on GitHub, or a clone you keep outside the repository.
+
+1. List what changed upstream since the last row of the table below (its commit log and `CHANGELOG.md`).
+2. Port only what our trimmed package has a counterpart for: page extraction and PDF text, the provider modules we kept
+   (Exa, DuckDuckGo, SearXNG, Brave, Tavily, Jina, OpenAI, Kimi, custom), the SSRF guard, the result store, content find.
+   Everything removed on purpose stays removed (the curator, YouTube and video, cookies, Gemini Web, auth fetch, the MCP
+   server, hosted fetchers, every other provider, every feature that calls a model). Rewrite by hand: the files differ
+   (types in `src/search/types.ts`, the provider table in `src/search/providers.ts`, settings arrive as `WebConfig`).
+3. Keep the properties the spec set: no module reads a file or an environment variable for configuration, requests go
+   through `fetchRemoteUrl` and the checked dispatcher, nothing calls a model.
+4. `npm run check`, the package tests (`packages/xpi-web`, `npm test`) and `test/web-extension.test.ts`. No changelog
+   entry.
+
+Ports so far:
+
+| PR | Upstream range | Notes |
+|---|---|---|
+| xpi-web PR 2 (2026-11-29) | the fork point `4427fb204` | the fork itself, trimmed per spec 01; GitHub URLs and `web_check` are PR 3 |
 
 ## Releasing
 

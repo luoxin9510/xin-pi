@@ -13,6 +13,7 @@ import subagentExtension from "./subagent/index.ts";
 import toolSearchExtension from "./tool-search/index.ts";
 import upstreamExtension from "./upstream/index.ts";
 import waitExtension from "./wait/index.ts";
+import webExtension from "./web/index.ts";
 
 export const builtInExtensions: InlineExtension[] = [
 	// First: its `session_start` sets GIT_DIR and GIT_WORK_TREE, and the `session_start` of the extensions after it (mcp
@@ -49,4 +50,8 @@ export const builtInExtensions: InlineExtension[] = [
 	// Not replaceable. Background sessions (xpi roost): the session write lock, `--bg`, the worker role in a session the
 	// daemon runs. Disable it with `-builtin:roost`.
 	{ name: "roost", factory: roostExtension, builtin: true },
+	// Replaceable: an extension that registers `web_search`, `web_fetch` or `web_read` (such as pi-web-access, which also
+	// registers `web_search`) takes over instead of failing on a duplicate name. Not registered under --offline. Disable
+	// it with `-builtin:web`.
+	{ name: "web", factory: webExtension, replaceable: true, builtin: true },
 ];

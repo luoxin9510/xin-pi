@@ -26,6 +26,7 @@ const WORKSPACE = {
 	"xpi-mcp": "packages/xpi-mcp/src",
 	"xpi-roost": "packages/xpi-roost/src",
 	"xpi-shadow-git": "packages/xpi-shadow-git/src",
+	"xpi-web": "packages/xpi-web/src",
 	"xpi-relay": "packages/xpi-relay/src",
 	"xpi-graph": "packages/xpi-graph/src",
 	"xpi-schema": "packages/xpi-schema/src",
