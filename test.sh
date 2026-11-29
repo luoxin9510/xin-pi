@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Usage: ./test.sh [command...]   (default: npm test)
+# CI (.github/workflows/ci.yml) runs every test command through this script, so local runs and CI share one isolated
+# environment. Run a single suite the same way, e.g. ./test.sh npm run test:roost --workspace packages/xpi-roost
+
 # Isolate user resources, credentials, temporary files, and tool configuration.
 temp_parent="${TMPDIR:-/tmp}"
 temp_parent="${temp_parent%/}"
@@ -81,4 +85,5 @@ for name in CI GITHUB_ACTIONS; do
 done
 
 echo "Running tests without API keys in isolated home: $test_root/home"
-env -i "${test_env[@]}" npm test
+if [[ $# -eq 0 ]]; then set -- npm test; fi
+env -i "${test_env[@]}" "$@"

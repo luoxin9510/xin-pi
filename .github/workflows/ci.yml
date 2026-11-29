@@ -68,35 +68,38 @@ jobs:
       - name: Install dependencies
         run: npm ci --ignore-scripts
 
-      # xpi-roost's tests and coding-agent's builtin:roost tests start real PTYs: node-pty's native part is built here
-      # (install scripts are off above).
+      # xpi-roost's tests and coding-agent's vitest suite (builtin:roost tests) start real PTYs: node-pty's native part is
+      # built here (install scripts are off above). The coding-agent node:test suites (test:subagent, test:upstream) do
+      # not load node-pty, so coding-agent-node skips this step.
       - name: Build node-pty
-        if: matrix.name == 'roost' || startsWith(matrix.name, 'coding-agent')
+        if: matrix.name == 'roost' || matrix.name == 'coding-agent-vitest'
         run: npm rebuild node-pty
 
       - name: Build
         run: npm run build
 
+      # Every command runs through ./test.sh: an empty environment (env -i) with a temporary HOME and TMPDIR, TZ=UTC,
+      # LANG=C, XPI_NO_LOCAL_LLM=1 and no API keys, the same as a local run. Only PATH, CI and GITHUB_ACTIONS are passed on.
       - name: Test
         env:
           SUITE: ${{ matrix.name }}
         run: |
           if [ "$SUITE" = roost ]; then
-            # real daemons, hosts and PTYs: kept out of "other" and of ./test.sh (no "test" script)
-            npm run test:roost --workspace packages/xpi-roost
+            # real daemons, hosts and PTYs: kept out of "other" and of a bare ./test.sh (no "test" script)
+            ./test.sh npm run test:roost --workspace packages/xpi-roost
             exit 0
           fi
           if [ "$SUITE" = coding-agent-node ]; then
-            npm run test:subagent --workspace packages/xpi-coding-agent
-            npm run test:upstream --workspace packages/xpi-coding-agent
+            ./test.sh npm run test:subagent --workspace packages/xpi-coding-agent
+            ./test.sh npm run test:upstream --workspace packages/xpi-coding-agent
             exit 0
           fi
           if [ "$SUITE" = coding-agent-vitest ]; then
-            npm exec --workspace packages/xpi-coding-agent -- vitest --run
+            ./test.sh npm exec --workspace packages/xpi-coding-agent -- vitest --run
             exit 0
           fi
           if [ "$SUITE" != other ]; then
-            npm run test --workspace "packages/xpi-$SUITE"
+            ./test.sh npm run test --workspace "packages/xpi-$SUITE"
             exit 0
           fi
           # Every other workspace, so new packages are tested without editing this workflow.
@@ -105,8 +108,8 @@ jobs:
             case "$dir" in packages/xpi-coding-agent/ | packages/xpi-roost/) continue ;; esac
             args+=(--workspace "${dir%/}")
           done
-          npm run test:scripts
-          npm run test --if-present "${args[@]}"
+          ./test.sh npm run test:scripts
+          ./test.sh npm run test --if-present "${args[@]}"
 
   mcp-conformance:
     runs-on: ubuntu-latest
@@ -193,3 +196,31 @@ jobs:
             exit 1
           fi
           node scripts/smoke-test-codemode-binary.mjs "${binary}"
+
+  # Packs every package and installs each into a clean consumer to smoke-test it, with install scripts off. Slow and
+  # not affected by most PRs, so it runs on pushes to main only.
+  package-install:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Build
+        run: npm run build
+
+      - name: Check package install
+        run: npm run check:package-install

@@ -292,7 +292,16 @@ npm is not published by either step or by CI. The owner publishes by hand (2FA),
 The other workflows are `ci.yml` and `npm-audit.yml` (scheduled audit). `ci.yml` runs, in parallel on every PR and
 push to `main`: `build-check` (build and `npm run check`), `test` (four parallel jobs: `coding-agent-node` runs
 `test:subagent` and `test:upstream`, `coding-agent-vitest` runs `vitest --run`, together what `npm run test` of the
-package runs; then `roost` and `other`), `mcp-conformance`, and `bun-binary`.
+package runs; then `roost` and `other`), `mcp-conformance`, and `bun-binary`. On pushes to `main` only, a
+`package-install` job runs `npm run check:package-install` (packs each package, installs it into a clean consumer with
+`--ignore-scripts`, smoke-tests it; it rebuilds node-pty in the consumer). Every test command in the `test` jobs runs
+through `./test.sh <command...>`: an empty environment (`env -i`; only PATH, CI and GITHUB_ACTIONS pass on), a temporary
+HOME and TMPDIR, `TZ=UTC`, `LANG=C`, `XPI_NO_LOCAL_LLM=1`, no API keys, so a runner's credentials or `~/.pi/agent`
+cannot reach the tests and CI behaves like a local run. node-pty is built (`npm rebuild node-pty`, the one lifecycle step
+CI runs) only in `roost` and `coding-agent-vitest`; the `coding-agent-node` suites do not load it. The
+`coding-agent-node` / `coding-agent-vitest` split must stay in step with the `test` script in
+`packages/xpi-coding-agent/package.json` (`test:subagent`, `test:upstream`, `vitest --run`; JSON allows no comment
+there): change one, change the other.
 `bun-binary` follows the release path for `linux-x64` only (model data, source archive, `scripts/build-binaries.sh` from
 the extracted archive, then `--help`, `--version` and `scripts/smoke-test-codemode-binary.mjs`), so a change that
 breaks `bun build --compile` fails the PR instead of the release. Keep it in step with the `build` and `smoke-test`
