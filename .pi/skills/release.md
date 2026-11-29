@@ -12,6 +12,7 @@ Run repository commands from the repo root (two directories above this skill), u
 **What does what**:
 - `npm run release:patch` / `release:minor` / `release:major` (or `node scripts/release.mjs bump x.y.z`): opens the version bump as a PR.
 - `npm run release:tag`: tags main once that PR is merged and CI on main passed.
+- The Bun build is not only a release-time step: the `bun-binary` job in `.github/workflows/ci.yml` builds the `linux-x64` binary from the source archive and smoke-tests it (`--help`, `--version`, codemode smoke) on every PR and push to main. A red `bun-binary` on main blocks `release:tag` like any other CI failure; keep it in step with `release.yml`.
 - `.github/workflows/release.yml` (on the tag): builds the source archive and the standalone `xpi` binaries, smoke-tests them on Linux, macOS and Windows, and publishes the GitHub Release with notes generated from the merged PRs.
 - npm: the owner publishes by hand (2FA). Never run `npm publish` unless the owner says so in that turn.
 

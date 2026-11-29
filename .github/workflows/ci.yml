@@ -115,3 +115,66 @@ jobs:
       # regressions against packages/xpi-coding-agent/test/mcp-conformance/baseline.json.
       - name: MCP client conformance
         run: npm run test:mcp-conformance
+
+  # The release workflow builds the standalone Bun binaries only on a tag, so a change that breaks `bun build --compile`
+  # would reach main green (v1.20.0 failed that way). This job runs the same path for linux-x64 on every PR and push to
+  # main: model data, source archive, build from the extracted archive, then the release smoke checks. Keep it in step
+  # with the `build` and `smoke-test` jobs in release.yml.
+  bun-binary:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22
+          cache: npm
+
+      # Same as the release workflow: no npm ci here, the build script installs inside the extracted archive.
+      - name: Hydrate release model data
+        run: npm run hydrate:model-data
+
+      - name: Create source archive
+        run: |
+          set -euo pipefail
+          version="$(node -p 'require("./packages/xpi-coding-agent/package.json").version')"
+          ./scripts/create-source-archive.sh \
+            --version "${version}" \
+            --ref HEAD \
+            --out "${RUNNER_TEMP}/xpi-${version}-source.tar.gz"
+
+      - name: Build the linux-x64 binary from the source archive
+        run: |
+          set -euo pipefail
+          version="$(node -p 'require("./packages/xpi-coding-agent/package.json").version')"
+          build_root="${RUNNER_TEMP}/build"
+          mkdir -p "${build_root}"
+          tar -xzf "${RUNNER_TEMP}/xpi-${version}-source.tar.gz" -C "${build_root}"
+          "${build_root}/xpi-${version}/scripts/build-binaries.sh" \
+            --platform linux-x64 \
+            --offline-model-data \
+            --out "${RUNNER_TEMP}/binaries"
+
+      - name: Smoke-test the binary
+        run: |
+          set -euo pipefail
+          version="$(node -p 'require("./packages/xpi-coding-agent/package.json").version')"
+          binary="${RUNNER_TEMP}/binaries/linux-x64/xpi"
+          "${binary}" --help > /dev/null
+          reported="$("${binary}" --version | tr -d '\r')"
+          if [[ "${reported}" != "${version}" ]]; then
+            echo "::error::The binary reports version ${reported}, not ${version}."
+            exit 1
+          fi
+          node scripts/smoke-test-codemode-binary.mjs "${binary}"
