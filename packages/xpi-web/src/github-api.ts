@@ -1,7 +1,8 @@
 /**
  * GitHub API reads for `web_fetch`. Ported from pi-web-access (github-api.ts). With `gh` installed a call is
  * `gh api <path>` (its login applies, private repositories work); without it the same path is requested from
- * `api.github.com` through `fetchRemoteUrl`, so the network rules and the checked dispatcher apply, anonymously.
+ * `api.github.com` through `fetchRemoteUrl`, so the network rules and the checked dispatcher apply, anonymously. A failing
+ * `gh` falls back to the same anonymous request.
  */
 import type { ExtractedContent, ExtractOptions } from "./extract.ts";
 import type { CommandRuntime } from "./github-run.ts";
@@ -18,23 +19,13 @@ const REST_HEADERS = { Accept: "application/vnd.github+json", "User-Agent": "xpi
 export interface GitHubApiContext {
 	options: ExtractOptions;
 	signal?: AbortSignal;
-	/** `gh` is installed: API calls go through it. */
+	/** `gh` is installed: API calls go through it first. */
 	gh: boolean;
 	runtime?: CommandRuntime;
 }
 
-/** GET `path` (for example `repos/o/r`) from the GitHub API and parse the JSON. Null when the call fails. */
-export async function apiJson<T>(ctx: GitHubApiContext, path: string): Promise<T | null> {
+async function restJson<T>(ctx: GitHubApiContext, path: string): Promise<T | null> {
 	try {
-		if (ctx.gh) {
-			const result = await runCommand("gh", ["api", path], {
-				timeoutMs: API_TIMEOUT_MS,
-				capture: true,
-				...(ctx.signal ? { signal: ctx.signal } : {}),
-				...(ctx.runtime ? { runtime: ctx.runtime } : {}),
-			});
-			return result.ok ? (JSON.parse(result.stdout) as T) : null;
-		}
 		const response = await fetchRemoteUrl(
 			`https://api.github.com/${path}`,
 			{
@@ -52,6 +43,31 @@ export async function apiJson<T>(ctx: GitHubApiContext, path: string): Promise<T
 	} catch {
 		return null;
 	}
+}
+
+/**
+ * GET `path` (for example `repos/o/r`) from the GitHub API and parse the JSON. Null when the call fails. When `gh` is
+ * installed but fails (not logged in, no access, an old version), the same path is tried anonymously over REST, unless the
+ * call was aborted or timed out.
+ */
+export async function apiJson<T>(ctx: GitHubApiContext, path: string): Promise<T | null> {
+	if (ctx.gh) {
+		const result = await runCommand("gh", ["api", path], {
+			timeoutMs: API_TIMEOUT_MS,
+			capture: true,
+			...(ctx.signal ? { signal: ctx.signal } : {}),
+			...(ctx.runtime ? { runtime: ctx.runtime } : {}),
+		});
+		if (result.ok) {
+			try {
+				return JSON.parse(result.stdout) as T;
+			} catch {
+				return null;
+			}
+		}
+		if (result.aborted || result.timedOut || ctx.signal?.aborted) return null;
+	}
+	return restJson<T>(ctx, path);
 }
 
 interface RepoInfo {

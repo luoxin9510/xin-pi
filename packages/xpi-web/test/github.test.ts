@@ -2,14 +2,24 @@
 // stale-clone sweep, and the issue and pull request document. No clone, no network: spawn is replaced by a fake that
 // records each command, and fetch by a stub.
 import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
 import { type ChildProcess, type spawn as nodeSpawn, spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+	existsSync,
+	mkdirSync,
+	readdirSync,
+	realpathSync,
+	rmSync,
+	statSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
+import { join, resolve } from "node:path";
 import { PassThrough } from "node:stream";
 import { describe, test } from "vitest";
 import { type ExtractOptions, extractContent } from "../src/extract.ts";
-import { GITHUB_CLONE_DIR, GitHubClones } from "../src/github-extract.ts";
+import { GITHUB_CLONE_DIR, GitHubClones, generateContent } from "../src/github-extract.ts";
 import { renderGitHubPrIssue } from "../src/github-issue-pr.ts";
 import { type CommandRuntime, runCommand } from "../src/github-run.ts";
 import { parseGitHubIssuePrUrl, parseGitHubUrl } from "../src/github-url.ts";
@@ -92,6 +102,8 @@ interface Reply {
 	missing?: boolean;
 	/** Never finish by itself: only the kill closes it. */
 	hang?: boolean;
+	/** Finish (with the rest of this reply) once this promise resolves, unless a kill closed it first. */
+	until?: Promise<void>;
 	effect?: () => void;
 }
 
@@ -131,11 +143,15 @@ function fakeProcesses(answer: (command: Command) => Reply): Fake {
 				return;
 			}
 			if (reply.hang) return;
-			reply.effect?.();
-			if (reply.stdout) child.stdout.write(reply.stdout);
-			if (reply.stderr) child.stderr.write(reply.stderr);
-			// Stream 'data' events come on a later tick; a real process closes after its pipes drain.
-			setImmediate(() => child.emit("close", reply.code ?? 0));
+			const complete = () => {
+				reply.effect?.();
+				if (reply.stdout) child.stdout.write(reply.stdout);
+				if (reply.stderr) child.stderr.write(reply.stderr);
+				// Stream 'data' events come on a later tick; a real process closes after its pipes drain.
+				setImmediate(() => child.emit("close", reply.code ?? 0));
+			};
+			if (reply.until) void reply.until.then(complete);
+			else complete();
 		});
 		return child as unknown as ChildProcess;
 	}) as unknown as typeof nodeSpawn;
@@ -203,7 +219,15 @@ describe("cloning a repository", () => {
 		assert.ok(clone);
 		assert.equal(clone.command, "gh");
 		assert.deepEqual(clone.args.slice(0, 3), ["repo", "clone", "acme/widgets"]);
-		assert.deepEqual(clone.args.slice(4), ["--", "--depth", "1", "--single-branch", "--branch=release/1"]);
+		// --no-upstream: a fork is not given an upstream remote. It sits before the -- that starts git's own options.
+		assert.deepEqual(clone.args.slice(4), [
+			"--no-upstream",
+			"--",
+			"--depth",
+			"1",
+			"--single-branch",
+			"--branch=release/1",
+		]);
 		const target = localPathOf(clone);
 		assert.ok(target.startsWith(join(realpathSync(config.cacheDir), GITHUB_CLONE_DIR)), target);
 		assert.match(result.content, /Repository cloned to:/);
@@ -310,7 +334,11 @@ describe("cloning a repository", () => {
 		const result = await extractContent("https://github.com/acme/private", undefined, options);
 		assert.equal(result.error, null);
 		assert.match(result.content, /A readable page about widgets/);
-		assert.deepEqual(pageFetches, ["https://github.com/acme/private"]);
+		// The failed gh api call is retried anonymously (the stub answers it with a page, which is no JSON), then the page.
+		assert.deepEqual(
+			pageFetches.filter((url) => !url.startsWith("https://api.github.com/")),
+			["https://github.com/acme/private"],
+		);
 		github.dispose();
 	});
 });
@@ -559,5 +587,299 @@ describe("issues and pull requests", () => {
 		assert.match(doc.content, /- assignees: zed/);
 		assert.match(doc.content, /## Body\n\(empty\)/);
 		assert.match(doc.content, /gh issue view 4 --repo acme\/widgets -c/);
+	});
+});
+
+describe("symbolic links in a clone", () => {
+	const secret = "TOP-SECRET-TOKEN";
+
+	function repoWithOutsideSecret() {
+		const base = makeTempDir("xpi-web-link-");
+		const outside = join(base, "secret.txt");
+		writeFileSync(outside, secret);
+		const repo = join(base, "repo");
+		mkdirSync(join(repo, "docs"), { recursive: true });
+		return { base, outside, repo };
+	}
+	const root = { owner: "o", repo: "r", refIsFullSha: false, type: "root" } as const;
+	const blob = (path: string) =>
+		({ owner: "o", repo: "r", ref: "main", refIsFullSha: false, type: "blob", path }) as const;
+
+	test("a README, a file and a directory that link out of the clone are not read", () => {
+		const { base, outside, repo } = repoWithOutsideSecret();
+		symlinkSync(outside, join(repo, "README.md"));
+		symlinkSync(outside, join(repo, "docs", "a.md"));
+		symlinkSync(base, join(repo, "up"));
+		for (const text of [
+			generateContent(repo, root),
+			generateContent(repo, blob("docs/a.md")),
+			generateContent(repo, blob("up/secret.txt")),
+			generateContent(repo, blob("../secret.txt")),
+			generateContent(repo, { ...blob("up"), type: "tree" }),
+		]) {
+			assert.doesNotMatch(text, new RegExp(secret));
+		}
+		assert.doesNotMatch(generateContent(repo, root), /## README\.md/);
+		assert.match(generateContent(repo, root), /outside repo skipped/);
+
+		// A link to an absolute path is refused as well.
+		rmSync(join(repo, "README.md"));
+		symlinkSync(resolve(outside), join(repo, "README.md"));
+		assert.doesNotMatch(generateContent(repo, root), new RegExp(secret));
+	});
+
+	test("a link that stays inside the clone is followed, consistently for the README and a file view", () => {
+		const { repo } = repoWithOutsideSecret();
+		writeFileSync(join(repo, "docs", "real.md"), "inside text");
+		symlinkSync(join("docs", "real.md"), join(repo, "README.md"));
+		assert.match(generateContent(repo, root), /## README\.md\ninside text/);
+		symlinkSync("real.md", join(repo, "docs", "alias.md"));
+		assert.match(generateContent(repo, blob("docs/alias.md")), /## docs\/alias\.md\ninside text/);
+	});
+
+	test("a cloned repository whose README links out shows no secret", async () => {
+		const { outside } = repoWithOutsideSecret();
+		const { github, options } = setup((command) => {
+			if (isVersion(command)) return installed;
+			if (command.args[0] === "api") return { stdout: JSON.stringify({ size: 1, default_branch: "main" }) };
+			return {
+				effect: () => {
+					const path = localPathOf(command);
+					mkdirSync(path, { recursive: true });
+					symlinkSync(outside, join(path, "README.md"));
+					writeFileSync(join(path, "index.ts"), "export {};\n");
+				},
+			};
+		});
+		const result = await extractContent("https://github.com/acme/widgets", undefined, options);
+		assert.match(result.content, /Repository cloned to:/);
+		assert.doesNotMatch(result.content, new RegExp(secret));
+		github.dispose();
+	});
+});
+
+describe("a gh that fails", () => {
+	test("a failed gh clone is retried with git", async () => {
+		const { fake, github, options } = setup((command) => {
+			if (isVersion(command)) return installed;
+			if (command.args[0] === "api")
+				return { code: 1, stderr: "gh: To get started with GitHub CLI, please run: gh auth login" };
+			if (command.command === "gh") return { code: 4, stderr: "gh auth login required" };
+			return cloneInto(command);
+		});
+		const result = await extractContent("https://github.com/acme/widgets", undefined, options);
+		assert.match(result.content, /Repository cloned to:/);
+		const clones = fake.commands.filter((c) => c.args[0] === "repo" || c.args.includes("clone"));
+		assert.deepEqual(
+			clones.map((c) => c.command),
+			["gh", "git"],
+		);
+		github.dispose();
+	});
+
+	test("a failed gh api call is retried anonymously over REST", async () => {
+		const rest: string[] = [];
+		const fetchStub = (async (input: string | URL | Request) => {
+			rest.push(String(input));
+			const url = String(input);
+			if (url.endsWith("/repos/acme/widgets")) return Response.json({ size: 900 * 1024, default_branch: "main" });
+			if (url.includes("/git/trees/")) return Response.json({ tree: [{ path: "a.ts" }] });
+			if (url.includes("/readme")) return Response.json({ content: Buffer.from("# Rest\n").toString("base64") });
+			return new Response("nope", { status: 404 });
+		}) as typeof fetch;
+		const { fake, github, options } = setup(
+			(command) => {
+				if (isVersion(command)) return installed;
+				return { code: 1, stderr: "gh: not logged in" };
+			},
+			{ fetch: fetchStub },
+		);
+		const result = await extractContent("https://github.com/acme/widgets", undefined, options);
+		assert.match(result.content, /Repository is 900MB/);
+		assert.match(result.content, /## Structure\na\.ts/);
+		assert.match(result.content, /# Rest/);
+		assert.ok(rest.every((url) => url.startsWith("https://api.github.com/")));
+		assert.ok(fake.commands.some((c) => c.command === "gh" && c.args[0] === "api"));
+		assert.equal(
+			fake.commands.some((c) => c.args[0] === "repo"),
+			false,
+		);
+		github.dispose();
+	});
+
+	test("an aborted gh call is not retried", async () => {
+		const rest: string[] = [];
+		const fetchStub = (async (input: string | URL | Request) => {
+			rest.push(String(input));
+			return new Response("x", { status: 500 });
+		}) as typeof fetch;
+		const { fake, github, options } = setup((command) => (isVersion(command) ? installed : { hang: true }), {
+			fetch: fetchStub,
+		});
+		const controller = new AbortController();
+		const pending = extractContent("https://github.com/acme/widgets", controller.signal, options);
+		while (!fake.commands.some((c) => c.args[0] === "api")) await new Promise((resolve) => setImmediate(resolve));
+		controller.abort();
+		const result = await pending;
+		assert.equal(result.error, "Aborted");
+		assert.deepEqual(rest, []);
+		github.dispose();
+	});
+});
+
+describe("tracking git and gh children, dispose", () => {
+	test("each child is tracked with its pid and untracked once it has closed", async () => {
+		const tracked: number[] = [];
+		const untracked: number[] = [];
+		const fake = fakeProcesses((command) => {
+			if (isVersion(command)) return installed;
+			if (command.args[0] === "api") return { stdout: JSON.stringify({ size: 1, default_branch: "main" }) };
+			return cloneInto(command);
+		});
+		const config = makeConfig();
+		const github = new GitHubClones(config.cacheDir, {
+			trackChild: (pid) => tracked.push(pid),
+			untrackChild: (pid) => untracked.push(pid),
+		});
+		const options: ExtractOptions = { config, lookup: publicLookup, github, runtime: fake.runtime };
+		const result = await extractContent("https://github.com/acme/widgets", undefined, options);
+		assert.match(result.content, /Repository cloned to:/);
+		assert.ok(tracked.length >= 4, "gh and git probes, the size call and the clone");
+		assert.deepEqual(untracked.slice().sort(), tracked.slice().sort());
+		github.dispose();
+	});
+
+	test("runCommand tracks the pid while the child runs", async () => {
+		const events: string[] = [];
+		const fake = fakeProcesses(() => installed);
+		await runCommand("gh", ["--version"], {
+			timeoutMs: 1000,
+			runtime: {
+				...fake.runtime,
+				trackChild: (pid) => events.push(`track ${pid}`),
+				untrackChild: (pid) => events.push(`untrack ${pid}`),
+			},
+		});
+		assert.deepEqual(events, ["track 41000", "untrack 41000"]);
+	});
+
+	test("dispose aborts a clone that is still running before it removes the runtime directory", async () => {
+		const { fake, config, github, options } = setup((command) => {
+			if (isVersion(command)) return installed;
+			if (command.args[0] === "api") return { stdout: JSON.stringify({ size: 1, default_branch: "main" }) };
+			return { hang: true };
+		});
+		const pending = extractContent("https://github.com/acme/widgets", undefined, options);
+		while (!fake.commands.some((c) => c.args[0] === "repo")) await new Promise((resolve) => setImmediate(resolve));
+		assert.equal(fake.killed.length, 0);
+		github.dispose();
+		assert.ok(fake.killed.length >= 1);
+		assert.equal(fake.killed[0].signal, "SIGTERM");
+		await pending;
+		assert.deepEqual(readdirSync(join(realpathSync(config.cacheDir), GITHUB_CLONE_DIR)), []);
+	});
+
+	test("a shared clone survives the abort of one caller and stops when every caller has aborted", async () => {
+		let release!: () => void;
+		const until = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const answer = (command: Command): Reply => {
+			if (isVersion(command)) return installed;
+			if (command.args[0] === "api") return { stdout: JSON.stringify({ size: 1, default_branch: "main" }) };
+			return { ...cloneInto(command), until };
+		};
+		const { fake, github, options } = setup(answer);
+		const a = new AbortController();
+		const b = new AbortController();
+		const first = extractContent("https://github.com/acme/widgets", a.signal, options);
+		while (!fake.commands.some((c) => c.args[0] === "repo")) await new Promise((resolve) => setImmediate(resolve));
+		const second = extractContent("https://github.com/acme/widgets", b.signal, options);
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		a.abort();
+		assert.equal((await first).error, "Aborted");
+		assert.equal(fake.killed.length, 0, "the other caller still waits for the clone");
+		release();
+		const shared = await second;
+		assert.match(shared.content, /Repository cloned to:/);
+		assert.equal(fake.commands.filter((c) => c.args[0] === "repo").length, 1);
+		github.dispose();
+
+		// Every caller aborts: the clone is stopped.
+		const hanging = setup((command) =>
+			isVersion(command) ? installed : command.args[0] === "api" ? { stdout: "{}" } : { hang: true },
+		);
+		const c = new AbortController();
+		const d = new AbortController();
+		const one = extractContent("https://github.com/acme/widgets", c.signal, hanging.options);
+		while (!hanging.fake.commands.some((x) => x.args[0] === "repo"))
+			await new Promise((resolve) => setImmediate(resolve));
+		const two = extractContent("https://github.com/acme/widgets", d.signal, hanging.options);
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		c.abort();
+		await one;
+		assert.equal(hanging.fake.killed.length, 0);
+		d.abort();
+		await two;
+		assert.ok(hanging.fake.killed.length >= 1);
+		hanging.github.dispose();
+	});
+});
+
+describe("apiOnly", () => {
+	test("a GitHub repository URL gets the API view and no clone", async () => {
+		const answer = (command: Command): Reply => {
+			if (isVersion(command)) return installed;
+			if (command.args[1] === "repos/acme/widgets")
+				return { stdout: JSON.stringify({ size: 1, default_branch: "main" }) };
+			if (command.args[1]?.startsWith("repos/acme/widgets/git/trees/main")) {
+				return { stdout: JSON.stringify({ tree: [{ path: "a.ts" }] }) };
+			}
+			if (command.args[1]?.startsWith("repos/acme/widgets/readme")) {
+				return { stdout: JSON.stringify({ content: Buffer.from("# Api\n").toString("base64") }) };
+			}
+			return cloneInto(command);
+		};
+		const { fake, github, options } = setup(answer);
+		const result = await extractContent("https://github.com/acme/widgets", undefined, { ...options, apiOnly: true });
+		assert.match(result.content, /## Structure\na\.ts/);
+		assert.match(result.content, /API-only view/);
+		assert.equal(
+			fake.commands.some((c) => c.args[0] === "repo" || c.args.includes("clone")),
+			false,
+		);
+		github.dispose();
+	});
+});
+
+describe("killing the whole process group", () => {
+	test("a helper that ignores SIGTERM is killed too before runCommand returns", async () => {
+		if (process.platform === "win32") return;
+		const grandchild = "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)";
+		const leader = `const { spawn } = require("node:child_process");
+const child = spawn(process.execPath, ["-e", ${JSON.stringify(grandchild)}], { stdio: "ignore" });
+process.stdout.write(String(child.pid) + "\\n");
+setInterval(() => {}, 1000);`;
+		const controller = new AbortController();
+		const pending = runCommand(process.execPath, ["-e", leader], {
+			timeoutMs: 60_000,
+			signal: controller.signal,
+			capture: true,
+		});
+		await new Promise((resolve) => setTimeout(resolve, 700));
+		controller.abort();
+		const result = await pending;
+		const helper = Number(result.stdout.trim());
+		assert.ok(Number.isInteger(helper) && helper > 0, `helper pid in ${JSON.stringify(result.stdout)}`);
+		let alive = true;
+		for (let i = 0; i < 40 && alive; i++) {
+			try {
+				process.kill(helper, 0);
+				await new Promise((resolve) => setTimeout(resolve, 50));
+			} catch {
+				alive = false;
+			}
+		}
+		assert.equal(alive, false, "the SIGTERM-ignoring helper is gone");
 	});
 });

@@ -32,8 +32,18 @@ It needs `git` or `gh` on the `PATH`:
   size check and API views use the anonymous GitHub API (rate limited), and an issue or pull request URL is fetched as a
   page.
 - With neither, every GitHub URL is fetched as an ordinary page, and the result ends with a note that says so.
-- A clone that fails (private repository without `gh`, no such branch, timeout after 30 seconds) falls back to the API
-  view, and then to the page.
+- `gh` installed but not logged in (or failing for another reason) is not the end: a failed `gh repo clone` is retried
+  with `git` when `git` is installed, and a failed `gh api` call is retried as an anonymous request to the GitHub API.
+  Nothing is retried after a cancel or a timeout. Issues and pull requests have no such fallback: they need a working
+  `gh`, otherwise the page is fetched.
+- A clone that fails (private repository without a working `gh`, no such branch, timeout after 30 seconds) falls back to
+  the API view, and then to the page.
+- `web_search` with `includeContent` and `web_check` with `fetchContent` read GitHub repositories, directories and files
+  through the API view only; they never clone. Only `web_fetch` clones.
+- A README or file that is a symbolic link out of the clone is not read (only files inside the clone are shown; a link
+  that stays inside the clone is followed). Clones are made with `gh repo clone --no-upstream`.
+- `git` and `gh` children are registered with the same shutdown handling as `bash` children, and a session that ends while
+  a clone runs stops it.
 
 Clones live in `<agent dir>/web/github/runtime-*`, one directory per session, and are removed when the session shuts
 down. A directory left behind by a process that died is removed the next time a session starts a clone. The commands
@@ -44,7 +54,7 @@ call that is cancelled kills the command and its helpers before it returns. `git
 
 ## Checking a claim
 
-`web_check({ claim })` searches for the claim (or for `queries`, up to eight), merges the results by URL (up to 20
+`web_check({ claim })` searches for the claim and then for each of `queries` (the same text once; up to eight searches in all), merges the results by URL (up to 20
 sources), classifies each source (`official_docs`, `vendor_docs`, `repo_issue`, `blog`, `forum`, `news`, `unknown`) and
 returns the search snippets as passages. With `fetchContent: true` it also fetches the top five pages and adds the three
 sentences of each that share the most terms with the claim, with their position in the page. `numResults`,

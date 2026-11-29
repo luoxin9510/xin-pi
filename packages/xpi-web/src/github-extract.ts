@@ -271,16 +271,30 @@ function buildDirListing(root: string, subPath: string): string {
 	return lines.join("\n");
 }
 
+/**
+ * The text of a regular file inside the clone, or null. The name is resolved through `resolveWithinRepo` and read through
+ * its real path, so a symbolic link out of the clone (a README linked to `../../auth.json`) is never read. A link that
+ * stays inside the clone is followed, as it is for the tree and a file view.
+ */
+function readRepoFile(root: string, relative: string): { path: string; content: string } | null {
+	const safe = resolveWithinRepo(root, relative);
+	if (!safe) return null;
+	try {
+		const real = realpathSync(safe);
+		if (!statSync(real).isFile()) return null;
+		return { path: safe, content: readFileSync(real, "utf-8") };
+	} catch {
+		return null;
+	}
+}
+
 function readReadme(localPath: string): string | null {
 	for (const name of ["README.md", "readme.md", "README", "README.txt", "README.rst"]) {
-		const path = join(localPath, name);
-		if (!existsSync(path)) continue;
-		try {
-			const content = readFileSync(path, "utf-8");
-			return content.length > MAX_INLINE_FILE_CHARS
-				? `${content.slice(0, MAX_INLINE_FILE_CHARS)}\n\n[README truncated at 100K chars. Full file: ${path}]`
-				: content;
-		} catch {}
+		const file = readRepoFile(localPath, name);
+		if (!file) continue;
+		return file.content.length > MAX_INLINE_FILE_CHARS
+			? `${file.content.slice(0, MAX_INLINE_FILE_CHARS)}\n\n[README truncated at 100K chars. Full file: ${file.path}]`
+			: file.content;
 	}
 	return null;
 }
@@ -315,6 +329,10 @@ export function generateContent(localPath: string, info: GitHubUrlInfo): string 
 		const stat = statSync(full);
 		size = stat.size;
 		isDirectory = stat.isDirectory();
+		if (!isDirectory && !stat.isFile()) {
+			lines.push(`\`${path}\` is not a regular file.`, "", EXPLORE_HINT);
+			return lines.join("\n");
+		}
 	} catch (err) {
 		lines.push(
 			`Could not inspect \`${path}\`: ${err instanceof Error ? err.message : String(err)}`,
@@ -334,10 +352,9 @@ export function generateContent(localPath: string, info: GitHubUrlInfo): string 
 		);
 		return lines.join("\n");
 	}
-	let content: string;
-	try {
-		content = readFileSync(full, "utf-8");
-	} catch {
+	const file = readRepoFile(localPath, path);
+	const content = file?.content;
+	if (content === undefined) {
 		lines.push(`Could not read \`${path}\` as UTF-8 text.`, "", EXPLORE_HINT);
 		return lines.join("\n");
 	}
@@ -354,6 +371,10 @@ export function generateContent(localPath: string, info: GitHubUrlInfo): string 
 interface CachedClone {
 	localPath: string;
 	promise: Promise<string | null>;
+	/** The clone's own signal: callers do not cancel it one by one, see `waitFor`. */
+	controller: AbortController;
+	/** Callers still waiting for this clone. */
+	waiters: number;
 }
 
 /** Clones and GitHub reads of one session. */
@@ -362,10 +383,22 @@ export class GitHubClones {
 	private runtime: string | null = null;
 	private readonly clones = new Map<string, CachedClone>();
 	private tools: { gh: boolean; git: boolean } | undefined;
+	private readonly hooks: Pick<CommandRuntime, "trackChild" | "untrackChild">;
 
-	/** `cacheDir` is `WebConfig.cacheDir`; clones go under `<cacheDir>/github`. */
-	constructor(cacheDir: string) {
+	/**
+	 * `cacheDir` is `WebConfig.cacheDir`; clones go under `<cacheDir>/github`. `hooks` register each `git` and `gh` child
+	 * with the host (its pid when spawned, and again when closed).
+	 */
+	constructor(cacheDir: string, hooks: Pick<CommandRuntime, "trackChild" | "untrackChild"> = {}) {
 		this.parent = join(cacheDir, GITHUB_CLONE_DIR);
+		this.hooks = hooks;
+	}
+
+	/** The command runtime of one call: the caller's test seams plus this session's tracking hooks. */
+	private commandRuntime(runtime: CommandRuntime | undefined): CommandRuntime | undefined {
+		const { trackChild, untrackChild } = this.hooks;
+		if (!trackChild && !untrackChild) return runtime;
+		return { ...runtime, ...(trackChild ? { trackChild } : {}), ...(untrackChild ? { untrackChild } : {}) };
 	}
 
 	private async probe(runtime: CommandRuntime | undefined, signal: AbortSignal | undefined) {
@@ -430,6 +463,7 @@ export class GitHubClones {
 					"clone",
 					`${info.owner}/${info.repo}`,
 					localPath,
+					"--no-upstream",
 					"--",
 					"--depth",
 					"1",
@@ -451,20 +485,34 @@ export class GitHubClones {
 	private async clone(
 		info: GitHubUrlInfo,
 		localPath: string,
-		gh: boolean,
-		signal: AbortSignal | undefined,
+		tools: { gh: boolean; git: boolean },
+		signal: AbortSignal,
 		runtime: CommandRuntime | undefined,
 	): Promise<string | null> {
-		this.removeClone(localPath);
-		const { command, args } = GitHubClones.cloneCommand(info, localPath, gh);
-		const result = await runCommand(command, args, {
-			timeoutMs: CLONE_TIMEOUT_MS,
-			...(signal ? { signal } : {}),
-			...(runtime ? { runtime } : {}),
-		});
-		if (result.ok) return localPath;
-		this.removeClone(localPath);
+		// `gh` may be installed but not logged in, or too old: its failure falls back to `git` (public repositories).
+		for (const useGh of tools.gh && tools.git ? [true, false] : [tools.gh]) {
+			this.removeClone(localPath);
+			const { command, args } = GitHubClones.cloneCommand(info, localPath, useGh);
+			const result = await runCommand(command, args, {
+				timeoutMs: CLONE_TIMEOUT_MS,
+				signal,
+				...(runtime ? { runtime } : {}),
+			});
+			if (result.ok) return localPath;
+			this.removeClone(localPath);
+			if (result.aborted || result.timedOut || signal.aborted) return null;
+		}
 		return null;
+	}
+
+	/** The clone under `key` unless it was cancelled. */
+	private liveClone(key: string): CachedClone | undefined {
+		const entry = this.clones.get(key);
+		if (entry?.controller.signal.aborted) {
+			this.clones.delete(key);
+			return undefined;
+		}
+		return entry;
 	}
 
 	/**
@@ -477,7 +525,7 @@ export class GitHubClones {
 		if (!issue && !info) return { content: null };
 		if (signal?.aborted) return { content: null };
 
-		const runtime = options.runtime;
+		const runtime = this.commandRuntime(options.runtime);
 		const { gh, git } = await this.probe(runtime, signal);
 		if (signal?.aborted) return { content: null };
 		if (!gh && !git) {
@@ -503,7 +551,7 @@ export class GitHubClones {
 		if (!info) return { content: null };
 
 		const key = `${info.owner}/${info.repo}@${info.ref ?? ""}`;
-		const cached = this.clones.get(key);
+		const cached = this.liveClone(key);
 		if (cached) return this.fromClone(cached, url, info, api);
 
 		// A commit URL names no branch to clone: the API gives the file or tree at that commit.
@@ -516,6 +564,8 @@ export class GitHubClones {
 			);
 			return { content };
 		}
+		// Search and source checks read many pages: they take the API view and never start a clone.
+		if (options.apiOnly) return { content: await fetchViaApi(api, url, info) };
 
 		if (!options.forceClone) {
 			const sizeKB = (await fetchRepoInfo(api, info.owner, info.repo))?.size;
@@ -528,13 +578,19 @@ export class GitHubClones {
 				return { content: await fetchViaApi(api, url, info, note) };
 			}
 			// Another call may have started this clone while the size was read.
-			const started = this.clones.get(key);
+			const started = this.liveClone(key);
 			if (started) return this.fromClone(started, url, info, api);
 		}
 
 		const localPath = this.destination(info);
 		if (!localPath) return { content: await fetchViaApi(api, url, info) };
-		const entry: CachedClone = { localPath, promise: this.clone(info, localPath, gh, signal, runtime) };
+		const controller = new AbortController();
+		const entry: CachedClone = {
+			localPath,
+			promise: this.clone(info, localPath, { gh, git }, controller.signal, runtime),
+			controller,
+			waiters: 0,
+		};
 		this.clones.set(key, entry);
 		return this.fromClone(entry, url, info, api);
 	}
@@ -546,7 +602,7 @@ export class GitHubClones {
 		api: GitHubApiContext,
 	): Promise<GitHubResult> {
 		const key = `${info.owner}/${info.repo}@${info.ref ?? ""}`;
-		const path = await entry.promise;
+		const path = await this.waitFor(entry, api.signal);
 		if (api.signal?.aborted) {
 			if (!path && this.clones.get(key) === entry) this.clones.delete(key);
 			return { content: null };
@@ -559,8 +615,38 @@ export class GitHubClones {
 		return { content: { url, title, content: generateContent(path, info), error: null } };
 	}
 
-	/** Removes this session's clones and runtime directory. Call from `session_shutdown`. */
+	/**
+	 * Waits for a clone on behalf of one caller. A clone may be shared by several calls; one caller's abort must not cancel
+	 * it for the others, so the clone is aborted only when its last waiting caller has aborted.
+	 */
+	private waitFor(entry: CachedClone, signal: AbortSignal | undefined): Promise<string | null> {
+		entry.waiters++;
+		return new Promise((resolve) => {
+			let released = false;
+			const release = () => {
+				if (released) return;
+				released = true;
+				signal?.removeEventListener("abort", onAbort);
+				entry.waiters--;
+			};
+			const onAbort = () => {
+				release();
+				// The last caller stops the clone and still waits until its process has closed; another caller leaves at once.
+				if (entry.waiters === 0) entry.controller.abort();
+				else resolve(null);
+			};
+			if (signal?.aborted) onAbort();
+			else signal?.addEventListener("abort", onAbort, { once: true });
+			void entry.promise.then((path) => {
+				release();
+				resolve(path);
+			});
+		});
+	}
+
+	/** Stops clones still running, then removes this session's clones and runtime directory. Call from `session_shutdown`. */
 	dispose(): void {
+		for (const entry of this.clones.values()) entry.controller.abort();
 		this.clones.clear();
 		const runtime = this.runtime;
 		this.runtime = null;

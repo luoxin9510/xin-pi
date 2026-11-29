@@ -17,6 +17,7 @@ import { getAgentDir } from "../../config.ts";
 import type { ExtensionAPI, ExtensionContext } from "../../core/extensions/types.ts";
 import { createHttpDispatcherOptions, withUndiciErrorListener } from "../../core/http-dispatcher.ts";
 import { SettingsManager } from "../../core/settings-manager.ts";
+import { trackDetachedChildPid, untrackDetachedChildPid } from "../../utils/shell.ts";
 import { providerCredentials } from "./credentials.ts";
 import { resolveWebSettings } from "./settings.ts";
 import { registerWebTools } from "./tools.ts";
@@ -38,7 +39,12 @@ export default function webExtension(pi: ExtensionAPI) {
 	// The extension instance is one session's: the stored results are its own, so a subagent child's handles are not here.
 	const store = new ResultStore(cacheDir);
 	// Clones of GitHub URLs this session fetched; removed at shutdown (and by the next session if this process dies).
-	const github = new GitHubClones(cacheDir);
+	// Its `git` and `gh` children run in their own process groups: they are registered like bash children, so a
+	// shutdown signal kills them too.
+	const github = new GitHubClones(cacheDir, {
+		trackChild: trackDetachedChildPid,
+		untrackChild: untrackDetachedChildPid,
+	});
 	let runtime: SessionRuntime | undefined;
 
 	function say(ctx: Pick<ExtensionContext, "hasUI" | "ui">, message: string): void {

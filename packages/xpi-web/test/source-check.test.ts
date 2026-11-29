@@ -1,7 +1,13 @@
 // web_check: the search for a claim, optional page fetches, the passages cut from them, and nothing that calls a model.
 // The search backend and the pages are a stub fetch; no request leaves the process.
 import assert from "node:assert/strict";
+import type { ChildProcess, spawn as nodeSpawn } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
 import { describe, test } from "vitest";
+import type { ExtractOptions } from "../src/extract.ts";
+import { GitHubClones } from "../src/github-extract.ts";
+import type { SearchContext } from "../src/search/types.ts";
 import { checkClaim, classifySource } from "../src/source-check.ts";
 import { braveBody, hostOf, json, makeContext, stubFetch } from "./search-helpers.ts";
 
@@ -74,7 +80,7 @@ describe("checkClaim", () => {
 		assert.ok(page[0].span && page[0].span.end > page[0].span.start);
 	});
 
-	test("extra queries replace the claim as the search, at most eight run, and results merge", async () => {
+	test("the claim is searched first, then the extra queries (deduplicated), at most eight in all, and results merge", async () => {
 		const queries: string[] = [];
 		const stub = stubFetch((call) => {
 			queries.push(new URL(call.url).searchParams.get("q") ?? "");
@@ -84,9 +90,47 @@ describe("checkClaim", () => {
 		const many = Array.from({ length: 12 }, (_, i) => `query ${i}`);
 		const check = await checkClaim(ctx, claim, { queries: many });
 		assert.equal(check.queries.length, 8);
+		assert.deepEqual(check.queries, [claim, ...many.slice(0, 7)]);
 		assert.equal(queries.length, 8);
-		assert.ok(!queries.includes(claim));
+		assert.ok(queries.includes(claim));
 		assert.equal(check.sources.length, 1);
+
+		const again = await checkClaim(ctx, claim, { queries: [` ${claim} `, "other", "other"] });
+		assert.deepEqual(again.queries, [claim, "other"]);
+	});
+
+	test("fetchContent reads a GitHub URL through the API view and never clones", async () => {
+		const commands: string[][] = [];
+		const spawn = ((command: string, args: readonly string[]) => {
+			commands.push([command, ...args]);
+			const child = new EventEmitter() as EventEmitter & { pid: number; stdout: PassThrough; stderr: PassThrough };
+			child.pid = 52000 + commands.length;
+			child.stdout = new PassThrough();
+			child.stderr = new PassThrough();
+			setImmediate(() => {
+				if (args[0] === "api") child.stdout.write(JSON.stringify({ size: 1, default_branch: "main" }));
+				setImmediate(() => child.emit("close", 0));
+			});
+			return child as unknown as ChildProcess;
+		}) as unknown as typeof nodeSpawn;
+		const stub = stubFetch((call) =>
+			hostOf(call) === "api.search.brave.com"
+				? json(braveBody([{ title: "Repo", url: "https://github.com/acme/widgets", description: "repo" }]))
+				: new Response("gone", { status: 404 }),
+		);
+		const context = makeContext(stub, { brave: { apiKey: "b" } });
+		const github = new GitHubClones(context.config.cacheDir);
+		const withRuntime: SearchContext & Pick<ExtractOptions, "runtime"> = { ...context, github, runtime: { spawn } };
+		try {
+			await checkClaim(withRuntime, claim, { fetchContent: true, provider: "brave" });
+		} finally {
+			github.dispose();
+		}
+		assert.ok(commands.length > 0, "gh and git were probed");
+		assert.equal(
+			commands.some((c) => c.includes("clone")),
+			false,
+		);
 	});
 
 	test("a failed query is recorded; when every query fails it throws with each failure", async () => {
@@ -98,7 +142,11 @@ describe("checkClaim", () => {
 		assert.equal(check.errors.length, 1);
 		assert.equal(check.errors[0].query, "bad");
 
-		await assert.rejects(checkClaim(ctx, claim, { queries: ["bad"], provider: "brave" }), /"bad"/);
+		const allFail = stubFetch(() => new Response("no", { status: 500 }));
+		await assert.rejects(
+			checkClaim(makeContext(allFail, { brave: { apiKey: "b" } }), claim, { queries: ["bad"], provider: "brave" }),
+			/"bad"/,
+		);
 	});
 
 	test("it only talks to the search provider and the pages: no model is asked", async () => {

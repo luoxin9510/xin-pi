@@ -30,7 +30,10 @@ export function isNetworkRuleMessage(message: string): boolean {
 		message === "Only HTTP and HTTPS URLs can be fetched remotely" ||
 		message === "URL must include a hostname" ||
 		message.startsWith("Failed to resolve ") ||
-		message.startsWith("Invalid ")
+		// What `new URL` throws for a malformed URL, and the errors of a malformed `web.allow` entry.
+		message === "Invalid URL" ||
+		message.startsWith("Invalid address range in web.allow: ") ||
+		message.startsWith("Invalid host in web.allow: ")
 	);
 }
 

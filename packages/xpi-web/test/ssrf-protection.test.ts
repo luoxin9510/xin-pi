@@ -9,6 +9,7 @@ import {
 	endpointHostnames,
 	fetchRemoteUrl,
 	isBlockedAddress,
+	isNetworkRuleMessage,
 	type Lookup,
 	parseAllowList,
 	validateRemoteUrl,
@@ -432,5 +433,31 @@ describe("endpoint path prefix", () => {
 
 	test("without an exemption the exact endpoint URL is refused", async () => {
 		await refused("http://127.0.0.1:8888/searx/search", { rules: rules() });
+	});
+});
+
+describe("network rule messages", () => {
+	test("only the refusals the network rules produce match, not any message that starts with Invalid", async () => {
+		for (const message of [
+			"Blocked internal hostname: localhost. x",
+			"Failed to resolve a.example: boom",
+			"Only HTTP and HTTPS URLs can be fetched remotely",
+			"Invalid URL",
+			'Invalid address range in web.allow: "x"',
+			'Invalid host in web.allow: "x"',
+		]) {
+			assert.equal(isNetworkRuleMessage(message), true, message);
+		}
+		for (const message of [
+			"Invalid response from server",
+			"Invalid settings file x",
+			"Invalid content-length header",
+			"Invalid URL scheme for the proxy",
+		]) {
+			assert.equal(isNetworkRuleMessage(message), false, message);
+		}
+		await assert.rejects(validateRemoteUrl("not a url", { rules: makeConfig() }), (err: Error) =>
+			isNetworkRuleMessage(err.message),
+		);
 	});
 });

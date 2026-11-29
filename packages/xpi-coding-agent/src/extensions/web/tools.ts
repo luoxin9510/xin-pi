@@ -111,7 +111,7 @@ const fetchParameters = Type.Object({
 const checkParameters = Type.Object({
 	claim: Type.String({ description: "The assertion to check" }),
 	queries: Type.Optional(
-		Type.Array(Type.String(), { description: "Search these instead of the claim; at most eight" }),
+		Type.Array(Type.String(), { description: "Also search these, after the claim itself; at most eight in all" }),
 	),
 	numResults: Type.Optional(Type.Integer({ minimum: 1, maximum: 20, description: "Per query, default 5" })),
 	fetchContent: Type.Optional(Type.Boolean({ description: "Fetch the top five pages to quote exact passages" })),
@@ -331,7 +331,8 @@ function webSearchTool(host: WebToolsHost): ToolDefinition<typeof searchParamete
 					content: [{ type: "text", text: `Fetching ${plural(missing.length, "page")}...` }],
 					details: { summary: "fetching" },
 				});
-				const fetched = missing.length > 0 ? await fetchAllContent(missing, signal, search) : [];
+				const fetched =
+					missing.length > 0 ? await fetchAllContent(missing, signal, { ...search, apiOnly: true }) : [];
 				const pages = [...inline, ...fetched].sort((a, b) => urls.indexOf(a.url) - urls.indexOf(b.url));
 				if (pages.length > 0) {
 					fetchId = generateId();

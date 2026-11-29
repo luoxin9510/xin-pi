@@ -5,6 +5,7 @@
 // Run by hand: npm run build && npm run test:web:real (never part of `npm test`, `./test.sh` or CI).
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { rmSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
@@ -53,6 +54,8 @@ async function run(prompt: string, timeoutMs = 240_000): Promise<ToolRun[]> {
 	} finally {
 		clearTimeout(timer);
 		child.kill("SIGKILL");
+		// The sandbox (auth copy, agent dir, web cache) is this run's own.
+		rmSync(s.root, { recursive: true, force: true });
 	}
 
 	const starts = new Map<string, JsonEvent>();

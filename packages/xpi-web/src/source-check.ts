@@ -48,7 +48,7 @@ export interface SourceCheck {
 }
 
 export interface SourceCheckOptions {
-	/** Extra queries; without any the claim itself is searched. At most eight run. */
+	/** Extra queries, searched after the claim itself. At most eight run in all. */
 	queries?: string[];
 	numResults?: number;
 	fetchContent?: boolean;
@@ -208,8 +208,9 @@ export async function checkClaim(
 	claim: string,
 	options: SourceCheckOptions = {},
 ): Promise<SourceCheck> {
-	const requested = (options.queries ?? []).map((query) => query.trim()).filter(Boolean);
-	const queries = (requested.length > 0 ? requested : [claim]).slice(0, MAX_QUERIES);
+	// The claim is searched first, then the extra queries; the same text twice runs once.
+	const requested = [claim, ...(options.queries ?? [])].map((query) => query.trim()).filter(Boolean);
+	const queries = [...new Set(requested)].slice(0, MAX_QUERIES);
 	const search: ChainSearchOptions = {
 		numResults: options.numResults ?? 5,
 		...(options.recencyFilter ? { recencyFilter: options.recencyFilter } : {}),
@@ -233,7 +234,7 @@ export async function checkClaim(
 			? await fetchAllContent(
 					unique.slice(0, MAX_FETCHED).map((result) => result.url),
 					options.signal,
-					ctx,
+					{ ...ctx, apiOnly: true },
 				)
 			: [];
 	const sources = buildSources(unique, fetched);

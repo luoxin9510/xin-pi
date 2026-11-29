@@ -62,6 +62,8 @@ export interface ExtractOptions {
 	github?: GitHubClones;
 	/** Clone a repository above the size threshold too (`web_fetch`'s `forceClone`). */
 	forceClone?: boolean;
+	/** A GitHub repository, directory or file is read through the API, never cloned (`web_search` content, `web_check`). */
+	apiOnly?: boolean;
 	/** Replacements for `spawn` and the process kill of `git` and `gh`. A test seam. */
 	runtime?: CommandRuntime;
 }

@@ -9,6 +9,12 @@ import { type ChildProcess, spawn as nodeSpawn } from "node:child_process";
 export interface CommandRuntime {
 	spawn?: typeof nodeSpawn;
 	kill?: (child: ChildProcess, signal: NodeJS.Signals) => void;
+	/**
+	 * Called with the pid of each spawned child (a process group leader), and `untrackChild` when it has closed. The host
+	 * registers the pid so its own shutdown can kill what is still running.
+	 */
+	trackChild?: (pid: number) => void;
+	untrackChild?: (pid: number) => void;
 }
 
 export interface RunOptions {
@@ -84,10 +90,19 @@ export function runCommand(command: string, args: readonly string[], options: Ru
 			return;
 		}
 
+		if (child.pid !== undefined) options.runtime?.trackChild?.(child.pid);
+
+		// SIGKILL goes to the whole group, once: after the grace period, or at once when the leader has closed first.
+		let killedGroup = false;
+		const killGroup = () => {
+			if (killedGroup) return;
+			killedGroup = true;
+			kill(child, "SIGKILL");
+		};
 		const terminate = () => {
 			kill(child, "SIGTERM");
 			// A helper may ignore SIGTERM: escalate against the whole group so nothing can hold the call up.
-			forceKill ??= setTimeout(() => kill(child, "SIGKILL"), KILL_GRACE_MS);
+			forceKill ??= setTimeout(killGroup, KILL_GRACE_MS);
 		};
 		const onAbort = () => {
 			aborted = true;
@@ -103,6 +118,9 @@ export function runCommand(command: string, args: readonly string[], options: Ru
 			settled = true;
 			clearTimeout(timer);
 			if (forceKill) clearTimeout(forceKill);
+			// The leader has closed, but a helper that ignored SIGTERM may still hold the group: end it before returning.
+			if (aborted || timedOut || overflow) killGroup();
+			if (child.pid !== undefined) options.runtime?.untrackChild?.(child.pid);
 			options.signal?.removeEventListener("abort", onAbort);
 			resolve({
 				ok: code === 0 && !aborted && !timedOut && !overflow,
