@@ -31,7 +31,6 @@
 			"xpi-roost": ["./packages/xpi-roost/src/index.ts"],
 			"xpi-roost/session": ["./packages/xpi-roost/src/session.ts"],
 			"xpi-roost/hub": ["./packages/xpi-roost/src/hub/index.ts"],
-			"xpi-shadow-git": ["./packages/xpi-shadow-git/src/index.ts"],
 			"xpi-web": ["./packages/xpi-web/src/index.ts"],
 			"xpi-relay": ["./packages/xpi-relay/src/index.ts"],
 			"xpi-graph": ["./packages/xpi-graph/src/index.ts"],

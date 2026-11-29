@@ -8,7 +8,6 @@ import mcpExtension from "./mcp/index.ts";
 import protectExtension from "./protect/index.ts";
 import relayExtension from "./relay/index.ts";
 import roostExtension from "./roost/index.ts";
-import shadowGitExtension from "./shadow-git/index.ts";
 import subagentExtension from "./subagent/index.ts";
 import toolSearchExtension from "./tool-search/index.ts";
 import upstreamExtension from "./upstream/index.ts";
@@ -16,11 +15,6 @@ import waitExtension from "./wait/index.ts";
 import webExtension from "./web/index.ts";
 
 export const builtInExtensions: InlineExtension[] = [
-	// First: its `session_start` sets GIT_DIR and GIT_WORK_TREE, and the `session_start` of the extensions after it (mcp
-	// starts servers, codemode and subagents start children) must already see them. Handlers run in this order. It acts
-	// only when the session's cwd is in a registered shadow-git workspace or XPI_SG_SANDBOX is set. Not replaceable.
-	// Disable it with `-builtin:shadow-git`.
-	{ name: "shadow-git", factory: shadowGitExtension, builtin: true },
 	{ name: "llama.cpp", factory: llamaExtension, builtin: true },
 	// Replaceable: an extension that registers `codemode`, `tool_search`, or `/mcp` (such as a third-party
 	// MCP extension) takes over instead of running alongside the built-in one.
