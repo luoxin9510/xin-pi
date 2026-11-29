@@ -6,6 +6,7 @@ import { afterEach, describe, test, vi } from "vitest";
 import {
 	createCheckedLookup,
 	createWebDispatcher,
+	endpointHostnames,
 	fetchRemoteUrl,
 	isBlockedAddress,
 	type Lookup,
@@ -14,9 +15,8 @@ import {
 } from "../src/ssrf-protection.ts";
 import { makeConfig, publicLookup } from "./helpers.ts";
 
-const rules = (overrides: { allow?: string[]; exemptEndpoints?: string[] } = {}) => ({
+const rules = (overrides: { allow?: string[] } = {}) => ({
 	allow: [],
-	exemptEndpoints: [],
 	...overrides,
 });
 
@@ -155,10 +155,10 @@ describe("configured endpoints", () => {
 	const exemptEndpoints = ["http://127.0.0.1:8888/"];
 
 	test("the configured origin is reached even on loopback; other origins are not", async () => {
-		await validateRemoteUrl("http://127.0.0.1:8888/search?q=x", { rules: rules({ exemptEndpoints }) });
-		await refused("http://127.0.0.1:9999/", { rules: rules({ exemptEndpoints }) });
+		await validateRemoteUrl("http://127.0.0.1:8888/search?q=x", { rules: rules(), exemptEndpoints });
+		await refused("http://127.0.0.1:9999/", { rules: rules(), exemptEndpoints });
 		await refused("http://127.0.0.1:8888/", { rules: rules() });
-		await refused("http://localhost:8888/", { rules: rules({ exemptEndpoints }) });
+		await refused("http://localhost:8888/", { rules: rules(), exemptEndpoints });
 	});
 
 	test("a redirect to the configured endpoint is refused", async () => {
@@ -171,7 +171,7 @@ describe("configured endpoints", () => {
 			fetchRemoteUrl(
 				"https://public.example/",
 				{},
-				{ rules: rules({ exemptEndpoints }), lookup: publicLookup, fetch: fetchStub },
+				{ rules: rules(), exemptEndpoints, lookup: publicLookup, fetch: fetchStub },
 			),
 			/Blocked internal address/,
 		);
@@ -187,7 +187,7 @@ describe("configured endpoints", () => {
 				: new Response("ok");
 		}) as typeof fetch;
 		await assert.rejects(
-			fetchRemoteUrl("http://127.0.0.1:8888/search", {}, { rules: rules({ exemptEndpoints }), fetch: fetchStub }),
+			fetchRemoteUrl("http://127.0.0.1:8888/search", {}, { rules: rules(), exemptEndpoints, fetch: fetchStub }),
 			/Blocked internal address/,
 		);
 		assert.deepEqual(seen, ["http://127.0.0.1:8888/search"]);
@@ -196,7 +196,7 @@ describe("configured endpoints", () => {
 		const response = await fetchRemoteUrl(
 			"http://127.0.0.1:8888/search",
 			{},
-			{ rules: rules({ exemptEndpoints }), fetch: direct },
+			{ rules: rules(), exemptEndpoints, fetch: direct },
 		);
 		assert.equal(await response.text(), "ok");
 	});
@@ -265,8 +265,9 @@ describe("checked lookup", () => {
 
 		const privateResolve = resolvesTo("10.1.1.1");
 		const endpoint = createCheckedLookup({
-			rules: rules({ exemptEndpoints: ["http://searx.lan:8080"] }),
+			rules: rules(),
 			resolve: privateResolve,
+			uncheckedHosts: endpointHostnames(["http://searx.lan:8080"]),
 		});
 		assert.equal((await call(endpoint, "searx.lan", false)).err, null);
 		assert.match((await call(endpoint, "other.lan", false)).err?.message ?? "", /Blocked/);
@@ -350,21 +351,86 @@ describe("web dispatcher", () => {
 		}
 	});
 
-	test("a configured endpoint host is connected to on a private address", async () => {
+	test("a configured endpoint host is connected to on a private address only through the endpoint dispatcher", async () => {
 		noProxyEnv();
 		const port = await listen();
-		const config = makeConfig({ exemptEndpoints: [`http://searx.lan:${port}`] });
-		const dispatcher = createWebDispatcher(config, resolvesTo("127.0.0.1"));
+		const endpoint = `http://searx.lan:${port}`;
+		const endpointDispatcher = createWebDispatcher(makeConfig(), resolvesTo("127.0.0.1"), [endpoint]);
+		const pageDispatcher = createWebDispatcher(makeConfig(), resolvesTo("127.0.0.1"));
 		try {
-			const response = await undiciFetch(`http://searx.lan:${port}/`, { dispatcher });
+			const response = await undiciFetch(`${endpoint}/`, { dispatcher: endpointDispatcher });
 			assert.equal(await response.text(), "reached");
+			await assert.rejects(undiciFetch(`${endpoint}/`, { dispatcher: pageDispatcher }), (err: unknown) =>
+				String((err as { cause?: Error }).cause?.message ?? err).includes("Blocked internal address"),
+			);
 		} finally {
-			await dispatcher.close();
+			await endpointDispatcher.close();
+			await pageDispatcher.close();
 		}
 	});
 
 	test("a connect function in the dispatcher options is refused", () => {
 		const config = makeConfig({ dispatcherOptions: { connect: () => {} } });
 		assert.throws(() => createWebDispatcher(config), /connect/);
+	});
+});
+
+describe("IPv6 forms that embed or translate an IPv4 address", () => {
+	test("embedded private and loopback IPv4 addresses are refused in every form", () => {
+		for (const address of [
+			"::ffff:0:7f00:1",
+			"::ffff:0:127.0.0.1",
+			"::ffff:0:a00:1",
+			"::7f00:1",
+			"::127.0.0.1",
+			"::a9fe:a9fe",
+			"64:ff9b::7f00:1",
+			"64:ff9b::a9fe:a9fe",
+			"64:ff9b::10.0.0.1",
+			"2002:7f00:1::",
+			"2002:a9fe:a9fe::1",
+			"2002:c0a8:101::",
+		]) {
+			assert.equal(isBlockedAddress(address), true, address);
+		}
+	});
+
+	test("a public embedded IPv4 address stays allowed", () => {
+		for (const address of ["::ffff:0:808:808", "::808:808", "64:ff9b::808:808", "2002:808:808::1"]) {
+			assert.equal(isBlockedAddress(address), false, address);
+		}
+	});
+
+	test("the local-use NAT64 range, other 64:ff9b ranges and site-local addresses are refused", () => {
+		for (const address of ["64:ff9b:1::1", "64:ff9b:1:2:3:4:808:808", "64:ff9b::1:808:808", "fec0::1", "feff::1"]) {
+			assert.equal(isBlockedAddress(address), true, address);
+		}
+		assert.equal(isBlockedAddress("2606:4700::1111"), false);
+	});
+
+	test("URLs with those literals are refused", async () => {
+		for (const url of ["http://[::ffff:0:7f00:1]/", "http://[::127.0.0.1]/", "http://[64:ff9b::7f00:1]/"]) {
+			await refused(url, { rules: rules() });
+		}
+	});
+
+	test("web.allow can still allow a range", async () => {
+		await validateRemoteUrl("http://[64:ff9b::7f00:1]/", { rules: rules({ allow: ["64:ff9b::/96"] }) });
+	});
+});
+
+describe("endpoint path prefix", () => {
+	const exemptEndpoints = ["http://127.0.0.1:8888/searx"];
+
+	test("only the endpoint's path and below is exempt", async () => {
+		await validateRemoteUrl("http://127.0.0.1:8888/searx", { rules: rules(), exemptEndpoints });
+		await validateRemoteUrl("http://127.0.0.1:8888/searx/search?q=x", { rules: rules(), exemptEndpoints });
+		await refused("http://127.0.0.1:8888/admin", { rules: rules(), exemptEndpoints });
+		await refused("http://127.0.0.1:8888/searxng", { rules: rules(), exemptEndpoints });
+		await refused("http://127.0.0.1:8888/", { rules: rules(), exemptEndpoints });
+	});
+
+	test("without an exemption the exact endpoint URL is refused", async () => {
+		await refused("http://127.0.0.1:8888/searx/search", { rules: rules() });
 	});
 });

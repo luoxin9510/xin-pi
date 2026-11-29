@@ -93,7 +93,7 @@ export interface CustomSearchProviderConfig {
 /** `web.<provider>` for a provider that takes an API key. Both values arrive resolved. */
 export interface ApiProviderSettings {
 	apiKey?: string;
-	/** Replaces the provider's API root (a gateway or a mirror); the caller adds it to `WebConfig.exemptEndpoints` if it is private. */
+	/** Replaces the provider's API root (a gateway or a mirror); a private address is reached by that provider's own requests only (`configuredEndpoints`). */
 	baseUrl?: string;
 }
 
@@ -117,6 +117,8 @@ export interface SearchContext {
 	config: WebConfig;
 	/** Dispatcher from `createWebDispatcher`; direct connections then use the checked address. */
 	dispatcher?: EnvHttpProxyAgent;
+	/** Dispatcher for the provider's requests to its own configured endpoint (`createWebDispatcher` with `configuredEndpoints`). */
+	endpointDispatcher?: EnvHttpProxyAgent;
 	lookup?: Lookup;
 	fetch?: typeof fetch;
 }

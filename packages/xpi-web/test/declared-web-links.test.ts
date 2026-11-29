@@ -73,7 +73,6 @@ const lookup = async () => [{ address: "93.184.216.34", family: 4 }];
 const config: WebConfig = {
 	cacheDir: "/nonexistent/xpi-web-test",
 	allow: [],
-	exemptEndpoints: [],
 	jinaReader: true,
 	dispatcherOptions: {},
 	search: { order: [], customProviders: {} },

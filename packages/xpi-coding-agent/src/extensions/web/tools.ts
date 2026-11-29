@@ -487,9 +487,6 @@ function webReadTool(host: WebToolsHost): ToolDefinition<typeof readParameters, 
 			if (params.findMode !== undefined && params.findText === undefined) {
 				return failure("findMode needs findText; give findText or omit findMode.");
 			}
-			if (params.limit !== undefined && params.limit > MAX_PAGE_LIMIT) {
-				return failure(`limit must be from 1 to ${MAX_PAGE_LIMIT}.`);
-			}
 			const data = host.store.getResult(params.responseId);
 			if (!data) {
 				return failure(

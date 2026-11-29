@@ -72,7 +72,7 @@ graph TD
 | [waits](#waits) | wait, codemode | the two core hooks of the entry (`ctx.runTool`, `continue_request`) and `blocked` on a tool call's outcome; a nested `terminate`; the `agent_before_settle` boundary with `custom` drafts; `input`, `session_start`, `agent_settled`, `pi.sendMessage` with `triggerTurn`, `pi.registerCommand` | `-builtin:wait` |
 | [checks](#checks) | checks | tool effects on `tool_call`, the `turn_end` boundary with `custom_message` drafts and its `terminated` field (core change, see the entry), `registerMessageRenderer`, `ctx.signal`, `ui.setStatus` | nothing to turn off but the `checks.commands` setting |
 | [protect](#protect) | protect | tool effects and `input` on `tool_call` with `{ block, reason }`, `pi.getSettings()`, `pi.registerCommand`, `ctx.ui.notify`; a settings layer merge that concatenates the two `protect` lists (core change, see the entry) | the two `protect` lists emptied, or the wiring line left out |
-| [web](#web) | web (`xpi-web`) | tool registration with `effect`, `outputSchema` and `structuredContent`, `pi.appendEntry` with `session_start` and `session_tree`, a settings reader that gives the user's and the project's files apart, undici as the HTTP client with its own `fetch` installed, optionally a model registry for OpenAI and Kimi search | `-builtin:web`; Jina Reader by `web.fetch.jinaReader`; each provider by leaving its key out |
+| [web](#web) | web (`xpi-web`) | tool registration with `effect`, `outputSchema` and `structuredContent`, `pi.appendEntry` with `session_start` and `session_tree`, a settings reader that gives the user's and the project's files apart, undici as the HTTP client, optionally a model registry for OpenAI and Kimi search | `-builtin:web`; Jina Reader by `web.fetch.jinaReader`; each provider by leaving its key out |
 | [roost session side](#roost-session-side), [hub](#roost-hub) | roost, roost adapter | extension events, flags and commands; a TUI library like `xpi-tui` for the hub | `/agents` and the hub, by removing their registrations |
 
 A pick never needs a unit outside its row: the import graphs of `extensions/relay/index.ts` (with the `xpi-relay` package),
@@ -493,8 +493,8 @@ The options below come with the unit. Each says how to turn it off.
   `session_shutdown`; a settings reader that gives the user's and the project's files apart; a resolver for `$NAME` and
   `!command` values; a model registry for OpenAI and Kimi search (optional); the host's HTTP dispatcher options (for
   `httpProxy`). Two small core changes in `core/http-dispatcher.ts`: `createHttpDispatcherOptions` (the options of the
-  global dispatcher, now one function) and the exported `withUndiciErrorListener`. The process's `fetch` must be
-  undici's (xpi installs it with `undici.install()` in `configureHttpDispatcher`).
+  global dispatcher, now one function) and the exported `withUndiciErrorListener`. `xpi-web` calls undici's own
+  `fetch`, so the process's `fetch` can be anything.
 - **Copy (one unit)**: `packages/xpi-web/` (`src/`, `LICENSE`; dependencies `defuddle`, `@mozilla/readability`,
   `linkedom`, `turndown`, `unpdf`, `p-limit`, `undici`, pinned) and `coding-agent/src/extensions/web/` (`index.ts`,
   `settings.ts`, `credentials.ts`, `tools.ts`), registered in `src/extensions/index.ts` as `builtin:web`

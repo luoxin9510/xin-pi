@@ -4,7 +4,14 @@
 
 import { join } from "node:path";
 import type { EnvHttpProxyAgent } from "undici";
-import { createWebDispatcher, RESULT_ENTRY_TYPE, ResultStore, type SearchContext, type WebConfig } from "xpi-web";
+import {
+	configuredEndpoints,
+	createWebDispatcher,
+	RESULT_ENTRY_TYPE,
+	ResultStore,
+	type SearchContext,
+	type WebConfig,
+} from "xpi-web";
 import { getAgentDir } from "../../config.ts";
 import type { ExtensionAPI, ExtensionContext } from "../../core/extensions/types.ts";
 import { createHttpDispatcherOptions, withUndiciErrorListener } from "../../core/http-dispatcher.ts";
@@ -16,7 +23,10 @@ import { registerWebTools } from "./tools.ts";
 interface SessionRuntime {
 	key: string;
 	config: WebConfig;
+	/** For page fetches and everything but a provider's own endpoint: no host is exempt. */
 	dispatcher: EnvHttpProxyAgent;
+	/** For a search provider's requests to its configured endpoint: that endpoint's host is not address-checked. */
+	endpointDispatcher: EnvHttpProxyAgent;
 }
 
 export default function webExtension(pi: ExtensionAPI) {
@@ -35,6 +45,7 @@ export default function webExtension(pi: ExtensionAPI) {
 
 	function closeRuntime(): void {
 		void runtime?.dispatcher.close().catch(() => {});
+		void runtime?.endpointDispatcher.close().catch(() => {});
 		runtime = undefined;
 	}
 
@@ -55,7 +66,14 @@ export default function webExtension(pi: ExtensionAPI) {
 			cacheDir,
 			dispatcherOptions: createHttpDispatcherOptions(settings.getHttpIdleTimeoutMs()),
 		};
-		runtime = { key, config, dispatcher: withUndiciErrorListener(createWebDispatcher(config)) };
+		runtime = {
+			key,
+			config,
+			dispatcher: withUndiciErrorListener(createWebDispatcher(config)),
+			endpointDispatcher: withUndiciErrorListener(
+				createWebDispatcher(config, undefined, configuredEndpoints(config.search)),
+			),
+		};
 		return runtime;
 	}
 
@@ -79,13 +97,14 @@ export default function webExtension(pi: ExtensionAPI) {
 		store,
 		appendEntry: (data) => pi.appendEntry(RESULT_ENTRY_TYPE, data),
 		context(ctx): SearchContext {
-			const { config, dispatcher } = sessionRuntime(ctx);
+			const { config, dispatcher, endpointDispatcher } = sessionRuntime(ctx);
 			return {
 				config: {
 					...config,
 					getProviderCredentials: (provider, select) => providerCredentials(ctx.modelRegistry, provider, select),
 				},
 				dispatcher,
+				endpointDispatcher,
 			};
 		},
 	});

@@ -17,7 +17,7 @@ export type WebSection = NonNullable<Settings["web"]>;
 
 export interface ResolvedWebSettings {
 	/** Everything of `WebConfig` that settings decide; the caller adds the cache directory, dispatcher options and credentials. */
-	config: Pick<WebConfig, "allow" | "exemptEndpoints" | "jinaReader" | "search">;
+	config: Pick<WebConfig, "allow" | "jinaReader" | "search">;
 	/** Problems the user should hear about once: unresolved keys, a bad custom provider, project keys that were ignored. */
 	notices: string[];
 }
@@ -81,23 +81,15 @@ export function resolveWebSettings(
 		};
 	};
 
-	const exemptEndpoints = new Set<string>();
-	const addEndpoint = (url: string | undefined) => {
-		const origin = url ? URL.parse(url)?.origin : undefined;
-		if (origin) exemptEndpoints.add(origin);
-	};
-
 	const exa = apiProvider("exa");
 	const brave = apiProvider("brave");
 	const tavily = apiProvider("tavily");
 	const jina = apiProvider("jina");
-	for (const entry of [exa, brave, tavily, jina]) addEndpoint(entry?.baseUrl);
 
 	let searxng: { baseUrl: string; headers?: Record<string, string> } | undefined;
 	if (globalWeb?.searxng?.baseUrl) {
 		const headers = resolveMap("web.searxng.headers", globalWeb.searxng.headers);
 		searxng = { baseUrl: globalWeb.searxng.baseUrl, ...(Object.keys(headers).length > 0 ? { headers } : {}) };
-		addEndpoint(searxng.baseUrl);
 	}
 
 	const customProviders: Record<string, CustomSearchProviderConfig> = {};
@@ -115,12 +107,10 @@ export function resolveWebSettings(
 			notices.push(`${err instanceof Error ? err.message : String(err)}; the provider is not used`);
 		}
 	}
-	for (const provider of Object.values(customProviders)) addEndpoint(provider.url);
 
 	return {
 		config: {
 			allow: globalWeb?.allow ?? [],
-			exemptEndpoints: [...exemptEndpoints],
 			jinaReader: projectWeb?.fetch?.jinaReader === false ? false : (globalWeb?.fetch?.jinaReader ?? true),
 			search: {
 				order: projectWeb?.search?.order ?? globalWeb?.search?.order ?? [],

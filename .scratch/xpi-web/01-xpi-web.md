@@ -38,7 +38,7 @@ server-tool support).
 - Replaceable (`replaceable: true`, as `mcp` and `codemode`): an installed extension that registers one of its tool
   names (`web_search` is one upstream also uses) takes its place instead of failing on a duplicate name.
 - Dependencies pinned to exact versions (upstream uses ranges): defuddle, `@mozilla/readability`, linkedom, turndown,
-  unpdf, p-limit. undici is not added: xpi's own is used (6). The bundle inlines them, so `unpdf`/pdfjs must bundle
+  unpdf, p-limit. xpi-web declares undici at the coding agent's exact version and uses its `fetch` (6), so it does not depend on who installed the global `fetch`. The bundle inlines them, so `unpdf`/pdfjs must bundle
   cleanly; the PR changes `package-lock.json` and `packages/xpi-coding-agent/install-lock/`.
 
 ### 2. Origin and upstream (decision 2)
@@ -152,7 +152,8 @@ Differences from upstream:
 - 198.18.0.0/15 is allowed (decision 15). It is the benchmarking range, and a fake-IP proxy (Clash in TUN mode)
   answers every name with an address in it; refusing it would refuse every fetch on such a machine.
 - An endpoint the user configured in the global settings (a SearXNG or custom provider base URL) is reached even on
-  loopback or a private address, for that endpoint only (decision 16). Redirects to it are not exempt, and a base URL
+  loopback or a private address, for that endpoint only (decision 16): by the search provider's own requests, never by
+  `web_fetch`, `web_read`, `includeContent` page fetches or Jina Reader, and for its origin and path prefix. Redirects to it are not exempt, and a base URL
   from a project file is ignored anyway (6).
 - The connection uses the address that was checked. Upstream resolves, checks, then lets `fetch` resolve again, which
   a short-TTL name can answer differently (DNS rebinding). Here `builtin:web` builds one `EnvHttpProxyAgent` with the
@@ -211,6 +212,6 @@ Then release v1.20.0. Each PR: CI, then an independent Claude Opus review, recor
 Grill 2 (2026-11-29, after the spec review):
 
 15. 198.18.0.0/15 (fake-IP proxies) is allowed by default.
-16. Endpoints configured in the global settings are exempt from the private-network rule; redirects are not.
+16. Endpoints configured in the global settings are exempt from the private-network rule for their search provider's own requests, by origin and path prefix; page fetches and redirects are not.
 17. A project's settings can set only non-network items of `web` (`search.order`, `fetch.jinaReader`).
 18. `web_fetch` falls back to Jina Reader when the local fetch fails; a setting turns it off.

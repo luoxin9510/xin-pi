@@ -4,7 +4,7 @@
  * `fetchRemoteUrl` and the checked dispatcher, so redirects and addresses follow the network rules.
  */
 import { dispatcherInit, fetchRemoteUrl } from "../ssrf-protection.ts";
-import type { SearchContext, SearchResult } from "./types.ts";
+import type { SearchContext, SearchResult, WebSearchSettings } from "./types.ts";
 
 export function errorMessage(err: unknown): string {
 	return err instanceof Error ? err.message : String(err);
@@ -31,6 +31,16 @@ export function rethrowRedacted(err: unknown, credential: string | null | undefi
 }
 
 /**
+ * Base URLs the user configured for search providers (`baseUrl` of the keyed providers and SearXNG, `url` of custom
+ * providers). A provider's request to one of them may reach a private address; nothing else may, and page fetches never do.
+ */
+export function configuredEndpoints(search: WebSearchSettings): string[] {
+	const endpoints = [search.exa?.baseUrl, search.brave?.baseUrl, search.tavily?.baseUrl, search.jina?.baseUrl];
+	endpoints.push(search.searxng?.baseUrl, ...Object.values(search.customProviders).map((provider) => provider.url));
+	return endpoints.filter((endpoint): endpoint is string => !!endpoint);
+}
+
+/**
  * `fetch` through the network rules: the URL and every redirect target are checked, direct connections use the checked
  * address. On a redirect to another origin the named credential headers are dropped.
  */
@@ -45,6 +55,8 @@ export function searchFetch(
 		{ ...init, ...dispatcherInit(ctx.dispatcher) },
 		{
 			rules: ctx.config,
+			exemptEndpoints: configuredEndpoints(ctx.config.search),
+			...(ctx.endpointDispatcher ? { exemptDispatcher: ctx.endpointDispatcher } : {}),
 			...(ctx.lookup ? { lookup: ctx.lookup } : {}),
 			...(ctx.fetch ? { fetch: ctx.fetch } : {}),
 			onRedirect: ({ from, to, init: next }) => {

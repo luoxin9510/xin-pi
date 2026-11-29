@@ -83,19 +83,27 @@ under `web` is ignored, with one notice naming it.
 ## Private networks
 
 `web_fetch`, and every redirect it follows, refuses: `localhost` and `*.localhost`, `0.0.0.0/8`, loopback (`127.0.0.0/8`,
-`::1`), private ranges (`10/8`, `172.16/12`, `192.168/16`, `fc00::/7`), link-local (`169.254/16`, `fe80::/10`), carrier
-grade NAT (`100.64/10`, where Tailscale addresses are), multicast and reserved ranges (`224/4` and up), and the
-IPv4-mapped forms of these. The refusal names the `web.allow` setting.
+`::1`), private ranges (`10/8`, `172.16/12`, `192.168/16`, `fc00::/7`), link-local (`169.254/16`, `fe80::/10`),
+site-local (`fec0::/10`), carrier grade NAT (`100.64/10`, where Tailscale addresses are), multicast and reserved ranges
+(`224/4` and up). IPv6 forms that carry an IPv4 address (mapped `::ffff:a.b.c.d`, translated `::ffff:0:a.b.c.d`,
+compatible `::a.b.c.d`, NAT64 `64:ff9b::/96`, 6to4 `2002::/16`) are judged by the embedded IPv4 address, so a public one
+stays reachable; the other NAT64 ranges (`64:ff9b:1::/48`) are refused whole. The refusal names the `web.allow` setting.
 
 - `web.allow` lists hosts (`example.com`, `*.example.com`) or CIDR ranges (`10.0.0.0/8`, or one address) that may be
   reached anyway.
 - `198.18.0.0/15` is allowed. It is the benchmarking range, and a fake-IP proxy (Clash in TUN mode) answers every name
   with an address in it; refusing it would refuse every fetch on such a machine.
 - An endpoint you configured in your user settings (a SearXNG, custom provider or provider `baseUrl`) is reached even
-  on loopback or a private address, for that endpoint only. A redirect to it is not exempt.
+  on loopback or a private address, but only by that search provider's own requests, and only for its origin and path
+  prefix: with `web.searxng.baseUrl: "http://127.0.0.1:8888/searx"` the search reaches `/searx/...`, while `web_fetch`,
+  `web_read` and `includeContent` page fetches of `http://127.0.0.1:8888/admin`, of `/searx` itself or of anything else on
+  that host are refused (add the host to `web.allow` to read it as a page). A redirect to a configured endpoint is not
+  exempt either.
 - The connection uses the address that was checked: the name is resolved once, checked, and that address is handed to the
   socket, so a name that answers differently the second time (DNS rebinding) cannot reach a private address. This holds
-  for direct connections, `NO_PROXY` hosts included, and for redirects.
+  for direct connections, `NO_PROXY` hosts included, and for redirects, Jina Reader's included: every request, that
+  of the reader too, is checked per hop, and a refusal at connect time is reported as the network rule, not as a
+  failed fetch.
 - Behind a proxy (the `httpProxy` setting or `HTTP_PROXY` / `HTTPS_PROXY`), the name is still resolved and checked
   locally before the request, but the proxy then connects on its own: the proxy is the final boundary there. On a
   fake-IP machine the local answer is in `198.18/15`, which is allowed.

@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { describe, test } from "vitest";
+import { describe, test, vi } from "vitest";
 import { type ExtractOptions, extractContent, fetchAllContent } from "../src/extract.ts";
+import { createWebDispatcher, defaultFetch } from "../src/ssrf-protection.ts";
 import { makeConfig, makePdf, publicLookup } from "./helpers.ts";
 
 const article = "Readable article content that is long enough to count as a real extraction. ".repeat(12);
@@ -201,6 +204,63 @@ describe("Jina Reader fallback", () => {
 		const result = await extractContent("https://example.com/go", undefined, options(recorder));
 		assert.match(result.error ?? "", /Blocked internal address/);
 		assert.deepEqual(recorder.calls, ["https://example.com/go"]);
+	});
+
+	test("a redirect from Jina Reader into a private address is refused, not followed", async () => {
+		const recorder = stubFetch({
+			"https://example.com/blocked": () => new Response("no", { status: 403, statusText: "Forbidden" }),
+			[`${JINA}https://example.com/blocked`]: () =>
+				new Response(null, { status: 302, headers: { location: "http://127.0.0.1:9/secret" } }),
+		});
+		const result = await extractContent("https://example.com/blocked", undefined, options(recorder));
+		assert.match(result.error ?? "", /HTTP 403/);
+		assert.deepEqual(recorder.calls, ["https://example.com/blocked", `${JINA}https://example.com/blocked`]);
+	});
+
+	test("an address refused when the socket connects is the network rule, not 'fetch failed', and never goes to Jina Reader", async () => {
+		// The name is public when checked up front and loopback when the socket connects (DNS rebinding).
+		for (const name of [
+			"HTTP_PROXY",
+			"http_proxy",
+			"HTTPS_PROXY",
+			"https_proxy",
+			"ALL_PROXY",
+			"NO_PROXY",
+			"no_proxy",
+		]) {
+			vi.stubEnv(name, undefined);
+		}
+		const hits: string[] = [];
+		const server = createServer((req, res) => {
+			hits.push(req.url ?? "");
+			res.end("secret");
+		});
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		const port = (server.address() as AddressInfo).port;
+		const config = makeConfig();
+		const dispatcher = createWebDispatcher(config, async () => [{ address: "127.0.0.1", family: 4 }]);
+		const requested: string[] = [];
+		const recordingFetch = ((input: string | URL | Request, init?: RequestInit) => {
+			requested.push(String(input));
+			return defaultFetch(input, init);
+		}) as typeof fetch;
+		try {
+			const result = await extractContent(`http://rebind.test:${port}/a`, undefined, {
+				config,
+				dispatcher,
+				lookup: publicLookup,
+				fetch: recordingFetch,
+			});
+			assert.match(result.error ?? "", /Blocked internal address/);
+			assert.match(result.error ?? "", /web\.allow/);
+			assert.doesNotMatch(result.error ?? "", /fetch failed/);
+			assert.deepEqual(requested, [`http://rebind.test:${port}/a`]);
+			assert.deepEqual(hits, []);
+		} finally {
+			await dispatcher.close();
+			await new Promise<void>((resolve) => server.close(() => resolve()));
+			vi.unstubAllEnvs();
+		}
 	});
 
 	test("a definitive 404 is not sent to Jina Reader", async () => {

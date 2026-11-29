@@ -10,8 +10,6 @@ export interface WebConfig {
 	cacheDir: string;
 	/** Hosts (`example.com`, `*.example.com`) or CIDR ranges (`10.0.0.0/8`, a bare IP) that may be reached although they are private (`web.allow`). */
 	allow: string[];
-	/** Base URLs of endpoints the user configured (a SearXNG or custom provider). Reached even on a private address, for that origin only; redirects are never exempt. */
-	exemptEndpoints: string[];
 	/** Send a page to Jina Reader when the local fetch fails or extracts nothing (`web.fetch.jinaReader`). */
 	jinaReader: boolean;
 	/** Options of xpi's global HTTP dispatcher (idle timeouts, proxy), copied into the checked dispatcher. */

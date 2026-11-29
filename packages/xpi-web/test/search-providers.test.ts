@@ -6,6 +6,7 @@ import { searchWithBrave } from "../src/search/brave.ts";
 import { parseCustomSearchProviders, searchWithCustomProvider } from "../src/search/custom.ts";
 import { searchWithDuckDuckGo } from "../src/search/duckduckgo.ts";
 import { callExaMcp, searchWithExa } from "../src/search/exa.ts";
+import { searchFetch } from "../src/search/http.ts";
 import { searchWithJina } from "../src/search/jina.ts";
 import { isKimiSearchAvailable, searchWithKimi } from "../src/search/kimi.ts";
 import { isOpenAISearchAvailable, pickSearchModel, searchWithOpenAI } from "../src/search/openai.ts";
@@ -53,17 +54,26 @@ describe("SearXNG", () => {
 		assert.match(result.answer, /^An instant answer\n\nalpha\nSource: A/);
 	});
 
-	test("a configured loopback endpoint is reached only when it is an exempt endpoint, and headers stay on its origin", async () => {
-		const loopback = { searxng: { baseUrl: "http://127.0.0.1:8080", headers: { "X-Token": "secret" } } };
-		const blockedStub = stubFetch(() => json({ results: [] }));
-		await assert.rejects(searchWithSearXNG(makeContext(blockedStub, loopback), "q"), /Blocked internal address/);
-		assert.equal(blockedStub.calls.length, 0);
-
+	test("a configured loopback endpoint is reached, by origin and path prefix, and headers stay on its origin", async () => {
+		const loopback = { searxng: { baseUrl: "http://127.0.0.1:8080/searx", headers: { "X-Token": "secret" } } };
 		const stub = stubFetch(() => json({ results: [] }));
-		const ctx = makeContext(stub, loopback, { exemptEndpoints: ["http://127.0.0.1:8080"] });
+		const ctx = makeContext(stub, loopback);
 		await searchWithSearXNG(ctx, "q");
+		assert.equal(new URL(stub.calls[0].url).pathname, "/searx/search");
 		assert.equal(stub.calls[0].headers.get("x-token"), "secret");
 		assert.equal(stub.calls[0].headers.get("accept"), "application/json");
+
+		// The exemption is for the endpoint's own path: another path on the same origin is refused.
+		await assert.rejects(searchFetch(ctx, "http://127.0.0.1:8080/admin", {}), /Blocked internal address/);
+		await assert.rejects(searchFetch(ctx, "http://127.0.0.1:9090/searx/search", {}), /Blocked internal address/);
+		assert.equal(stub.calls.length, 1);
+	});
+
+	test("an endpoint configured for one provider does not exempt a provider that has none", async () => {
+		const stub = stubFetch(() => json({ results: [] }));
+		const ctx = makeContext(stub, {});
+		await assert.rejects(searchFetch(ctx, "http://127.0.0.1:8080/searx/search", {}), /Blocked internal address/);
+		assert.equal(stub.calls.length, 0);
 	});
 
 	test("a redirect to a private address is refused even from an exempt endpoint, and cross-origin redirects drop the headers", async () => {
@@ -81,12 +91,10 @@ describe("SearXNG", () => {
 		const privateRedirect = stubFetch(
 			() => new Response(null, { status: 302, headers: { location: "http://127.0.0.1:9/x" } }),
 		);
-		const exempt = makeContext(
-			privateRedirect,
-			{ searxng: { baseUrl: "https://searx.example.com" } },
-			{ exemptEndpoints: ["https://searx.example.com", "http://127.0.0.1:9"] },
-		);
+		// The redirect target is under the configured endpoint, but a redirect hop is never exempt.
+		const exempt = makeContext(privateRedirect, { searxng: { baseUrl: "http://127.0.0.1:9" } });
 		await assert.rejects(searchWithSearXNG(exempt, "q"), /Blocked internal address/);
+		assert.equal(privateRedirect.calls.length, 1);
 	});
 
 	test("is available only with a base URL; an HTTP error is reported with its status", async () => {
@@ -702,7 +710,7 @@ describe("custom providers", () => {
 		);
 	});
 
-	test("an endpoint on a private address needs to be an exempt endpoint", async () => {
+	test("an endpoint on a private address is reached only when the provider is configured", async () => {
 		const config = parseCustomSearchProviders(
 			{ local: { url: "http://10.0.0.5:9000/search", fields: { title: "t", url: "u" } } },
 			[],
@@ -712,12 +720,7 @@ describe("custom providers", () => {
 			searchWithCustomProvider(makeContext(stub), "local", config, "q"),
 			/Blocked internal address/,
 		);
-		await searchWithCustomProvider(
-			makeContext(stub, {}, { exemptEndpoints: ["http://10.0.0.5:9000"] }),
-			"local",
-			config,
-			"q",
-		);
+		await searchWithCustomProvider(makeContext(stub, { customProviders: { local: config } }), "local", config, "q");
 		assert.equal(hostOf(stub.calls[0]), "10.0.0.5");
 	});
 

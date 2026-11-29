@@ -10,6 +10,7 @@ export {
 } from "./extract.ts";
 export { extractPDFToMarkdown, isPDF, type PDFExtractResult } from "./pdf-extract.ts";
 export { parseCustomSearchProviders } from "./search/custom.ts";
+export { configuredEndpoints } from "./search/http.ts";
 export {
 	BUILTIN_SEARCH_PROVIDERS,
 	type ChainSearchOptions,

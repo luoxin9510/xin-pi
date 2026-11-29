@@ -57,7 +57,7 @@ function tempDir(): string {
 test("DuckDuckGo searches start at least the minimum gap apart", async () => {
 	const clock = fakeClock();
 	const gate = new DuckDuckGoRateLimit({ ...clock.options, minIntervalMs: 2000 });
-	const starts: any[] = [];
+	const starts: number[] = [];
 	const operation = async () => {
 		starts.push(clock.now);
 		clock.now += 500;
@@ -73,7 +73,7 @@ test("DuckDuckGo searches start at least the minimum gap apart", async () => {
 test("DuckDuckGo searches called together start one gap apart", async () => {
 	const clock = fakeClock();
 	const gate = new DuckDuckGoRateLimit({ ...clock.options, minIntervalMs: 2000 });
-	const starts: any[] = [];
+	const starts: number[] = [];
 	await Promise.all(
 		[1, 2, 3].map(() =>
 			gate.run(async () => {
@@ -87,7 +87,7 @@ test("DuckDuckGo searches called together start one gap apart", async () => {
 test("DuckDuckGo searches woken late still start a full gap after the previous start", async () => {
 	const clock = manualClock();
 	const gate = new DuckDuckGoRateLimit({ ...clock.options, minIntervalMs: 10_000, timeoutMs: 120_000 });
-	const starts: any[] = [];
+	const starts: number[] = [];
 	const runs = [1, 2, 3].map(() =>
 		gate.run(async () => {
 			starts.push(clock.now);

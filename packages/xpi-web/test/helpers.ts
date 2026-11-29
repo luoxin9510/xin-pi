@@ -26,7 +26,6 @@ export function makeConfig(overrides: Partial<WebConfig> = {}): WebConfig {
 	return {
 		cacheDir: makeTempDir(),
 		allow: [],
-		exemptEndpoints: [],
 		jinaReader: true,
 		dispatcherOptions: {},
 		search: { order: [], customProviders: {} },

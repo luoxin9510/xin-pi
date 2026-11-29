@@ -8,9 +8,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fauxAssistantMessage, fauxToolCall } from "xpi-ai";
+import { configuredEndpoints } from "xpi-web";
 import { AuthStorage } from "../src/core/auth-storage.ts";
 import type { ExtensionAPI, ToolDefinition } from "../src/core/extensions/types.ts";
-import { configureHttpDispatcher } from "../src/core/http-dispatcher.ts";
 import { DefaultResourceLoader } from "../src/core/resource-loader.ts";
 import { builtInExtensions } from "../src/extensions/index.ts";
 import { providerCredentials } from "../src/extensions/web/credentials.ts";
@@ -123,7 +123,7 @@ describe("web settings", () => {
 		expect(config.search.tavily).toEqual({ apiKey: "literal-key", baseUrl: "http://10.0.0.5:8080/api" });
 		expect(config.search.searxng).toEqual({ baseUrl: "http://127.0.0.1:8888", headers: { "X-Token": "from-env" } });
 		expect(config.allow).toEqual(["intranet.example"]);
-		expect(config.exemptEndpoints.sort()).toEqual(["http://10.0.0.5:8080", "http://127.0.0.1:8888"]);
+		expect(configuredEndpoints(config.search).sort()).toEqual(["http://10.0.0.5:8080/api", "http://127.0.0.1:8888"]);
 		expect(config.jinaReader).toBe(true);
 	});
 
@@ -135,7 +135,7 @@ describe("web settings", () => {
 		expect(notices[0]).toContain("web.brave.apiKey could not be resolved");
 	});
 
-	it("validates custom providers one by one and exempts a valid one's endpoint", () => {
+	it("validates custom providers one by one and keeps a valid one's endpoint", () => {
 		vi.stubEnv("XPI_TEST_CUSTOM_KEY", "k");
 		const { config, notices } = resolveWebSettings(
 			{
@@ -153,7 +153,7 @@ describe("web settings", () => {
 		);
 		expect(Object.keys(config.search.customProviders)).toEqual(["good"]);
 		expect(config.search.customProviders.good?.apiKey).toBe("k");
-		expect(config.exemptEndpoints).toEqual(["http://192.168.1.9"]);
+		expect(configuredEndpoints(config.search)).toEqual(["http://192.168.1.9/search"]);
 		expect(notices.join("\n")).toContain("already a built-in provider name");
 	});
 
@@ -173,7 +173,7 @@ describe("web settings", () => {
 		expect(config.search.searxng).toBeUndefined();
 		expect(config.search.customProviders).toEqual({});
 		expect(config.allow).toEqual(["a.example"]);
-		expect(config.exemptEndpoints).toEqual([]);
+		expect(configuredEndpoints(config.search)).toEqual([]);
 		expect(config.search.order).toEqual(["brave", "exa"]);
 		expect(config.jinaReader).toBe(false);
 		expect(notices).toHaveLength(1);
@@ -262,16 +262,37 @@ describe("web_read in a session", () => {
 		return { text: getMessageText(result), isError: result.isError };
 	}
 
+	async function searchThroughSession(
+		settings: object,
+		query: string,
+	): Promise<{ text: string; isError: boolean | undefined }> {
+		writeFileSync(join(sandbox, "agent", "settings.json"), JSON.stringify(settings));
+		harness = await createHarness({ initialActiveToolNames: ["web_search"], extensionFactories: [webExtension] });
+		await harness.session.bindExtensions({});
+		harness.setResponses([
+			fauxAssistantMessage(fauxToolCall("web_search", { query, provider: "searxng" }), { stopReason: "toolUse" }),
+			fauxAssistantMessage("done"),
+		]);
+		await harness.session.prompt("search it");
+		const result = getToolResult(harness, "web_search");
+		return { text: getMessageText(result), isError: result.isError };
+	}
+
 	describe("web_fetch against a local server", () => {
 		let server: Server;
 		let url: string;
 
 		beforeEach(async () => {
-			// As main() does: Node's bundled fetch does not take undici's dispatcher until undici's own fetch is installed.
-			configureHttpDispatcher();
 			const paragraph = "The quick brown fox jumps over the lazy dog while the web tools extract this article. ";
 			const html = `<!doctype html><html><head><title>Local page</title></head><body><article><h1>Local page</h1><p>${paragraph.repeat(12)}</p></article></body></html>`;
-			server = createServer((_request, response) => {
+			server = createServer((request, response) => {
+				if (request.url?.startsWith("/searx/search")) {
+					response.setHeader("content-type", "application/json");
+					response.end(
+						JSON.stringify({ results: [{ title: "Local result", url: "https://example.com/r", content: "c" }] }),
+					);
+					return;
+				}
 				response.setHeader("content-type", "text/html");
 				response.end(html);
 			});
@@ -288,6 +309,22 @@ describe("web_read in a session", () => {
 			const { text, isError } = await fetchThroughSession({ web: { fetch: { jinaReader: false } } }, url);
 			expect(isError).toBe(true);
 			expect(text).toContain("web.allow");
+		});
+
+		it("reaches a configured SearXNG endpoint by origin and path, but never fetches it or its origin as a page", async () => {
+			const address = server.address();
+			const port = typeof address === "object" && address ? address.port : 0;
+			const base = `http://127.0.0.1:${port}/searx`;
+			const settings = { web: { searxng: { baseUrl: base }, fetch: { jinaReader: false } } };
+			const searched = await searchThroughSession(settings, "local query");
+			expect(searched.isError, searched.text).toBeFalsy();
+			expect(searched.text).toContain("Local result");
+
+			for (const target of [`http://127.0.0.1:${port}/admin`, base, `${base}/search`]) {
+				const { text, isError } = await fetchThroughSession(settings, target);
+				expect(isError, target).toBe(true);
+				expect(text, target).toContain("web.allow");
+			}
 		});
 
 		it("reads it when web.allow lists the host, and stores the result for web_read", async () => {

@@ -1,11 +1,12 @@
 /**
  * Private-network guard. Ported from pi-web-access (ssrf-protection.ts) and changed as the spec says (section 7):
- * 198.18.0.0/15 is allowed, `allow` lists hosts or CIDR ranges, configured endpoints are exempt for their own origin
- * only, and the connection uses the address that was checked.
+ * 198.18.0.0/15 is allowed, `allow` lists hosts or CIDR ranges, a search provider's own configured endpoint (origin and
+ * path prefix, first request only) is exempt for that provider's calls and nothing else, and the connection uses the
+ * address that was checked.
  */
 import { lookup as dnsLookup } from "node:dns/promises";
 import net from "node:net";
-import { EnvHttpProxyAgent } from "undici";
+import { EnvHttpProxyAgent, fetch as undiciFetch } from "undici";
 import type { WebConfig } from "./config.ts";
 
 const DEFAULT_MAX_REDIRECTS = 5;
@@ -15,8 +16,35 @@ export type LookupAddress = { address: string; family: number };
 export type Lookup = (hostname: string) => Promise<LookupAddress[]>;
 type Fetch = typeof fetch;
 
+/**
+ * The `fetch` that passes the web dispatcher: undici's own, so the dispatcher works whatever installed the global
+ * `fetch`. Its types come from undici-types, a second copy of the types behind Node's global `fetch`; the one cast lives here.
+ */
+export const defaultFetch: Fetch = undiciFetch as unknown as Fetch;
+
 /** The part of `WebConfig` the network rules need. */
-export type NetworkRules = Pick<WebConfig, "allow" | "exemptEndpoints">;
+export type NetworkRules = Pick<WebConfig, "allow">;
+
+/**
+ * True when the URL is under a configured endpoint: the same origin and a path equal to, or below, the endpoint's path.
+ * `http://h/searx` covers `http://h/searx` and `http://h/searx/search`, not `http://h/admin` or `http://h/searxng`.
+ */
+export function isUnderEndpoint(url: URL, endpoints: readonly string[]): boolean {
+	return endpoints.some((endpoint) => {
+		const base = URL.parse(endpoint);
+		if (!base || base.origin !== url.origin) return false;
+		const prefix = base.pathname.replace(/\/+$/, "");
+		return url.pathname === prefix || url.pathname.startsWith(`${prefix}/`);
+	});
+}
+
+/** Host names of the endpoints, for the connect-time exemption of the endpoint dispatcher. */
+export function endpointHostnames(endpoints: readonly string[]): string[] {
+	return endpoints.flatMap((endpoint) => {
+		const url = URL.parse(endpoint);
+		return url ? [normalizeHostname(url.hostname)] : [];
+	});
+}
 
 /**
  * The `dispatcher` field of a `fetch` init. Node's `fetch` types come from undici-types, a second copy of the types of
@@ -40,6 +68,8 @@ interface AllowList {
 export interface ValidationOptions {
 	rules: NetworkRules;
 	lookup?: Lookup;
+	/** Configured endpoints of the search provider making this request; a URL under one is not checked. Never set for page fetches. */
+	exemptEndpoints?: readonly string[];
 	/** True for the target of a redirect: configured endpoints are not exempt there. */
 	redirectHop?: boolean;
 }
@@ -55,6 +85,10 @@ export interface FetchRemoteOptions {
 	rules: NetworkRules;
 	lookup?: Lookup;
 	fetch?: Fetch;
+	/** Endpoints the search providers configured; the first request, when under one, is exempt. Redirect targets never are. */
+	exemptEndpoints?: readonly string[];
+	/** Dispatcher for that first request: its connect-time check does not refuse the endpoint's own host. */
+	exemptDispatcher?: EnvHttpProxyAgent;
 	maxRedirects?: number;
 	onRedirect?: (args: RedirectRequestInitArgs) => RequestInit;
 }
@@ -98,14 +132,6 @@ function hostAllowed(hostname: string, list: AllowList): boolean {
 	return list.hosts.some((entry) => (entry.startsWith("*.") ? hostname.endsWith(entry.slice(1)) : hostname === entry));
 }
 
-function endpointOrigins(rules: NetworkRules): string[] {
-	return rules.exemptEndpoints.map((endpoint) => new URL(endpoint).origin);
-}
-
-function endpointHostnames(rules: NetworkRules): string[] {
-	return rules.exemptEndpoints.map((endpoint) => normalizeHostname(new URL(endpoint).hostname));
-}
-
 /**
  * Throws when the URL may not be fetched. Names are resolved here and the addresses checked; this is the check behind a
  * proxy (the proxy then connects on its own) and the early refusal for direct connections, whose socket uses the checked
@@ -120,7 +146,7 @@ export async function validateRemoteUrl(rawUrl: string | URL, options: Validatio
 	const hostname = normalizeHostname(url.hostname);
 	if (!hostname) throw new Error("URL must include a hostname");
 
-	if (options.redirectHop !== true && endpointOrigins(options.rules).includes(url.origin)) return url;
+	if (options.redirectHop !== true && isUnderEndpoint(url, options.exemptEndpoints ?? [])) return url;
 
 	const allow = parseAllowList(options.rules.allow);
 	if (hostAllowed(hostname, allow)) return url;
@@ -155,14 +181,19 @@ export async function fetchRemoteUrl(
 	init: RequestInit,
 	options: FetchRemoteOptions,
 ): Promise<Response> {
-	const fetchImpl = options.fetch ?? fetch;
+	const fetchImpl = options.fetch ?? defaultFetch;
 	const maxRedirects = options.maxRedirects ?? DEFAULT_MAX_REDIRECTS;
 	const validation = { rules: options.rules, ...(options.lookup ? { lookup: options.lookup } : {}) };
-	let current = await validateRemoteUrl(url, validation);
+	let current = await validateRemoteUrl(url, { ...validation, exemptEndpoints: options.exemptEndpoints ?? [] });
+	const exempt = isUnderEndpoint(current, options.exemptEndpoints ?? []);
 	let requestInit = init;
 
 	for (let redirects = 0; redirects <= maxRedirects; redirects++) {
-		const response = await fetchImpl(current, { ...requestInit, redirect: "manual" });
+		const hopInit =
+			redirects === 0 && exempt && options.exemptDispatcher
+				? { ...requestInit, ...dispatcherInit(options.exemptDispatcher) }
+				: requestInit;
+		const response = await fetchImpl(current, { ...hopInit, redirect: "manual" });
 		if (!REDIRECT_STATUSES.has(response.status)) return response;
 
 		const location = response.headers.get("location");
@@ -226,21 +257,35 @@ function isBlockedIPv4(address: string): boolean {
 	);
 }
 
+function embeddedIPv4(high: number, low: number): string {
+	return [high >> 8, high & 0xff, low >> 8, low & 0xff].join(".");
+}
+
+/**
+ * Private, reserved and transition ranges. Forms that embed an IPv4 address (mapped `::ffff:a.b.c.d`, translated
+ * `::ffff:0:a.b.c.d`, compatible `::a.b.c.d`, NAT64 `64:ff9b::/96`, 6to4 `2002::/16`) are judged by the IPv4 rules, so a
+ * public embedded address stays reachable. The rest of `64:ff9b::/32`, which includes the local-use NAT64 range
+ * `64:ff9b:1::/48` (the IPv4 address sits at a varying position), is refused whole.
+ */
 function isBlockedIPv6(address: string): boolean {
 	const groups = parseIPv6(address);
 	if (!groups) return true;
 
-	const first = groups[0];
-	if (groups.every((group) => group === 0)) return true;
-	if (groups.slice(0, 7).every((group) => group === 0) && groups[7] === 1) return true;
+	const [first, second] = groups;
+	const zeros = (from: number, to: number) => groups.slice(from, to).every((group) => group === 0);
+	const embedded = () => isBlockedIPv4(embeddedIPv4(groups[6], groups[7]));
+	if (zeros(0, 8)) return true;
+	if (zeros(0, 7) && groups[7] === 1) return true;
 	if ((first & 0xfe00) === 0xfc00) return true;
 	if ((first & 0xffc0) === 0xfe80) return true;
+	// Site-local: deprecated, but still routed on some networks.
+	if ((first & 0xffc0) === 0xfec0) return true;
 
-	const isMappedIPv4 = groups.slice(0, 5).every((group) => group === 0) && groups[5] === 0xffff;
-	if (isMappedIPv4) {
-		const ipv4 = [groups[6] >> 8, groups[6] & 0xff, groups[7] >> 8, groups[7] & 0xff].join(".");
-		return isBlockedIPv4(ipv4);
-	}
+	if (first === 0x64 && second === 0xff9b) return !zeros(2, 6) || embedded();
+	if (first === 0x2002) return isBlockedIPv4(embeddedIPv4(groups[1], groups[2]));
+	if (zeros(0, 5) && groups[5] === 0xffff) return embedded();
+	if (zeros(0, 4) && groups[4] === 0xffff && groups[5] === 0) return embedded();
+	if (zeros(0, 6)) return embedded();
 
 	return false;
 }
@@ -358,22 +403,19 @@ export interface CheckedLookupOptions {
 	rules: NetworkRules;
 	/** Name resolution; tests replace it. */
 	resolve?: Lookup;
-	/** Host names that are connected to without a check: the proxy's own address. */
+	/** Host names that are connected to without a check: the proxy's own address, and a search provider's endpoint host. */
 	uncheckedHosts?: Iterable<string>;
 }
 
 /**
  * A `connect.lookup` for undici: resolves the name once, checks every address, and hands the checked addresses to the
  * socket, so the connection cannot reach an address the check did not see (DNS rebinding).
- * Configured endpoints and `web.allow` hosts are connected to without the address check; the URL check in
- * `validateRemoteUrl` already refused them as redirect targets.
+ * `web.allow` hosts and `uncheckedHosts` are connected to without the address check.
  */
 export function createCheckedLookup(options: CheckedLookupOptions): net.LookupFunction {
 	const resolve = options.resolve ?? defaultLookup;
 	const allow = parseAllowList(options.rules.allow);
-	const exempt = new Set(
-		[...endpointHostnames(options.rules), ...(options.uncheckedHosts ?? [])].map(normalizeHostname),
-	);
+	const exempt = new Set([...(options.uncheckedHosts ?? [])].map(normalizeHostname));
 	return (hostname, lookupOptions, callback) => {
 		const name = normalizeHostname(hostname);
 		resolve(hostname)
@@ -419,16 +461,22 @@ function proxyHostnames(options: EnvHttpProxyAgent.Options): string[] {
 /**
  * The HTTP dispatcher for web requests: `EnvHttpProxyAgent` with the options of xpi's global dispatcher (so `httpProxy`,
  * `HTTP(S)_PROXY` and `NO_PROXY` still apply) plus a checked `connect.lookup`. The lookup covers direct connections,
- * `NO_PROXY` hosts included, and never the proxy's own address.
+ * `NO_PROXY` hosts included, and never the proxy's own address. `exemptEndpoints` is for the dispatcher of search
+ * provider requests only: it connects to the hosts of the configured endpoints without the address check. The page
+ * fetches use a dispatcher built without it.
  */
-export function createWebDispatcher(config: WebConfig, resolve?: Lookup): EnvHttpProxyAgent {
+export function createWebDispatcher(
+	config: WebConfig,
+	resolve?: Lookup,
+	exemptEndpoints: readonly string[] = [],
+): EnvHttpProxyAgent {
 	const connect = config.dispatcherOptions.connect;
 	if (typeof connect === "function") {
 		throw new Error("The HTTP dispatcher options must give connect as an options object to add the address check");
 	}
 	const lookup = createCheckedLookup({
 		rules: config,
-		uncheckedHosts: proxyHostnames(config.dispatcherOptions),
+		uncheckedHosts: [...proxyHostnames(config.dispatcherOptions), ...endpointHostnames(exemptEndpoints)],
 		...(resolve ? { resolve } : {}),
 	});
 	return new EnvHttpProxyAgent({ ...config.dispatcherOptions, connect: { ...connect, lookup } });

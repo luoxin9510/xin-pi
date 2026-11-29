@@ -47,7 +47,7 @@ export interface ExtractOptions {
 	dispatcher?: EnvHttpProxyAgent;
 	/** Custom DNS resolver used for the network rules. A test seam. */
 	lookup?: Lookup;
-	/** Replacement for the global `fetch`. A test seam. */
+	/** Replacement for undici's `fetch`. A test seam. */
 	fetch?: typeof fetch;
 }
 
@@ -59,7 +59,7 @@ function isAbortError(err: unknown): boolean {
 	return errorMessage(err).toLowerCase().includes("abort");
 }
 
-function isNetworkRuleError(message: string): boolean {
+function isNetworkRuleMessage(message: string): boolean {
 	return (
 		message.startsWith("Blocked internal ") ||
 		message.startsWith("Too many redirects fetching ") ||
@@ -71,7 +71,20 @@ function isNetworkRuleError(message: string): boolean {
 }
 
 function isNonRecoverable(error: string | null): boolean {
-	return !!error && (NON_RECOVERABLE_ERRORS.some((prefix) => error.startsWith(prefix)) || isNetworkRuleError(error));
+	return !!error && (NON_RECOVERABLE_ERRORS.some((prefix) => error.startsWith(prefix)) || isNetworkRuleMessage(error));
+}
+
+/**
+ * The message to report for a failed fetch. When the connect-time address check refuses an address, undici throws
+ * `TypeError("fetch failed")` and the refusal is in the `cause` chain; the refusal is reported, so the failure counts
+ * as a network rule and the URL is not sent to Jina Reader.
+ */
+function fetchFailureMessage(err: unknown): string {
+	for (let current: unknown = err, depth = 0; current instanceof Error && depth < 5; depth++) {
+		if (isNetworkRuleMessage(current.message)) return current.message;
+		current = current.cause;
+	}
+	return errorMessage(err);
 }
 
 function abortedResult(url: string): ExtractedContent {
@@ -136,14 +149,18 @@ async function extractWithJinaReader(
 	signal: AbortSignal | undefined,
 	options: ExtractOptions,
 ): Promise<ExtractedContent | null> {
-	const fetchImpl = options.fetch ?? fetch;
 	const init: RequestInit = {
 		headers: { Accept: "text/markdown", "X-No-Cache": "true" },
 		signal: AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(signal ? [signal] : [])]),
 		...dispatcherInit(options.dispatcher),
 	};
 	try {
-		const res = await fetchImpl(JINA_READER_BASE + url, init);
+		// Through the network rules like every request: a redirect from the reader to a private address is refused.
+		const res = await fetchRemoteUrl(JINA_READER_BASE + url, init, {
+			rules: options.config,
+			...(options.fetch ? { fetch: options.fetch } : {}),
+			...(options.lookup ? { lookup: options.lookup } : {}),
+		});
 		if (!res.ok) return null;
 
 		const content = await res.text();
@@ -371,7 +388,7 @@ async function extractViaHttp(
 	try {
 		result = await readViaHttp(url, timeoutMs, signal, options, preferMarkdown, controller, startedAt);
 	} catch (err) {
-		result = { url, title: "", content: "", error: errorMessage(err) };
+		result = { url, title: "", content: "", error: fetchFailureMessage(err) };
 	} finally {
 		clearTimeout(timeoutId);
 		signal?.removeEventListener("abort", onAbort);

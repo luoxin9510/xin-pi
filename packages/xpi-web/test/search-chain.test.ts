@@ -233,12 +233,15 @@ describe("fallback", () => {
 		assert.match(lines[9], /DuckDuckGo search error 500: ddg down/);
 	});
 
-	test("a blocked configured endpoint fails that provider, not the search", async () => {
-		const stub = byHost({ "mcp.exa.ai": () => exaMcpReply(EXA_TEXT) });
+	test("a failing configured private endpoint fails that provider, not the search", async () => {
+		const stub = byHost({
+			"192.168.1.10": () => new Response("down", { status: 503 }),
+			"mcp.exa.ai": () => exaMcpReply(EXA_TEXT),
+		});
 		const ctx = makeContext(stub, { searxng: { baseUrl: "http://192.168.1.10:8080" } });
 		const result = await searchWithProviders(ctx, "q");
 		assert.equal(result.provider, "exa");
-		assert.deepEqual(hosts(stub.calls), ["mcp.exa.ai"]);
+		assert.deepEqual(hosts(stub.calls), ["192.168.1.10", "mcp.exa.ai"]);
 	});
 
 	test("a cancelled search throws instead of falling back", async () => {
