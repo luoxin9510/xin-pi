@@ -313,7 +313,9 @@ npm is not published by either step or by CI. The owner publishes by hand (2FA),
 `prepublishOnly` (`scripts/refuse-folder-publish.mjs`): that folder is not the package npm users get.
 
 The other workflows are `ci.yml` and `npm-audit.yml` (scheduled audit). `ci.yml` runs, in parallel on every PR and
-push to `main`: `build-check` (build and `npm run check`), `test` (three suites), `mcp-conformance`, and `bun-binary`.
+push to `main`: `build-check` (build and `npm run check`), `test` (four parallel jobs: `coding-agent-node` runs
+`test:subagent` and `test:upstream`, `coding-agent-vitest` runs `vitest --run`, together what `npm run test` of the
+package runs; then `roost` and `other`), `mcp-conformance`, and `bun-binary`.
 `bun-binary` follows the release path for `linux-x64` only (model data, source archive, `scripts/build-binaries.sh` from
 the extracted archive, then `--help`, `--version` and `scripts/smoke-test-codemode-binary.mjs`), so a change that
 breaks `bun build --compile` fails the PR instead of the release. Keep it in step with the `build` and `smoke-test`
@@ -641,7 +643,7 @@ Run `npm run test:roost` in `packages/xpi-roost` (about a minute); CI runs it in
 `builtin:roost` are in `packages/xpi-coding-agent/test/roost-*.test.ts` (vitest, no model: a fake xpi and a fake
 daemon socket); the one that starts a real daemon and a session (`roost-session.test.ts`, `xpi --bg under a real
 daemon`) needs xpi-roost's `dist` and a built node-pty: it is skipped without them, except under `CI`, where it fails
-instead (the `test (coding-agent)` job runs `npm rebuild node-pty` for it). `npm run release:local`
+instead (the `test (coding-agent-vitest)` job runs `npm rebuild node-pty` for it). `npm run release:local`
 also runs a roost smoke on the packed install (`smokeTestRoost` in `scripts/coding-agent-smoke.mjs`, skipped on
 Windows, `npm rebuild node-pty` first on Linux): `xpi roost ls` starts the daemon, `daemon status` reports node-pty, a
 shell-command session runs in a PTY host and its screen is read with `logs`, a manual schedule is added, listed,
