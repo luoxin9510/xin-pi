@@ -27,7 +27,7 @@ Run repository commands from the repo root (two directories above this skill), u
    /tmp/xpi-local-release/node/xpi -p "Say exactly: ok"
    ```
    It also imports the SDK from the isolated npm install. Only the Node build is tested locally; `--bun` adds the
-   standalone Bun binary and a Bun install (needs `bun` on PATH), which the release workflow builds anyway. For real prompts, use a temporary `XPI_CODING_AGENT_DIR` holding a copy of `auth.json`, never the real `~/.pi/agent`. Load [interactive-testing.md](interactive-testing.md) for the tmux workflow if the interactive mode needs a check.
+   standalone Bun binary and a Bun install (needs `bun` on PATH), which CI's `bun-binary` job (linux-x64, every PR and push to main) and the release workflow (every platform) build anyway. For real prompts, use a temporary `XPI_CODING_AGENT_DIR` holding a copy of `auth.json`, never the real `~/.pi/agent`. Load [interactive-testing.md](interactive-testing.md) for the tmux workflow if the interactive mode needs a check.
 
 2. **Open the release PR** from an up-to-date main with a clean tree:
    ```bash

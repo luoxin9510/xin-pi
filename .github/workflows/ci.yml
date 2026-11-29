@@ -165,6 +165,9 @@ jobs:
             --platform linux-x64 \
             --offline-model-data \
             --out "${RUNNER_TEMP}/binaries"
+          # As in the release, the smoke test runs without the build tree: a binary that reads a path of the build
+          # machine at runtime must fail here, not only on the release's clean runners.
+          rm -rf "${build_root}"
 
       - name: Smoke-test the binary
         run: |
