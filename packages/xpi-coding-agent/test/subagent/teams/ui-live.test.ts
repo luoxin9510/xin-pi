@@ -6,16 +6,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { registry } from "../../../src/extensions/subagent/registry.ts";
 import { teams } from "../../../src/extensions/subagent/team.ts";
-import { ev, loadTool, sandbox } from "../helpers.ts";
+import { ev, loadTool, sandbox, until } from "../helpers.ts";
 import { cleanupLater, cleanupNow } from "./team-helpers.ts";
-
-const until = async (what: string, pred: () => boolean, ms = 30_000) => {
-	const t0 = Date.now();
-	while (!pred()) {
-		if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`);
-		await new Promise((r) => setTimeout(r, 20));
-	}
-};
 
 let n = 0;
 async function setup() {

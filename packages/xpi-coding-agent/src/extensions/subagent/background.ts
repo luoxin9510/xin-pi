@@ -563,6 +563,10 @@ class ScriptRegistry {
 		// Paused when its code ended: a call left running does not start either.
 		if (script?.group?.pausedAtEnd) return Promise.reject(new Error(PAUSED_AT_END));
 		if (!script?.paused) return Promise.resolve();
+		// Defence in depth: a stop releases only the calls already waiting, and an abort that already happened fires no
+		// listener. Do not rely on the script ending after the stop (which releases late waiters) to reject this one.
+		if (script.stopRequested) return Promise.reject(new Error(`script ${script.id} is being stopped`));
+		if (signal?.aborted) return Promise.reject(new Error("aborted"));
 		return new Promise<void>((resolve, reject) => {
 			const onAbort = () => reject(new Error("aborted"));
 			signal?.addEventListener("abort", onAbort, { once: true });

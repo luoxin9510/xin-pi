@@ -8,17 +8,10 @@ import { test } from "node:test";
 import { scripts } from "../../../src/extensions/subagent/background.ts";
 import { registry } from "../../../src/extensions/subagent/registry.ts";
 import { teams } from "../../../src/extensions/subagent/team.ts";
-import { agentFile, codemodeStandIn, ev, flag, loadTool, sandbox } from "../helpers.ts";
+import { agentFile, codemodeStandIn, ev, flag, loadTool, sandbox, until } from "../helpers.ts";
 import { cleanupLater, cleanupNow } from "./team-helpers.ts";
 
 const ok = (text = "done") => [ev.session(), ev.assistant(text), ev.turnEnd(), ev.settled()];
-const until = async (what: string, pred: () => boolean, ms = 30_000) => {
-	const t0 = Date.now();
-	while (!pred()) {
-		if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`);
-		await new Promise((r) => setTimeout(r, 20));
-	}
-};
 // What the latest child recorded, once it has its prompt (the file is written as the child starts and grows).
 async function recorded(x: { s: ReturnType<typeof sandbox> }) {
 	let last: ReturnType<typeof x.s.record> | undefined;
