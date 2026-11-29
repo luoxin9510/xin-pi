@@ -8,16 +8,9 @@ import { registry } from "../../../src/extensions/subagent/registry.ts";
 import { teams } from "../../../src/extensions/subagent/team.ts";
 import { registerTeamTools } from "../../../src/extensions/subagent/team-send.ts";
 import { LEAD_PROMPT, teammatePrompt } from "../../../src/extensions/subagent/team-text.ts";
-import { ev, loadTool, sandbox } from "../helpers.ts";
+import { ev, loadTool, sandbox, until } from "../helpers.ts";
 import { cleanupLater } from "./team-helpers.ts";
 
-const until = async (what: string, pred: () => boolean, ms = 30_000) => {
-	const t0 = Date.now();
-	while (!pred()) {
-		if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`);
-		await new Promise((r) => setTimeout(r, 20));
-	}
-};
 const ok = (text = "done") => [ev.session(), ev.assistant(text), ev.turnEnd(), ev.settled()];
 const TOOLS = ["TaskCreate", "TaskGet", "TaskList", "TaskUpdate"];
 

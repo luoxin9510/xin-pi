@@ -10,17 +10,10 @@ import { registry } from "../../../src/extensions/subagent/registry.ts";
 import { teams } from "../../../src/extensions/subagent/team.ts";
 import { type InboxEntry, inboxFile, peekEntries } from "../../../src/extensions/subagent/team-files.ts";
 import { registerTeamTools } from "../../../src/extensions/subagent/team-send.ts";
-import { ev, loadTool, sandbox } from "../helpers.ts";
+import { ev, loadTool, sandbox, until } from "../helpers.ts";
 import { cleanupLater, cleanupNow } from "./team-helpers.ts";
 
 const ok = (text = "done") => [ev.session(), ev.assistant(text), ev.turnEnd(), ev.settled()];
-const until = async (what: string, pred: () => boolean, ms = 30_000) => {
-	const t0 = Date.now();
-	while (!pred()) {
-		if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`);
-		await new Promise((r) => setTimeout(r, 20));
-	}
-};
 
 // --- the teammate's tool, with a config.json the lead wrote
 

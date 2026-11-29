@@ -58,13 +58,25 @@ test("stop while paused: the waiting call ends, the script is stopped; pausing a
 	scripts.togglePause(script.id);
 	// The first agent has ended (its record is no longer running); the second call is held by the pause.
 	await until("the first agent's end", () => registry.get(script.agents[0] ?? "")?.status === "completed");
-	await new Promise((r) => setTimeout(r, 100)); // the next call reaches the pause gate
 	assert.equal(await scripts.stop(script.id), true);
 	await until("the stopped message", () => w.delivered.length === 1);
 	assert.match(w.delivered[0]!, /stopped\./);
 	assert.equal(starts(), 1);
 	assert.equal(script.paused, false);
 	assert.equal(scripts.togglePause(script.id), undefined, "an ended script cannot be paused");
+});
+
+test("stop while paused and the first agent is still running: a call reaching the gate after the stop is refused", async () => {
+	const { w, starts } = await setup("pause-5");
+	await w.run("p5", three as any);
+	const script = scripts.list("pause-5")[0]!;
+	await until("the first agent", () => starts() === 1);
+	scripts.togglePause(script.id);
+	// Stopped at once: the first agent ends "stopped by user", then the script's next call reaches the gate, after the stop.
+	assert.equal(await scripts.stop(script.id), true);
+	await until("the stopped message", () => w.delivered.length === 1);
+	assert.match(w.delivered[0]!, /stopped\./);
+	assert.equal(starts(), 1);
 });
 
 test("a script that is not paused is not held; a call outside a script is not either", async () => {
