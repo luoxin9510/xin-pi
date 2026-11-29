@@ -11,7 +11,7 @@ relative to the repo root; `coding-agent/` stands for `packages/xpi-coding-agent
   stays the shared `~/.pi/agent` (and `.pi/` in projects); override the agent dir with `XPI_CODING_AGENT_DIR` and the
   session dir with `XPI_CODING_AGENT_SESSION_DIR`.
 - Packages are unscoped `xpi-*`, directory name equal to package name: `xpi-ai`, `xpi-agent-core`, `xpi-tui`,
-  `xpi-coding-agent`, `xpi-codemode`, `xpi-mcp`, `xpi-schema`, `xpi-telemetry`, `xpi-evals`, `xpi-roost`, `xpi-shadow-git`, `xpi-relay`, `xpi-graph`, `xpi-web`. All share one
+  `xpi-coding-agent`, `xpi-codemode`, `xpi-mcp`, `xpi-schema`, `xpi-telemetry`, `xpi-evals`, `xpi-roost`, `xpi-relay`, `xpi-graph`, `xpi-web`. All share one
   version. Only `xpi-coding-agent` (the CLI, a self-contained bundle) is published to npm; see [Releasing](#releasing).
 - `xpi-roost` (private) is pi-roost's daemon, PTY host and library, ported for background sessions (specs:
   `.scratch/xpi-roost/01-roost-core.md`, and `02-schedules.md` for schedules and the login service). It imports nothing
@@ -54,16 +54,6 @@ relative to the repo root; `coding-agent/` stands for `packages/xpi-coding-agent
   `packages/xpi-relay/README.md`). It builds after `xpi-ai` and `xpi-agent-core`, whose types it reads. The state
   diagram and the transition table in `relay.md` are generated from its rows (`npm run generate:relay-docs` in the
   coding agent; a test fails when they are stale).
-- `xpi-shadow-git` is a private git history over a workspace that a non-git VCS owns (spec:
-  `.scratch/shadow-git/01-shadow-git.md`; user docs: [shadow-git.md](../packages/xpi-coding-agent/docs/shadow-git.md)).
-  `xpi sg <subcommand>` is dispatched in `coding-agent/src/main.ts` next to `xpi roost`, through
-  `src/extensions/shadow-git/cli.lazy.ts`. The package has no npm dependencies; its two shell adapters
-  (`adapters/`) are copied to `dist/shadow-git-adapters/` by `copy-assets` (`getShadowGitAdaptersDir` in `config.ts`).
-  Sandboxes (`xpi sg sbx`, the path policy, the `namespace` and `policy` backends) and the xpi integration
-  (`builtin:shadow-git`, below) are built. Porting: [the detailed guide](../packages/xpi-coding-agent/docs/porting.md#shadow-git-the-detailed-guide).
-  Tests: the package's vitest suite (the namespace tests need Linux user namespaces), `test/subagent/shadow-git/*.test.ts`
-  (offline; `namespace.test.ts` runs the namespace backend end to end where it works), and by hand on Haiku
-  `test/subagent/real/24-shadow-git.test.ts` (part of `test:subagent:real`).
 - App-config environment variables carry the prefix `XPI_` instead of `PI_` (`XPI_OFFLINE`, `XPI_CODING_AGENT_DIR`,
   `XPI_PACKAGE_DIR`, `XPI_SKIP_VERSION_CHECK`, ...). The list of renamed names is `ENV_VARS` in `scripts/xpi-rename.mjs`.
   CI secrets, build constants and release tooling variables keep their names.
@@ -104,19 +94,6 @@ relative to the repo root; `coding-agent/` stands for `packages/xpi-coding-agent
     `AgentLoopConfig.resolveUndeclaredTool` (a direct call of a tool only scripts can reach runs as a nested call, with a
     note). User docs: [relay.md](../packages/xpi-coding-agent/docs/relay.md).
   - `upstream` (`src/extensions/upstream/`, off with `-builtin:upstream`): `/upstream`, see below.
-  - `shadow-git` (`src/extensions/shadow-git/`, off with `-builtin:shadow-git`): acts only when the session's cwd (read at each
-    `session_start`, so `/resume` into or out of a workspace works) is in a registered shadow-git workspace (the primary),
-    or `XPI_SG_SANDBOX` is set (a sandbox). Primary: sets `GIT_DIR` and
-    `GIT_WORK_TREE` in `process.env` (restored when the session leaves), writes the live-session entry (`<name>.sessions/<pid>`, removed at shutdown and exit),
-    blocks every tool call while an import is stopped, `/sg import|export|merge|status|sbx ls` (the core in process,
-    `runSg`), the `bash` block list (`guard.ts`) and the prompt section. Sandbox: the path check of `read`, `write`, `edit`,
-    `grep`, `find` and `ls` by `sandboxPolicy()` (`policy-check.ts`), the same block list, a prompt section. The subagent
-    code reaches it through `worktree.ts`: `WorktreeRef.kind: "shadow-git"` (`subagent/sandbox-worktree.ts`) is the
-    sandbox `sub-<agentId>` (`team-<name>` for a teammate) in place of a git worktree; the exchange sets `spec.launch`,
-    which `runner.ts` calls to start the child through the backend (`prepareLaunch` in xpi-shadow-git); no core change.
-    User docs: [shadow-git.md](../packages/xpi-coding-agent/docs/shadow-git.md#agents-in-xpi),
-    [subagent.md](../packages/xpi-coding-agent/docs/subagent.md#in-a-shadow-git-workspace). Tests:
-    `test/subagent/shadow-git/*.test.ts` (offline, in `npm run test:subagent`).
   - `commit` (`src/extensions/commit/`, off with `-builtin:commit`): `/commit [hint] [--yes]`. It builds a prompt from
     the staged diff (`context.ts`: lockfiles stat-only, diff capped at 60k characters, the commit section of
     `AGENTS.md`/`CLAUDE.md`, the last 20 subjects), asks `ctx.complete` for `{ type, scope?, summary, body? }` with the
@@ -617,7 +594,7 @@ files, the child's session file), never on model wording, and never start a test
 | script | what | needs |
 |---|---|---|
 | `npm test` | `test:subagent`, `test:upstream`, then the vitest suite. Root `npm test` and `./test.sh` run it | the vitest part skips what needs keys |
-| `npm run test:subagent` | offline `node:test`: `faults` (scripted fake child), `panel`, `worktree`, `memory`, `teams` (agent teams), `shadow-git` (the extension, sandboxed sessions, isolation and teammates in sandboxes) | `npm ci` and `npm run build` once (the `node:test` suites import the workspace packages, `xpi-shadow-git` included, from `dist/`, as CI does); no auth, no network, git identity set inside the tests |
+| `npm run test:subagent` | offline `node:test`: `faults` (scripted fake child), `panel`, `worktree`, `memory`, `teams` (agent teams) | `npm ci` and `npm run build` once (the `node:test` suites import the workspace packages from `dist/`, as CI does); no auth, no network, git identity set inside the tests |
 | `npm run test:upstream` | offline `node:test` for `/upstream`: temp git repos with a fake `upstream` remote, a stubbed fetch, a fake pi API, a temp agent dir | nothing |
 | `npm run test:subagent:real` | `real/*`: the extension in-process, children are the built xpi on real haiku | `npm run build`, auth |
 | `npm run test:subagent:parent` | `parent/*`: a real `xpi --mode rpc` parent, background scripts, `/subagents stop` | `npm run build`, auth |

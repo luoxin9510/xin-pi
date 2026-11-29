@@ -45,11 +45,6 @@ to npm), environment variables are `XPI_*`, and these built-in extensions are ad
   shell check passes) instead of sleeping or polling; it gets a note and goes on when the wait ends, and a closed
   session finds the wait again when it is reopened.
 
-- `xpi sg`: a private git history over a workspace that another version control system owns, with `import` and `export`
-  as the sync point and a small adapter script for the host VCS. The built-in `shadow-git` extension gives sessions in
-  such a workspace git with no setup, `/sg`, guards for agents, and sandboxes for subagents and teammates
-  (`isolation: "worktree"`). See [docs/shadow-git.md](packages/xpi-coding-agent/docs/shadow-git.md).
-
 xin-pi does not merge upstream; changes are ported by hand. The full list is in [docs/xin-pi.md](docs/xin-pi.md).
 
 ## Getting started
@@ -103,7 +98,6 @@ published to npm (it bundles the others).
 | **[xpi-mcp](packages/xpi-mcp)** | Standalone Model Context Protocol client |
 | **[xpi-schema](packages/xpi-schema)** | JSON Schema validation without eval (drafts 2020-12 and 7) |
 | **[xpi-evals](packages/xpi-evals)** | Real-model evals (private, not published) |
-| **[xpi-shadow-git](packages/xpi-shadow-git)** | A private git history over a workspace owned by another version control system, with `import` and `export` as the sync point (`xpi sg`; see [shadow-git](packages/xpi-coding-agent/docs/shadow-git.md)) |
 | **[xpi-relay](packages/xpi-relay)** | Relay: a lead model plans and reviews, a worker model builds, in one session; the control flow, records and host interface (private, ships inside `xpi-coding-agent`; see [relay](packages/xpi-coding-agent/docs/relay.md)) |
 | **[xpi-graph](packages/xpi-graph)** | Flow control by a graph: nodes and hard edges in one session; the file format, the checks at load, the state read from the session and the report of a run (private, ships inside `xpi-coding-agent`; see [graph](packages/xpi-coding-agent/docs/graph.md)) |
 | **[xpi-web](packages/xpi-web)** | Web search and page fetch for xpi: the provider chain, page and PDF extraction, the private-network guard and the result store; forked from pi-web-access (private, ships inside `xpi-coding-agent`; see [web](packages/xpi-coding-agent/docs/web.md)) |

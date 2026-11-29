@@ -4,10 +4,9 @@ This page is a menu for taking xpi's features into another agent harness, read l
 components you want, follow each one's dependencies, and port only that set. Two levels, as in a kernel:
 
 - A **unit** is what you copy. Its files import each other, so a unit comes whole: you cannot copy half of it and build.
-  There are ten: [codemode](#codemode), [subagents](#subagents) (which needs codemode), [relay](#relay) (the `xpi-relay` package),
+  There are nine: [codemode](#codemode), [subagents](#subagents) (which needs codemode), [relay](#relay) (the `xpi-relay` package),
   [graph](#graph) (the `xpi-graph` package; it needs codemode),
-  [roost](#roost) (the `xpi-roost` package), the [roost adapter](#roost-adapter) (which needs roost) and
-  [shadow-git](#shadow-git) (the `xpi-shadow-git` package; its isolation option needs subagents) and
+  [roost](#roost) (the `xpi-roost` package), the [roost adapter](#roost-adapter) (which needs roost),
   [checks](#checks), [protect](#protect) and [web](#web) (the `xpi-web` package).
 - An **option** is a feature inside a unit. It comes with the unit's files; you turn it off by a setting, or by removing
   the line that wires it in (named in each option), not by leaving files out.
@@ -42,7 +41,6 @@ graph TD
   graph[unit: graph]
   roost[unit: roost]
   adapter[unit: roost adapter]
-  shadowgit[unit: shadow-git]
   checks[unit: checks]
   protect[unit: protect]
   web[unit: web]
@@ -50,10 +48,8 @@ graph TD
   relay -. hand tools, soft .-> codemode
   graph --> codemode
   adapter --> roost
-  shadowgit -. isolation option .-> subagents
   subagents -. options .- o1[Agent tool, names and SendMessage, background, panel and screens, workflows, fork]
   roost -. options .- o2[schedules, login service, hub]
-  shadowgit -. options .- o4[local-only paths, scope, --gitfile, xpi integration, isolation]
   checks -. options .- o5[commands, timeouts, error cap, subagents]
   protect -. options .- o6[pattern lists, /protect]
   web -. options .- o7[search providers, Jina Reader fallback, allow list, custom providers]
@@ -68,7 +64,6 @@ graph TD
 | [relay](#relay) | relay, codemode | virtual models (`core/virtual-models.ts`), the `agent_before_settle` boundary with compaction drafts, `context_with_system`, and four core changes for codemode-only tools (unlisted tools, a nested `terminate`, repair of a direct call, the hand-off signal) | `-builtin:relay`; with codemode off its tools fall back to direct tools |
 | [graph](#graph) | graph, codemode | virtual models (`core/virtual-models.ts`), tools that only a codemode script reaches (`exposure: "deferred"`, unlisted) with a nested `terminate`, the `agent_before_settle` boundary with `custom` and `custom_message` drafts, `before_agent_start` with a message, `context_with_system`, `session_compact`, `model_select` with its source, tool effects and `{ block, reason }` on `tool_call`, `ui.select` | `-builtin:graph`; it does nothing until `/graph start` |
 | [roost core](#roost-core) | roost | node-pty, unix sockets, detached child processes, a CLI that starts a session from argv with a session file | [schedules](#schedules) (no `scheduleLaunch`), [login service](#login-service) (remove its `cmdDaemon` branch); the hub is a separate entry point, unused unless wired |
-| [shadow-git](#shadow-git) | shadow-git | Node and git 2.20 or newer; a `sh` for the shipped adapters | `--gitfile`, local-only paths and the scope are settings; the xpi integration (the extension, [isolation](#shadow-git-isolation)) by leaving its wiring out |
 | [waits](#waits) | wait, codemode | the two core hooks of the entry (`ctx.runTool`, `continue_request`) and `blocked` on a tool call's outcome; a nested `terminate`; the `agent_before_settle` boundary with `custom` drafts; `input`, `session_start`, `agent_settled`, `pi.sendMessage` with `triggerTurn`, `pi.registerCommand` | `-builtin:wait` |
 | [checks](#checks) | checks | tool effects on `tool_call`, the `turn_end` boundary with `custom_message` drafts and its `terminated` field (core change, see the entry), `registerMessageRenderer`, `ctx.signal`, `ui.setStatus` | nothing to turn off but the `checks.commands` setting |
 | [protect](#protect) | protect | tool effects and `input` on `tool_call` with `{ block, reason }`, `pi.getSettings()`, `pi.registerCommand`, `ctx.ui.notify`; a settings layer merge that concatenates the two `protect` lists (core change, see the entry) | the two `protect` lists emptied, or the wiring line left out |
@@ -630,119 +625,6 @@ command line (`src/cli.ts`) and their library (`src/lib/`), plus the hub (`src/h
   in coding-agent.
 - **Linux / macOS**: as roost core.
 - **Guide**: [Porting roost](../../xpi-roost/docs/porting.md), step 6.
-
-## shadow-git
-
-The `packages/xpi-shadow-git` package, one unit: the library and command line (`src/`) and the two adapters
-(`adapters/`). It imports nothing of xpi and has no npm dependencies. It has the core (init, import with resume and
-abort, export, status, env, list, merge, the lock, the live-session check and git pass-through), sandboxes (`sbx
-create|run|ls|rm`, the path policy, the `namespace` and `policy` backends) and `prepareLaunch`, which gives a caller the
-command that starts a program in a sandbox. The xpi integration is the extension `builtin:shadow-git` plus a second kind
-of worktree in the subagent extension; both are options of the unit.
-
-- **Gives**: a private git history over a workspace that another version control system owns, with `import` and
-  `export` as the sync point and an adapter for the host VCS; in xpi, git in that workspace with no setup, `/sg`, guards
-  for agents, and agents (subagents and teammates) that work in sandboxes. See [shadow-git](shadow-git.md).
-- **Depends on**: no other unit and nothing of the host agent for the core. Host capabilities: Node, spawning `git`
-  (2.20 or newer) and a POSIX `sh` for the adapters. For the `namespace` sandbox backend: Linux, `unshare`, `mount`,
-  `findmnt` (util-linux) and unprivileged user namespaces; without them the `policy` backend is used. A caller
-  supplies the working directory, the store and where the shipped adapters are (`runSg` options `defaultStore` and
-  `builtinAdaptersDir`). The extension needs the host's extension API (`tool_call` and `before_agent_start` hooks, slash
-  commands, `session_start` and `session_shutdown`). [Isolation](#shadow-git-isolation) also needs the
-  [subagents](#subagents) unit.
-- **Copy (one unit)**: `packages/xpi-shadow-git/` (`src/`, `adapters/`). The coding agent wires it in with
-  `src/extensions/shadow-git/cli.lazy.ts` and `cli.ts` (the `xpi sg` dispatch in `src/main.ts`), and `getShadowGitAdaptersDir`
-  in `src/config.ts` plus the `copy-assets` lines of its `package.json` that copy the adapters next to the build.
-  The extension (option) is `src/extensions/shadow-git/` (`index.ts`, `guard.ts`, `policy-check.ts`, `prompt.ts`,
-  `workspace.ts`), registered in `src/extensions/index.ts` as `builtin:shadow-git`. It imports `subagent/registry.ts` to
-  see which agents are running (for `/sg`).
-- **Rewrite**: the command name in the messages (`xpi sg`), the environment variables `XPI_SG_*`, the default store
-  (`<agent dir>/shadow-git`) and the agent directory source. In the extension: the names of the file tools whose paths
-  are checked (`read`, `write`, `edit`, `grep`, `find`, `ls`), the section name in the prompt (`shadow-git`) and the path
-  resolution of the host's tools (`resolveToCwd`).
-- **Verify**: `node ../../node_modules/vitest/dist/cli.js --run` in `packages/xpi-shadow-git` (temp directories, real
-  git and the plain adapter; no model, no network). `test/namespace.test.ts` runs the `namespace` backend and skips where
-  it is unavailable. The extension and isolation: `test/subagent/shadow-git/*.test.ts` in coding-agent (part of
-  `npm run test:subagent`; a fake child process, temp store and workspace, the `policy` backend forced by
-  `XPI_SG_UNSHARE`). `test/subagent/shadow-git/namespace.test.ts` runs an isolated subagent and a teammate under the
-  `namespace` backend (offline, fake child) and skips with the probe's message where namespaces are unavailable. By hand on
-  Haiku, after `npm run build`: `test/subagent/real/24-shadow-git.test.ts` (an isolated agent commits in its sandbox,
-  `xpi sg merge` and the export plan show it, an agent's `export --apply` is blocked).
-- **Linux**: the reference platform, and the only one with the `namespace` sandbox backend. It needs
-  `unshare --user --map-root-user --mount --pid --fork --mount-proc` to work: some systems turn unprivileged user namespaces off with a sysctl or a
-  security module, and some restrict them by default (check CI runners). The namespace tests skip, with the probe's
-  message, where it does not; a container needs seccomp and AppArmor unconfined and the masked `/proc` paths unconfined
-  (a fresh `/proc` is mounted in the pid namespace). The command runs as root in the namespace (other users' files show as `nobody`,
-  setuid does not work). An agent sandboxed by isolation starts as `unshare ... sh -c <script> xpi-sg-sandbox <command>`
-  with the sandbox's variables, so its cwd is the workspace's own path (the tree is mounted over it). **macOS**: the same
-  for the core; the system `sh` and `git` work, and `/var` and `/tmp` are links, so the registry stores real paths
-  (`realpath`) and the cwd is resolved the same way. Sandboxes use the `policy` backend only: `bash` in a sandbox is
-  advisory, and the file tools' path check and the block list are what hold an agent.
-- **Guide**: [the detailed guide](#shadow-git-the-detailed-guide) below (core API, adapter contract, the namespace script,
-  the extension hooks); [shadow-git](shadow-git.md) (the user docs: sync model, adapters, sandboxes, agents in xpi); and, for
-  the subagent side, [shadow-git isolation](#shadow-git-isolation) and [Porting the subagent extension](subagent-porting.md#shadow-git-sandboxes).
-
-### shadow-git: the detailed guide
-
-Read in this order; each layer needs only the ones above it.
-
-**1. The core (`packages/xpi-shadow-git/src`, Node and git only).**
-
-| Piece | API (`src/index.ts`) | What it is |
-|---|---|---|
-| Commands | `runSg(args, options)` | `xpi sg <args>`; returns 0, 1 (git or adapter failure) or 2 (precondition). `options`: `cwd`, `env`, `stdout`, `stderr`, `stdio`, `defaultStore`, `builtinAdaptersDir`, `lockTimeoutMs`, `ownSessionPid`. |
-| Steps | `initRepo`, `importHost`, `abortImport`, `exportPlan`, `exportMain`, `mergeBranch` | The sync model of [shadow-git](shadow-git.md#sync-model): `host` receives imports, `main` holds work, export fast-forwards `host`. |
-| Registry and repo | `readRegistry`, `resolveRepo(ctx, name?)`, `createContext` | One line per workspace in `<store>/registry`; the longest registered path that contains the cwd wins. |
-| Lock and sessions | `withLock`, `pidAlive`, `liveSessions`, `sessionsDir` | A lock file with the holder's pid, stale only when the pid is gone; `<name>.sessions/<pid>` entries written by top-level sessions. |
-| Sandboxes | `createSandbox`, `loadSandbox`, `listSandboxes`, `removeSandbox`, `refreshTree`, `changedFiles`, `sandboxGit`, `sandboxFromEnv` | A git worktree on `sbx/<id>` plus the tree's links to the primary, in `<store>/<name>.sbx/<id>`. |
-| Policy | `sandboxPolicy(sandbox, path, backend)`, `parseRule`, `MODES` | What a command may do with a path, by its real path (`private`, `shared-ro`, `shared-rw`, `scratch`, `hidden`). |
-| Backends | `probeNamespace`, `resolveBackend`, `namespaceScript(sandbox, subdir)`, `prepareLaunch(repo, id)` | `prepareLaunch` refreshes the links and returns `wrap(cmd, { env, subdir })`: the program, arguments, cwd and environment that start `cmd` in the sandbox. |
-
-**2. The adapter contract.** `sg-adapter-<name>` is an executable in `XPI_SG_ADAPTER_PATH`, the shipped adapters, then
-`PATH`. Called as `<adapter> <op>` in the workspace root with `XPI_SG_WORKSPACE`, `XPI_SG_SCOPE`, `XPI_SG_LOCAL_ONLY`,
-`XPI_SG_GIT_DIR` and `XPI_SG_GIT` set. Ops: `metadata` (the host VCS's own paths, hidden in sandboxes), `excludes`
-(gitignore patterns), `prepare` (every in-scope file writable), `update` (one-line label; bring the workspace to the
-host's latest, leaving local-only paths alone), `checkin` (stdin `A|M|D<TAB>path`, `--message-file`), `status` (at most 20
-lines). `sg-adapter-template` documents each op; `sg-adapter-plain` is the reference. Full text in
-[shadow-git](shadow-git.md#adapters).
-
-**3. The namespace script (Linux).** `unshare --user --map-root-user --mount --pid --fork --mount-proc sh -c <script>
-xpi-sg-sandbox <cmd...>`, with every mount point made before `unshare`. The script, in order: bind the workspace at the
-sandbox's `primary` and remount it read-only with the flags it was locked with (read by `findmnt`); cover `hidden` paths
-(tmpfs over a directory, `/dev/null` over a file); bind `shared-rw` paths read-write into the tree; bind the tree over the
-workspace's own path; bind `shared-ro` absolute paths read-only and cover hidden ones; make the shared git directory's
-`config`, `config.worktree`, `hooks/`, `info/` and `worktrees/` read-only, keeping the sandbox's own `worktrees/<id>`
-writable except its `commondir`, `gitdir` and `config.worktree` (a moved `commondir` would make git read another
-config, with filter drivers that run outside the sandbox); make `<name>.sbx` read-only except
-this sandbox's `tree` and `scratch`; `cd` to the workspace path plus the subdirectory and `exec`. A failed setup step ends
-with exit 125. Port it to another init system or sandbox runner by keeping that order and the writable exceptions.
-
-**4. The extension hooks (`src/extensions/shadow-git/`).** All of it uses the extension API only:
-
-| Hook | In the primary workspace | In a sandbox |
-|---|---|---|
-| factory | registers handlers, `/sg` (top-level session only); first among the built-ins | registers handlers; nothing is decided from the cwd; if `XPI_SG_SANDBOX` cannot be opened, every tool call is blocked (fail closed) |
-| `session_start` | decides from the session's `cwd`: sets or restores `GIT_DIR`/`GIT_WORK_TREE`, writes or removes the live entry, notices a stopped import | resets the block list |
-| `session_shutdown` | removes the entry, restores the environment | none |
-| `before_agent_start` | adds the prompt section, rewrites a missing entry | adds the sandbox prompt section |
-| `tool_call` | blocks every call while an import is stopped; blocks shell commands by `guard.ts` (any tool with a string `command`) | the same block list, and `policy-check.ts` for `read`, `write`, `edit`, `grep`, `find`, `ls` |
-| `/sg` | `import`, `export`, `merge`, `status`, `sbx ls` through `runSg` with `ownSessionPid` | none |
-
-Process-level pieces: an exit hook that removes the live entry, and `XPI_SUBAGENT_MEMORY_DIR` (set by the subagent runner
-to the child's own memory directory, the only memory a sandboxed session may write; omitted for read-only memory, and
-inside a sandbox for any directory outside the one the process itself received).
-
-**5. Isolation** is the next section and [Porting the subagent extension](subagent-porting.md#shadow-git-sandboxes).
-
-### shadow-git isolation
-
-An option of the unit that needs [subagents](#subagents): `isolation: "worktree"` and teammates get a sandbox in a
-registered workspace. It is `src/extensions/subagent/sandbox-worktree.ts` and the lines in `worktree.ts` (the
-`WorktreeRef.kind` field and its dispatch in `planWorktree`, `worktreeSubdir`, `ensureWorktree`, `settleWorktree`,
-`removeWorktree`, `listWorktrees` and `worktreeCwd`), `agent-tool.ts` (the teammate plan), `exchange.ts` (it sets
-`spec.launch`), `runner.ts` (it calls it) and `resolve.ts`/`fork.ts` (`worktreeCwd`). Turn it off by removing the
-`findWorkspace` branch in `planWorktree` and the teammate plan in `agent-tool.ts`: isolation then uses plain git
-worktrees again. Details in the guide.
 
 ## Adding a component
 

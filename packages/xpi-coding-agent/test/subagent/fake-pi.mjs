@@ -13,8 +13,7 @@
 // Like pi, it waits for a `prompt` command on stdin, answers it with a response, then plays the lines. Without `hang` it
 // exits after the lines; with `hang` it stays up and ignores stdin closing.
 // FAKE_PI_RECORD: path where argv, XPI_SUBAGENT_DEPTH, the system prompt head and tail texts, the schema file's content
-// (XPI_SUBAGENT_SCHEMA_FILE), the shadow-git variables (XPI_SG_SANDBOX, XPI_SG_BACKEND, XPI_SG_STORE, GIT_DIR, GIT_WORK_TREE)
-// and the commands received are written as JSON.
+// (XPI_SUBAGENT_SCHEMA_FILE) and the commands received are written as JSON.
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { createInterface } from "node:readline";
@@ -26,7 +25,6 @@ log("start");
 const sp = argv.indexOf("--system-prompt");
 const spTail = argv.indexOf("--system-prompt-tail");
 const commands = [];
-const writes = {}; // tryPrimaryWrite: the error code of each attempt ("ok" when it worked)
 const record = () =>
   writeFileSync(
     process.env.FAKE_PI_RECORD,
@@ -39,28 +37,13 @@ const record = () =>
         XPI_TEAM_DIR: process.env.XPI_TEAM_DIR,
         XPI_TEAM_TOOLS: process.env.XPI_TEAM_TOOLS,
       },
-      env: Object.fromEntries(
-        ["XPI_SG_SANDBOX", "XPI_SG_BACKEND", "XPI_SG_STORE", "GIT_DIR", "GIT_WORK_TREE", "XPI_SUBAGENT_MEMORY_DIR"].map((name) => [name, process.env[name]]),
-      ),
       commands,
-      writes,
       cwd: process.cwd(),
       systemPrompt: sp === -1 ? undefined : readFileSync(argv[sp + 1], "utf8"),
       systemPromptTail: spTail === -1 ? undefined : readFileSync(argv[spTail + 1], "utf8"),
       schema: process.env.XPI_SUBAGENT_SCHEMA_FILE ? readFileSync(process.env.XPI_SUBAGENT_SCHEMA_FILE, "utf8") : undefined,
     }),
   );
-if (scenario.tryPrimaryWrite) {
-  // A write into the sandbox's own `primary` view of the workspace: read-only under the namespace backend.
-  const [name, id] = (process.env.XPI_SG_SANDBOX ?? "/").split("/");
-  const file = `${process.env.XPI_SG_STORE}/${name}.sbx/${id}/primary/${scenario.tryPrimaryWrite}`;
-  try {
-    writeFileSync(file, "x\n");
-    writes.primary = "ok";
-  } catch (error) {
-    writes.primary = error.code;
-  }
-}
 record();
 if (scenario.sessionFile) {
   mkdirSync(dirname(scenario.sessionFile), { recursive: true });
