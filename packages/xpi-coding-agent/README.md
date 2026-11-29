@@ -12,7 +12,7 @@ What xin-pi adds to pi:
 
 - **Codemode on by default**: `codemode` is one of the default tools, so the model can run a script that calls other
   tools in every session; `"defaultTools": ["-codemode"]` or `--tools -codemode` turns it off. By default the model
-  reaches the tools through scripts (`codemode.mode: "only"`): the codemode description declares `read`, `edit`,
+  reaches the tools through scripts: the codemode description declares `read`, `edit`,
   `write` and `bash` and gives every other namespace one line, and it does not change during the session
   ([details](docs/codemode.md#the-description-is-frozen)).
 - **Built-in subagents**: a Claude Code-compatible `Agent` tool for codemode scripts, a panel and a full-screen view of

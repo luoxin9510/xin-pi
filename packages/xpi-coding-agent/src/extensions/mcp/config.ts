@@ -25,9 +25,6 @@
  * `"auth": { "provider": "<provider>" }` sends the token of a `/login` provider instead. Project files
  * cannot use it, so a repository cannot pick where the credential goes.
  *
- * The top-level `autoEnableCodemode` (default true) activates the codemode tool when a server
- * with `codemode` exposure connects. A project value overrides the global one.
- *
  * `--mcp-config <file or JSON>` adds servers in the same shape after both files, for one run (scope `cli`): a name it
  * repeats replaces that server. A subagent's child gets its agent's inline `mcpServers` this way.
  */
@@ -64,8 +61,6 @@ export interface McpServerEntry {
 
 export interface LoadedMcpConfig {
 	servers: McpServerEntry[];
-	/** Activate the codemode tool when `codemode` servers connect. Default: true. */
-	autoEnableCodemode?: boolean;
 	errors: string[];
 	/** The project `mcp.json` when the project is trusted, where `/mcp` saves project overrides. */
 	projectConfig?: string;
@@ -79,7 +74,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 interface McpConfigState {
 	servers: Map<string, McpServerEntry>;
-	autoEnableCodemode?: boolean;
 	errors: string[];
 }
 
@@ -137,8 +131,6 @@ function applyConfig(
 	state: McpConfigState,
 ): void {
 	const { servers, errors } = state;
-	if (typeof parsed.autoEnableCodemode === "boolean") state.autoEnableCodemode = parsed.autoEnableCodemode;
-	else if (parsed.autoEnableCodemode !== undefined) errors.push(`${path}: autoEnableCodemode must be a boolean`);
 	for (const [name, value] of Object.entries(parsed.mcpServers ?? {})) {
 		if (scope === "project" && isRecord(value) && isMcpServerOverride(value)) {
 			const base = servers.get(name);
@@ -191,7 +183,6 @@ export function loadMcpConfig(options: {
 	if (options.flag) applyConfig(options.flag.config, options.flag.source, "cli", state);
 	return {
 		servers: [...state.servers.values()],
-		...(state.autoEnableCodemode === undefined ? {} : { autoEnableCodemode: state.autoEnableCodemode }),
 		errors: state.errors,
 		...(projectConfig ? { projectConfig } : {}),
 	};

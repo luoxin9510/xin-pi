@@ -73,7 +73,6 @@ export class PiTerminal {
 				packages: [],
 				quietStartup: true,
 				theme: "dark",
-				codemode: { mode: "on" },
 				subagent: o.lingerMs === undefined ? {} : { panelLingerMs: o.lingerMs },
 			}),
 		);

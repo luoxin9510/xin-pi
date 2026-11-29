@@ -9,9 +9,9 @@
  * registered as `mcp__<server>__<tool>`. By default (`"exposure": "codemode"`) the tools are only
  * callable from codemode scripts, which keeps MCP tools out of the model's tool declarations and
  * the codemode description: scripts find the tools with `searchTools()` and the server instructions
- * with `describeNamespace()`. The codemode tool is activated for that unless `autoEnableCodemode` is
- * false. `"deferred"` declares the tools to the model once the `tool_search` tool loads them, and
- * activates `tool_search` instead of codemode.
+ * with `describeNamespace()`. A session without the codemode tool (the user or an agent took it out) does not get
+ * it back: the tools are reached through `tool_search`, which is activated for that, as for `"deferred"`, which
+ * declares the tools to the model once `tool_search` loads them.
  * `"exposure": "direct"` declares them to the model right away, and `"hidden"` makes them
  * unreachable. `toolExposure` overrides the exposure of single tools. Servers with resources are
  * reached through Codex's `list_mcp_resources`, `list_mcp_resource_templates`, and
@@ -165,13 +165,9 @@ const MAX_SERVER_DESCRIPTION_CHARS = 250;
  */
 export const MAX_SERVERS_SECTION_CHARS = 4096;
 
-/** The section's first line. It explains only the ways of reaching tools that the listed servers use. */
-function serversSectionIntro(reaches: ReadonlySet<string>): string {
-	let intro = "MCP servers whose tools are not declared to you.";
-	if (reaches.has("codemode")) intro += " Call the tools of `codemode` servers from codemode scripts.";
-	if (reaches.has("tool_search")) intro += " Load the tools of `tool_search` servers with `tool_search`.";
-	return intro;
-}
+/** The section's first line. */
+const SERVERS_SECTION_INTRO =
+	"MCP servers whose tools are not declared to you. Load the tools of these servers with `tool_search`.";
 
 function truncate(text: string, max: number): string {
 	if (text.length <= max) return text;
@@ -185,10 +181,10 @@ export interface McpServerListing {
 }
 
 /**
- * The `mcp_servers` section: every enabled server with codemode or deferred tools, with how its
- * tools are reached and a one-line summary. The model learns of the servers from it, since neither
- * codemode nor tool_search lists them. Undefined when there are no such servers, and while the session
- * reaches them through the codemode description (`reachedByCodemode`).
+ * The `mcp_servers` section: every enabled server with codemode or deferred tools and a one-line
+ * summary. The model learns of the servers from it, since tool_search does not list them. Undefined when
+ * there are no such servers, and while the session reaches them through the codemode description
+ * (`reachedByCodemode`); without codemode the tools are reached through `tool_search`.
  */
 export function renderServersSection(
 	servers: readonly McpServerListing[],
@@ -201,13 +197,10 @@ export function renderServersSection(
 		.filter((server) => isEnabled(server) && hasIndirectTools(server.entry))
 		.sort((a, b) => a.entry.name.localeCompare(b.entry.name));
 	if (listed.length === 0) return undefined;
-	const reaches = listed.map((server) =>
-		configuredExposures(server.entry).has("codemode") ? "codemode" : "tool_search",
-	);
-	const intro = serversSectionIntro(new Set(reaches));
-	const heads = listed.map((server, index) => `- ${mcpNamespace(server.entry.name)} (${reaches[index]})`);
+	const intro = SERVERS_SECTION_INTRO;
+	const heads = listed.map((server) => `- ${mcpNamespace(server.entry.name)} (tool_search)`);
 	const omitted = (count: number) =>
-		count > 0 ? [`- … ${count} more server${count === 1 ? "" : "s"}; find their tools with searchTools()`] : [];
+		count > 0 ? [`- … ${count} more server${count === 1 ? "" : "s"}; find their tools with tool_search`] : [];
 	// Characters of the intro, the first `kept` server lines without descriptions, and the omission line.
 	const size = (kept: number) => [intro, ...heads.slice(0, kept), ...omitted(listed.length - kept)].join("\n").length;
 	let kept = listed.length;
@@ -303,7 +296,6 @@ export function createMcpExtension(options: McpExtensionOptions = {}): Extension
 		let projectConfig: string | undefined;
 		/** Registered servers that `mcp.json` overrides, shown in `/mcp`. */
 		let overridden: string[] = [];
-		let autoEnableCodemode = true;
 		/** Whether the "codemode tools unreachable" warning was shown since the session started. */
 		let warnedUnreachable = false;
 		let pending: Promise<unknown> | undefined;
@@ -541,9 +533,10 @@ export function createMcpExtension(options: McpExtensionOptions = {}): Extension
 
 		/**
 		 * Tools that are not declared to the model are reached through the codemode tool (scripts call
-		 * them) or the tool_search tool (it declares them). Either reaches every such tool. Activate the
-		 * one the tools' exposure asks for: codemode for `codemode` unless `autoEnableCodemode` is false,
-		 * tool_search for `deferred`.
+		 * them) or the tool_search tool (it declares them). Either reaches every such tool. The codemode tool
+		 * is never activated here: a session without it was configured so (`--tools -codemode`, an agent with
+		 * `codemode: false`). Its `codemode` tools are reached through tool_search then, which is activated for
+		 * them as for `deferred` tools; `deferred` tools use tool_search even when codemode is active.
 		 */
 		const ensureDiscoveryActive = (ctx: ExtensionContext) => {
 			// From the config, so the tool is active before the servers connect. Resource tools share
@@ -552,9 +545,7 @@ export function createMcpExtension(options: McpExtensionOptions = {}): Extension
 			for (const server of servers) {
 				if (isEnabled(server)) for (const exposure of configuredExposures(server.entry)) exposures.add(exposure);
 			}
-			const needsCodemode = exposures.has("codemode");
-			const needsToolSearch = exposures.has("deferred");
-			if (!needsCodemode && !needsToolSearch) return;
+			if (!exposures.has("codemode") && !exposures.has("deferred")) return;
 			// Only a tool of these names that declares `reachesTools` can reach MCP tools; another
 			// extension's tool of the same name without it is never activated.
 			const tools = pi.getAllTools();
@@ -562,22 +553,17 @@ export function createMcpExtension(options: McpExtensionOptions = {}): Extension
 			const hasCodemode = hasReachingTool(CODEMODE_TOOL_NAME);
 			const hasToolSearch = hasReachingTool(TOOL_SEARCH_TOOL_NAME);
 			const active = pi.getActiveTools();
-			const activate: string[] = [];
-			if (needsCodemode && hasCodemode && autoEnableCodemode && !active.includes(CODEMODE_TOOL_NAME)) {
-				activate.push(CODEMODE_TOOL_NAME);
-			}
+			const codemodeActive = hasCodemode && active.includes(CODEMODE_TOOL_NAME);
+			const needsToolSearch = exposures.has("deferred") || !codemodeActive;
 			if (needsToolSearch && hasToolSearch && !active.includes(TOOL_SEARCH_TOOL_NAME)) {
-				activate.push(TOOL_SEARCH_TOOL_NAME);
+				pi.setActiveTools([...active, TOOL_SEARCH_TOOL_NAME]);
+				return;
 			}
-			if (activate.length > 0) pi.setActiveTools([...active, ...activate]);
-			const reachable = [...active, ...activate];
-			if (hasCodemode && reachable.includes(CODEMODE_TOOL_NAME)) return;
-			if (hasToolSearch && reachable.includes(TOOL_SEARCH_TOOL_NAME)) return;
+			if (codemodeActive || (hasToolSearch && active.includes(TOOL_SEARCH_TOOL_NAME))) return;
 			if (warnedUnreachable) return;
 			warnedUnreachable = true;
-			const reason = needsCodemode && hasCodemode && !autoEnableCodemode ? " (autoEnableCodemode is false)" : "";
 			ctx.ui.notify(
-				`MCP tools are only reachable from the codemode or tool_search tool, but neither is active${reason}; they cannot be called.`,
+				"MCP tools are only reachable from the codemode or tool_search tool, but neither is active; they cannot be called.",
 				"warning",
 			);
 		};
@@ -1173,7 +1159,6 @@ export function createMcpExtension(options: McpExtensionOptions = {}): Extension
 			const loaded = (options.loadConfig ?? defaultLoadConfig)(ctx, flag);
 			configErrors = flagError === undefined ? loaded.errors : [flagError, ...loaded.errors];
 			projectConfig = loaded.projectConfig;
-			autoEnableCodemode = loaded.autoEnableCodemode ?? true;
 			warnedUnreachable = false;
 			waitedForStartup = false;
 			reachedByCodemode = undefined;

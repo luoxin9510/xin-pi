@@ -5,7 +5,6 @@ import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "..
 import { isStdoutTakenOver, writeRawStdout } from "../../core/output-guard.ts";
 import { BUILTIN_SLASH_COMMANDS } from "../../core/slash-commands.ts";
 import { codemodeAddons } from "../codemode/addons.ts";
-import { createCodemodeExtension } from "../codemode/index.ts";
 import { agentTool, describeAgents, parentContext } from "./agent-tool.ts";
 import { scripts } from "./background.ts";
 import { type Config, readConfig } from "./config.ts";
@@ -46,10 +45,8 @@ function tell(ctx: ExtensionContext, message: string, level: "info" | "warning" 
 }
 
 export default function subagent(pi: ExtensionAPI) {
-	// Children run with XPI_SUBAGENT_DEPTH=1. Nesting is fixed at one level, so they get no Agent tool. A codemode-only child
-	// gets `codemode` in mode "only" here, which replaces pi's built-in codemode extension.
+	// Children run with XPI_SUBAGENT_DEPTH=1. Nesting is fixed at one level, so they get no Agent tool.
 	if (process.env.XPI_SUBAGENT_DEPTH) {
-		if (process.env.XPI_SUBAGENT_CHILD_CODEMODE === "only") createCodemodeExtension({ mode: "only" })(pi);
 		registerStructuredOutput(pi); // only when the call passed a schema
 		registerTeamTools(pi); // only for a teammate (XPI_TEAM_DIR): SendMessage to its team
 		return;

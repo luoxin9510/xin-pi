@@ -127,7 +127,6 @@ describe("AgentSession MCP integration", () => {
 		exposure: McpExposure,
 		listTools?: () => unknown[],
 		options: {
-			autoEnableCodemode?: boolean;
 			builtInTools?: string[];
 			/** `--tools` and `--exclude-tools`. */
 			allowedToolNames?: string[];
@@ -171,10 +170,11 @@ describe("AgentSession MCP integration", () => {
 			},
 			source: "test",
 		};
-		// `builtInTools` are the built-in tools active at the start. The MCP extension activates codemode
-		// or tool_search.
+		// `builtInTools` are the built-in tools active at the start  (default: codemode for `codemode`
+		// servers, as in a real session, where it is a default tool). The MCP extension activates tool_search when
+		// codemode is not active; it never activates codemode.
 		const harness = await createHarness({
-			initialActiveToolNames: allowedToolNames ?? builtInTools ?? [],
+			initialActiveToolNames: allowedToolNames ?? builtInTools ?? (exposure === "codemode" ? ["codemode"] : []),
 			allowedToolNames,
 			excludedToolNames,
 			sessionManager,
@@ -567,7 +567,10 @@ return { uris: listed.resources.map((r) => r.uri), text: read.contents[0].text }
 	});
 
 	it("applies per-tool exposure overrides", async () => {
-		const { harness } = await setup("hidden", undefined, { toolExposure: { search: "direct", "s*": "codemode" } });
+		const { harness } = await setup("hidden", undefined, {
+			toolExposure: { search: "direct", "s*": "codemode" },
+			builtInTools: ["codemode"],
+		});
 		harness.setResponses([fauxAssistantMessage("ready")]);
 		await harness.session.prompt("start");
 
@@ -583,7 +586,7 @@ return { uris: listed.resources.map((r) => r.uri), text: read.contents[0].text }
 		const { harness } = await setup("codemode", undefined, {
 			description: "Search the product docs",
 			instructions: "Always search before reading.",
-			builtInTools: ["tool_search"],
+			builtInTools: ["codemode", "tool_search"],
 		});
 		harness.setResponses([
 			fauxAssistantMessage(
@@ -638,23 +641,49 @@ return { docs, text, sameForAliases: aliases.every((alias) => JSON.stringify(ali
 		expect(section).not.toContain("Long guidance");
 	});
 
-	it("does not activate codemode when autoEnableCodemode is false", async () => {
-		const { harness, notifications } = await setup("codemode", undefined, { autoEnableCodemode: false });
+	it("does not turn codemode back on: codemode servers are reached through tool_search", async () => {
+		// Codemode is off, as with `--tools -codemode`.
+		const { harness, notifications } = await setup("codemode", undefined, { builtInTools: [] });
+		harness.setResponses([
+			fauxAssistantMessage([fauxToolCall("tool_search", { query: "search the docs", limit: 1 })], {
+				stopReason: "toolUse",
+			}),
+			fauxAssistantMessage([fauxToolCall("mcp__docs__search", { query: "loaded" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage("done"),
+		]);
+		await harness.session.prompt("go");
+
+		expect(harness.session.getActiveToolNames()).toEqual(["tool_search", "mcp__docs__search"]);
+		expect(getMessageText(toolResult(harness, "mcp__docs__search"))).toBe("loaded guide\nloaded faq");
+		expect(notifications).toEqual([]);
+	});
+
+	it("lists codemode servers in the servers section as tool_search servers while codemode is off", async () => {
+		const { harness } = await setup("codemode", undefined, { builtInTools: [], instructions: "Docs search." });
+		harness.setResponses([fauxAssistantMessage("done")]);
+		await harness.session.prompt("go");
+
+		const section = serversSection(harness);
+		expect(section).toContain("- mcp__docs (tool_search): Docs search.");
+		expect(section).not.toContain("codemode");
+	});
+
+	it("warns when codemode servers have neither tool_search nor codemode", async () => {
+		const { harness, notifications } = await setup("codemode", undefined, {
+			builtInTools: [],
+			withoutToolSearch: true,
+		});
 		harness.setResponses([fauxAssistantMessage("ready")]);
 		await harness.session.prompt("start");
 
 		expect(harness.session.getActiveToolNames()).toEqual([]);
-		expect(nestedToolNames(harness)).toContain("mcp__docs__search");
 		expect(notifications).toEqual([
-			"MCP tools are only reachable from the codemode or tool_search tool, but neither is active (autoEnableCodemode is false); they cannot be called.",
+			"MCP tools are only reachable from the codemode or tool_search tool, but neither is active; they cannot be called.",
 		]);
 	});
 
 	it("treats codemode MCP tools as reachable through an active tool_search", async () => {
-		const { harness, notifications } = await setup("codemode", undefined, {
-			autoEnableCodemode: false,
-			builtInTools: ["tool_search"],
-		});
+		const { harness, notifications } = await setup("codemode", undefined, { builtInTools: ["tool_search"] });
 		harness.setResponses([
 			fauxAssistantMessage([fauxToolCall("tool_search", { query: "search the docs", limit: 1 })], {
 				stopReason: "toolUse",
@@ -693,21 +722,7 @@ return { docs, text, sameForAliases: aliases.every((alias) => JSON.stringify(ali
 		]);
 	});
 
-	it("tells scripts what directly exposed MCP tools resolve to", async () => {
-		const { harness } = await setup("direct");
-		harness.settingsManager.applyOverrides({ codemode: { mode: "on" } });
-		harness.session.setActiveToolsByName([...harness.session.getActiveToolNames(), "codemode"]);
-		const search = harness.session.agent.state.tools.find((tool) => tool.name === "mcp__docs__search");
-		const fail = harness.session.agent.state.tools.find((tool) => tool.name === "mcp__docs__fail");
-		expect(search?.description).toContain(
-			"Codemode: `tools.mcp__docs__search(args)` resolves to `{ content, structuredContent?: { hits }, isError? }`.",
-		);
-		expect(fail?.description).toContain(
-			"Codemode: `tools.mcp__docs__fail(args)` resolves to `{ content, structuredContent?, isError? }`.",
-		);
-	});
-
-	it("activates another extension's codemode tool when it reaches other tools", async () => {
+	it("accepts another extension's codemode tool as reaching the MCP tools when it declares reachesTools", async () => {
 		const otherExec: ExtensionFactory = (pi) => {
 			pi.registerTool({
 				name: "codemode",
@@ -723,10 +738,11 @@ return { docs, text, sameForAliases: aliases.every((alias) => JSON.stringify(ali
 		harness.setResponses([fauxAssistantMessage("ready")]);
 		await harness.session.prompt("start");
 
+		// Active from the start, and reaching tools: nothing else is needed.
 		expect(harness.session.getActiveToolNames()).toEqual(["codemode"]);
 	});
 
-	it("does not activate another extension's tool named codemode", async () => {
+	it("does not count another extension's tool named codemode as reaching the MCP tools", async () => {
 		// Registered first, so it wins over the codemode extension's codemode.
 		const otherExec: ExtensionFactory = (pi) => {
 			pi.registerTool({
@@ -738,11 +754,11 @@ return { docs, text, sameForAliases: aliases.every((alias) => JSON.stringify(ali
 				execute: async () => ({ content: [], details: undefined }),
 			});
 		};
-		const { harness } = await setup("codemode", undefined, { extensionFactories: [otherExec] });
+		const { harness } = await setup("codemode", undefined, { extensionFactories: [otherExec], builtInTools: [] });
 		harness.setResponses([fauxAssistantMessage("ready")]);
 		await harness.session.prompt("start");
 
-		expect(harness.session.getActiveToolNames()).toEqual([]);
+		expect(harness.session.getActiveToolNames()).toEqual(["tool_search"]);
 	});
 
 	/** A server named `slow` whose answer to `initialize` takes `initializeDelayMs`, without waiting for it. */
@@ -761,7 +777,7 @@ return { docs, text, sameForAliases: aliases.every((alias) => JSON.stringify(ali
 		const { name = "slow", instructions, ...serverConfig } = config;
 		const entry: McpServerEntry = { name, config: { url: "http://unused.invalid", ...serverConfig }, source: "test" };
 		const harness = await createHarness({
-			initialActiveToolNames: [],
+			initialActiveToolNames: ["codemode"],
 			extensionFactories: [
 				createCodemodeExtension(),
 				createToolSearchExtension(),
@@ -942,7 +958,8 @@ return [...new Set(await Promise.all(names.map(async (name) => (await describeNa
 		await harness.session.prompt("start");
 
 		expect(getAssistantTexts(harness)).toEqual(["ready"]);
-		expect(harness.session.getActiveToolNames()).toEqual([]);
+		// Only codemode, which was active from the start: no MCP tool is declared yet.
+		expect(harness.session.getActiveToolNames()).toEqual(["codemode"]);
 		expect(notifications).toEqual(["MCP servers are still connecting; their tools become available once connected."]);
 	});
 
@@ -1067,6 +1084,7 @@ describe("AgentSession MCP servers registered by extensions", () => {
 			extensionFactories: [
 				...(Array.isArray(plugins) ? plugins : [plugins]),
 				createCodemodeExtension(),
+				createToolSearchExtension(),
 				createMcpExtension({
 					loadConfig: () => ({ servers: configured, errors: [] }),
 					createTransport: (entry) => {
@@ -1106,8 +1124,10 @@ describe("AgentSession MCP servers registered by extensions", () => {
 		pi.registerMcpServer("late", { url: "http://late.invalid" });
 		await vi.waitFor(() => expect(harness.session.getCallableToolNames()).toContain("mcp__late__search"));
 		expect(connected.map((entry) => entry.name)).toEqual(["late"]);
-		// Codemode-exposed tools need the codemode tool, which is activated for them.
-		expect(harness.session.getActiveToolNames()).toContain("codemode");
+		// Codemode is off here: the codemode-exposed tools are reached through tool_search, which is activated for
+		// them. Codemode itself stays off.
+		expect(harness.session.getActiveToolNames()).toContain("tool_search");
+		expect(harness.session.getActiveToolNames()).not.toContain("codemode");
 
 		pi.unregisterMcpServer("late");
 		await vi.waitFor(() => expect(harness.session.getCallableToolNames()).not.toContain("mcp__late__search"));

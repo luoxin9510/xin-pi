@@ -27,7 +27,7 @@ const resourceLoader = new DefaultResourceLoader({
 	cwd,
 	agentDir: getAgentDir(),
 	extensionFactories: [
-		createCodemodeExtension({ mode: "on" }),
+		createCodemodeExtension(),
 		createToolSearchExtension(),
 		// Reads mcp.json from the agent directory and the trusted project, like the CLI.
 		createMcpExtension(),

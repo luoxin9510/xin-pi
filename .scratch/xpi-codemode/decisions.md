@@ -133,3 +133,11 @@ Taken as defaults while fixing the review findings and the run's observations (t
   message goes out 250 ms after the last change (at most 2 s after the first).
 - A server that was `(connecting)` in the text and ends without tools is announced as not available.
 - On `on` mode only the declared tools that a script can call keep a frozen note.
+
+## Grill 4 (2026-11-30). The owner's decision after the baselines
+
+30. (decision 7, baseline `baseline/README.md`) The `on` mode is removed. The baselines show no advantage for it: with both
+    ways of calling a tool given, the model wrote no script in the file tasks and spent more requests and tokens than
+    with `only`. Codemode is on (the former `only`) or off (tools declared directly, no `codemode` tool). The setting
+    `codemode.mode` and the MCP setting `autoEnableCodemode` are removed; spec `04-remove-on.md` has the details the
+    author chose, flagged there for review.

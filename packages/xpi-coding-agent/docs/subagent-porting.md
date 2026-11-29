@@ -56,7 +56,7 @@ build as the running process: its Node and entry script, or a compiled binary it
 | `--approve` / `--no-approve` | the child gets the parent's project trust |
 | `--session-dir <dir> --session-id <id>` | a persisted child session (or `--no-session` for an in-memory parent) |
 | `-e <path or source>`, `--strict-extensions` | the agent's `extensions`, one `-e` each (local paths absolute), and `--strict-extensions` with them so one that cannot load stops the child. Without `--strict-extensions` a failed package install only warns: the agent would run without its guard |
-| (environment) `XPI_SUBAGENT_DEPTH=1`, `XPI_SUBAGENT_CHILD_CODEMODE=only` or `on` | every child loads the same subagent extension, which sees `XPI_SUBAGENT_DEPTH` and registers no `Agent` tool; for codemode-only children (layer 4) `resolve.ts` also sets `XPI_SUBAGENT_CHILD_CODEMODE=only`, and `index.ts` then registers `createCodemodeExtension({ mode: "only" })` in the child. No extra `-e` is passed |
+| (environment) `XPI_SUBAGENT_DEPTH=1` | every child loads the same subagent extension, which sees `XPI_SUBAGENT_DEPTH` and registers no `Agent` tool. Whether the child has codemode is only a tool selection (`+codemode` or `--exclude-tools codemode` above); no extra `-e` is passed |
 
 The environment is the parent's plus `XPI_SUBAGENT_DEPTH=1`. The extension does nothing when that variable is set, so
 children get no `Agent` tool. If your agent drops unknown environment variables before loading extensions, nesting
@@ -195,16 +195,14 @@ that import `@earendil-works/*` are not supported by xpi; see [xin-pi.md](../../
   (`tools.Agent(...)`). The codemode unit is needed to build the extension either way (its controller and add-ons are
   imported). To expose `Agent` as a direct tool, change `exposure` in `agent-tool.ts`, `send-message-tool.ts` and
   `workflow-tool.ts` and drop the codemode examples in [subagent.md](subagent.md); that path is not tested.
-- Codemode-only children (`subagent.childCodemode: "only"`, the default) get `XPI_SUBAGENT_CHILD_CODEMODE=only`
-  (`src/extensions/subagent/resolve.ts`). The child's own subagent extension sees it and registers
-  `createCodemodeExtension({ mode: "only" })` (`src/extensions/subagent/index.ts`, imported from
-  `src/extensions/codemode/index.ts`). The host then skips its built-in codemode extension (an extension that registers
-  the same tool replaces a built-in one). Your agent must load the subagent extension in children and pass the variable
-  through; without that or the replacement rule, set `"childCodemode": "inherit"`: children get direct tools, as in v1.
-  Every other child (`inherit`, or an agent definition with `codemode: false`) gets `XPI_SUBAGENT_CHILD_CODEMODE=on`: the
-  built-in codemode extension reads it before its own settings (an explicit `codemode.mode: "only"` in the child's
-  project settings included), so a child that has MCP servers and is meant to have direct tools does not turn codemode-only
-  now that `codemode.mode` defaults to `only`.
+- Codemode-only children (`subagent.childCodemode: "only"`, the default) get `codemode` in their tool selection
+  (`src/extensions/subagent/resolve.ts`: `+codemode`, or `codemode` first in the `--tools` list); the child's own
+  built-in codemode extension provides the tool. Every other child (`childCodemode: "inherit"`, or an agent definition
+  with `codemode: false`) has `codemode` excluded (`--exclude-tools codemode`, or left out of its `--tools` list), and
+  nothing turns it on again: your MCP extension must not activate codemode itself. A child that has MCP servers then
+  reaches the tools of `codemode`-exposure servers through `tool_search` (xpi's MCP extension activates it), so port that
+  rule too or give such a child its servers' tools by name. There is no `XPI_SUBAGENT_CHILD_CODEMODE` variable any more
+  and no `codemode.mode` setting to override.
 - Background scripts. In xpi the codemode built-in owns the mechanism and the subagent extension owns the policy; the
   `codemode` tool is not wrapped, proxied or replaced. The host must provide:
   - A script controller exported from the package index, `codemodeScripts` (`src/extensions/codemode/scripts.ts`): `owner`,

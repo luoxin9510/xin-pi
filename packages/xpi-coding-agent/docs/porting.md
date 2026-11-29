@@ -61,7 +61,7 @@ graph TD
 
 | Pick | Port these units | Host must have | Turn off what you do not want |
 |---|---|---|---|
-| [codemode](#codemode) | codemode | tool registration, worker threads (Node or Bun), WebAssembly; for the frozen description, `ToolLoadout.beforeRequest` and `recorded`, `pi.sendMessage` with `deliverAs` and `registerMessageRenderer` (without them, set `codemode.mode` to `on` and the description is rebuilt as the registry changes) | `codemode.mode: "on"`, `codemode.coreTools`, `codemode.indexBudget`, `codemode.describeBudget` |
+| [codemode](#codemode) | codemode | tool registration, worker threads (Node or Bun), WebAssembly; for the frozen description, `ToolLoadout.beforeRequest` and `recorded`, `pi.sendMessage` with `deliverAs` and `registerMessageRenderer` (without them the description is rebuilt as the registry changes) | `codemode.coreTools`, `codemode.indexBudget`, `codemode.describeBudget` |
 | [Agent tool](#subagents-agent-tool) | codemode, subagents | rpc mode with xpi's flags, child processes, session files, the core changes listed under [subagents](#subagents) | the other subagent options, by settings or wiring lines |
 | [names and SendMessage](#subagents-names-and-sendmessage), [background](#subagents-background), [panel and screens](#subagents-panel-and-screens), [workflows](#workflows) | codemode, subagents | as the Agent tool, plus what each option lists | the options you do not want |
 | [relay](#relay) | relay, codemode | virtual models (`core/virtual-models.ts`), the `agent_before_settle` boundary with compaction drafts, `context_with_system`, and four core changes for codemode-only tools (unlisted tools, a nested `terminate`, repair of a direct call, the hand-off signal) | `-builtin:relay`; with codemode off its tools fall back to direct tools |
@@ -106,7 +106,7 @@ Paths below are relative to the repository root; `coding-agent/` stands for `pac
   connected, so "connected, no tools" is told apart from a failure); and the `signature` and `namespace` fields of
   `xpi-codemode`'s `toolsJson` (`packages/xpi-codemode/src/runtime/prelude-source.ts`, `execution.ts`, `protocol.ts`),
   which put the signature in the error for a wrong tool name. A host without `beforeRequest`/`recorded` keeps the
-  description following its registry, as before.
+  description following its registry, as before. Codemode has no `on` mode (removed, decision 30 of `.scratch/xpi-codemode`): it is on or off, and a session recorded under `on` recomputes its description once on resume.
 - **Usage by model** (optional to the host, spec 03 section 7): `usageByModel` on `AgentToolResult` /
   `AfterToolCallResult` (`packages/xpi-agent-core/src/types.ts`), `ToolResultMessage` and the `ModelUsage` type
   (`packages/xpi-ai/src/types.ts`) and the `tool_result` event and result (`src/core/extensions/types.ts`,
@@ -158,10 +158,9 @@ needs the codemode unit.
   `invocation.ts`); flag names in `resolveChild` (`resolve.ts`) and the system prompt flags in `runChild`
   (`runner.ts`); the model aliases (`subagent.models`); import paths (`xpi-*`).
 - **The child**: a subagent is your agent's CLI with the same subagent extension loaded. It gets
-  `XPI_SUBAGENT_DEPTH=1` (the extension then registers no `Agent` tool) and, for codemode-only children,
-  `XPI_SUBAGENT_CHILD_CODEMODE=only` (`resolve.ts`), on which `index.ts` registers `createCodemodeExtension({ mode:
-  "only" })` in the child; other children get `XPI_SUBAGENT_CHILD_CODEMODE=on`, which the built-in codemode extension reads
-  before its settings. Your agent must pass both variables through to extensions.
+  `XPI_SUBAGENT_DEPTH=1` (the extension then registers no `Agent` tool), and a tool selection that has `codemode` for
+  codemode-only children and excludes it for the others (`resolve.ts`). Your agent must pass the variable through to
+  extensions.
 - **Linux**: each child runs in its own process group (`process-tree.ts`), so stopping it or the parent's exit signals
   its whole tree; `git` on the PATH for worktree isolation. **macOS**: the same.
 - **Guide**: [Porting the subagent extension](subagent-porting.md).

@@ -218,16 +218,16 @@ Each server tool is registered as `mcp__<server>__<tool>`. The server's `exposur
 
 | Exposure | Behavior | Typical use |
 |---|---|---|
-| `codemode` (default) | Callable from [`codemode`](cli.md#tools) scripts, but not declared to the model. The codemode description has one line for the server; `describeNamespace("mcp__<server>")` returns every signature and the server's instructions in one result, and `searchTools()`, `describeTool()`, `listNamespaces()` and `ALL_TOOLS` find the rest. | General MCP servers, especially when scripts should combine or filter calls. |
+| `codemode` (default) | Callable from [`codemode`](cli.md#tools) scripts, but not declared to the model. The codemode description has one line for the server; `describeNamespace("mcp__<server>")` returns every signature and the server's instructions in one result, and `searchTools()`, `describeTool()`, `listNamespaces()` and `ALL_TOOLS` find the rest. | General MCP servers, especially when scripts should combine or filter calls. With codemode off, the tools load through `tool_search` like `deferred` ones. |
 | `deferred` | Not declared until [`tool_search`](cli.md#tools) loads a match for the next model call. | Large servers whose tools should be called directly after discovery. |
 | `direct` | Declared to the model like a built-in tool and also callable from codemode. | Small, frequently used tool sets. |
 | `hidden` | Registered but unreachable. | Servers or tools that should remain unavailable. |
 
 `codemode-deferred` is accepted as an alias for `codemode`.
 
-While `codemode` is active, the servers with `codemode` or `deferred` tools are listed in the codemode description, one line each with the configured `description` or, once connected, the first sentence of the server instructions, and the tool count. The `mcp_servers` section of the system prompt is then empty; whether it is empty is decided once, at the session's first run. Without codemode, servers with `codemode` or `deferred` tools are listed in the `mcp_servers` section as before, with how their tools are reached and one line from the configured `description` or, once connected, from the server instructions; Pi updates the section when a prompt starts, after waiting for servers with `direct` tools, and appends the new section to the conversation when it changed. `describeNamespace()` and the `namespace` option of `searchTools()` accept `mcp__dev-radius`, `mcp__dev_radius`, `dev-radius`, or `dev_radius`.
+While `codemode` is active, the servers with `codemode` or `deferred` tools are listed in the codemode description, one line each with the configured `description` or, once connected, the first sentence of the server instructions, and the tool count. The `mcp_servers` section of the system prompt is then empty; whether it is empty is decided once, at the session's first run. Without codemode, servers with `codemode` or `deferred` tools are listed in the `mcp_servers` section as `tool_search` servers, with one line from the configured `description` or, once connected, from the server instructions; Pi updates the section when a prompt starts, after waiting for servers with `direct` tools, and appends the new section to the conversation when it changed. `describeNamespace()` and the `namespace` option of `searchTools()` accept `mcp__dev-radius`, `mcp__dev_radius`, `dev-radius`, or `dev_radius`.
 
-Pi activates `codemode` when a server with `codemode` exposure connects. It activates `tool_search` for a server with `deferred` exposure. To make the model see a tool without searching, give it `direct` exposure with `toolExposure`.
+Pi never activates `codemode`: it is a default tool, and a session that took it out (`--tools -codemode`, `defaultTools`, an agent with `codemode: false`) stays without it. Pi activates `tool_search` for a server with `deferred` exposure, and for a server with `codemode` exposure while `codemode` is not active, so those tools are still reachable. To make the model see a tool without searching, give it `direct` exposure with `toolExposure`.
 
 `toolExposure` overrides the server exposure for individual tools. Keys are exact server tool names or patterns where `*` matches any characters. Exact names win over patterns; among patterns, the first match wins. A server with `hidden` exposure can expose only selected tools:
 
@@ -253,7 +253,7 @@ Tools with `codemode` or `deferred` exposure can be reached through either indir
 
 `--tools` does not remove MCP tools unless one of its entries starts with `mcp__`; `pi --tools read,codemode,'mcp__radius__*'` keeps only the tools of `radius`. `--exclude-tools` accepts the same patterns, and `--no-mcp` disables MCP for one run (see [Tools](cli.md#tools)).
 
-`codemode` is a default tool, so it is active without MCP servers unless `defaultTools` removes it (`"-codemode"`, see [settings](settings.md#tools)). When it was removed, MCP servers with `codemode` exposure turn it on again; to prevent that, set `"autoEnableCodemode": false` beside `mcpServers`. A project value overrides the user-level value. Pi warns once when neither `codemode` nor `tool_search` is active and non-direct tools cannot be called.
+`codemode` is a default tool, so it is active without MCP servers unless `defaultTools` removes it (`"-codemode"`, see [settings](settings.md#tools)). When it was removed (or an agent definition has `codemode: false`), codemode stays off: it is never turned on again for MCP servers. Their `codemode`-exposure tools are then reached like `deferred` ones, through `tool_search`, which the MCP extension activates, and the `mcp_servers` section of the system prompt lists the servers as `tool_search` servers. The `autoEnableCodemode` key that older versions read from `mcp.json` is gone and is ignored. Pi warns once when neither `codemode` nor `tool_search` is active (for example with an explicit `--tools` list that names neither) and non-direct tools cannot be called.
 
 Text results over 20 KB reach the model with their middle removed around a `…N chars truncated…` marker. The full text is saved to a temporary file named in the result. Codemode scripts receive the complete result and can reduce it before returning output to the model.
 
@@ -291,7 +291,7 @@ Changes to enabled state or exposure apply only to the current session. A file-c
 
 An installed extension that registers `/mcp`, such as `pi-mcp-adapter`, replaces the built-in MCP support for sessions. Pi then does not read `mcp.json` or connect its servers in a session, and `/mcp` belongs to the extension. Remove the extension to restore the built-in behavior. To disable built-in MCP support without a replacement, disable `mcp` under Built-in in `pi config`, or set `"extensions": ["-builtin:mcp"]` in [settings](settings.md#resources). `--no-mcp` disables it for one run.
 
-An extension that registers `codemode` or `tool_search` similarly replaces the built-in tool with that name. Pi activates the replacement for MCP servers and waits for the servers its calls need only when it declares [`reachesTools`](extensions.md#tool-exposure). Shell-level `pi mcp` commands always use the built-in implementation.
+An extension that registers `codemode` or `tool_search` similarly replaces the built-in tool with that name. Pi uses the replacement for MCP servers and waits for the servers its calls need only when it declares [`reachesTools`](extensions.md#tool-exposure). Shell-level `pi mcp` commands always use the built-in implementation.
 
 ### Use MCP from the SDK
 
