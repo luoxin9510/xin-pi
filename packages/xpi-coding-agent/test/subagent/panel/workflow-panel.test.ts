@@ -64,7 +64,7 @@ test("a workflow's row names it and shows the last log line; agents are grouped 
 	const rowOf = (text: string) => lines.findIndex((l) => l.includes(text));
 	assert.match(lines[rowOf("workflow greet")]!, /workflow greet \(S\d+\).*halfway there/);
 	const order = ["    find", "wp1-a", "wp1-c", "    fix", "wp1-b", "wp1-d"].map((text) =>
-		lines.findIndex((l) => (text.startsWith(" ") ? l === text : l.includes(text))),
+		text.startsWith(" ") ? lines.indexOf(text) : lines.findIndex((l) => l.includes(text)),
 	);
 	assert.ok(
 		order.every((n) => n > 0),
