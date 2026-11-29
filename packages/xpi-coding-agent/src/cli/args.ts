@@ -106,6 +106,9 @@ const RESUME_FLAGS = new Set([
 	"-nc",
 	"--system-prompt",
 	"--append-system-prompt",
+	// xin-pi: the system prompt's own cache region, and whether a failing -e package stops the start.
+	"--system-prompt-tail",
+	"--strict-extensions",
 	"--approve",
 	"-a",
 	"--no-approve",

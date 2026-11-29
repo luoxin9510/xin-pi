@@ -624,6 +624,12 @@ describe("parseArgs resumeFlags", () => {
 		]);
 	});
 
+	test("records xin-pi's own instruction and extension flags", () => {
+		const result = parseArgs(["--system-prompt-tail", "./tail.md", "--strict-extensions", "-e", "npm:x"]);
+
+		expect(result.resumeFlags).toEqual(["--system-prompt-tail", "./tail.md", "--strict-extensions", "-e", "npm:x"]);
+	});
+
 	test("leaves out flags kept in the session, session pickers, secrets, cosmetics and messages", () => {
 		const result = parseArgs([
 			"--model",

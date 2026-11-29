@@ -227,7 +227,7 @@ Only force a capability supported by the complete terminal path. Unsupported esc
 
 Pi turns on key, mouse, and paste reporting while it runs, and the alternate screen in fullscreen mode. It turns them off when it exits. If Pi is killed (`kill -9`, Task Manager, out of memory), they stay on and the shell types the reports into the prompt.
 
-The real fix is to find what kills Pi and stop it. Look for `JavaScript heap out of memory` in the terminal, or a script or IDE that ends the process, and [open an issue](https://github.com/earendil-works/pi/issues) with what you find.
+The real fix is to find what kills Pi and stop it. Look for `JavaScript heap out of memory` in the terminal, or a script or IDE that ends the process, and [open an issue](https://github.com/luoxin9510/xin-pi/issues) with what you find.
 
 To reset the terminal, run this in the affected pane. Starting and quitting Pi again is not enough.
 
@@ -265,24 +265,24 @@ Reports never contain prompts or model output. Pi sends them only after the term
 
 Pi tells the terminal how to bring the session back after the terminal restarts, with the [Program Resume Protocol (OSC 7577)](https://www.superlogical.com/rex/docs/build/program-resume). Terminals that support it set `OSC7577_TOKEN` in the environment; Pi reports only when it is set.
 
-The command contains everything needed to resume the session, because the terminal runs it without Pi's environment: the session ID, `--agent-dir` and `--session-dir` when those folders are not the default, and the restriction and resource flags Pi was started with, as typed (tools, extensions, skills, prompt templates, themes, context files, system prompts, project trust, `--models`). For example, `pi --session <id> -t read,grep`. The terminal runs it in the session's directory. Other flags are left out, because the session keeps its model, thinking level, and name. The command Pi prints when you quit is the same without the repeated flags.
+The command contains everything needed to resume the session, because the terminal runs it without Pi's environment: the session ID, `--agent-dir` and `--session-dir` when those folders are not the default, and the restriction and resource flags Pi was started with, as typed (tools, extensions, skills, prompt templates, themes, context files, system prompts, project trust, `--models`). For example, `xpi --session <id> -t read,grep`. The terminal runs it in the session's directory. Other flags are left out, because the session keeps its model, thinking level, and name. The command Pi prints when you quit is the same without the repeated flags.
 
 Pi updates the command when you start, resume, or fork a session, and once a new session has its first message. It removes the command while a new session has no messages, when you quit (`Ctrl+D`, `Ctrl+C` twice, `/quit`), and, if Pi was started with flags, when you open a session from another directory, because relative paths in the flags would point elsewhere. When the terminal closes or restarts and ends Pi, Pi leaves the command in place, so the terminal can resume it.
 
 The terminal resumes a command only if a rule trusts it. Rex rules with a `flags` table do not work for Pi yet (Node overwrites the command line Rex checks them against), so add one rule per flag combination you use, with the flags in the order you type them. In Rex's `init.lua`:
 
 ```lua
--- One rule per command: the words after `pi`, as Pi reports them.
-local function trust_pi(name, ...)
-	rex.set("resume.trust.pi_" .. name, { command = { "pi", ... } })
+-- One rule per command: the words after `xpi`, as xpi reports them.
+local function trust_xpi(name, ...)
+	rex.set("resume.trust.xpi_" .. name, { command = { "xpi", ... } })
 end
 
 local id = rex.match.uuid
-trust_pi("plain", "--session", id)
-trust_pi("readonly", "--session", id, "-t", "read,grep,find,ls")
-trust_pi("readonly_noext", "--session", id, "-t", "read,grep,find,ls", "--no-extensions")
+trust_xpi("plain", "--session", id)
+trust_xpi("readonly", "--session", id, "-t", "read,grep,find,ls")
+trust_xpi("readonly_noext", "--session", id, "-t", "read,grep,find,ls", "--no-extensions")
 -- A separate profile set with XPI_CODING_AGENT_DIR and XPI_CODING_AGENT_SESSION_DIR: absolute paths, before --session
-trust_pi("work", "--agent-dir", "/home/you/.pi/work/agent", "--session-dir", "/home/you/.pi/work/agent/sessions", "--session", id)
+trust_xpi("work", "--agent-dir", "/home/you/.pi/work/agent", "--session-dir", "/home/you/.pi/work/agent/sessions", "--session", id)
 ```
 
 A Pi started with a combination no rule lists comes back as a plain shell, not without its flags.
