@@ -200,7 +200,7 @@ jobs:
   # Packs every package and installs each into a clean consumer to smoke-test it, with install scripts off. Slow and
   # not affected by most PRs, so it runs on pushes to main only.
   package-install:
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.head_ref == 'ci-env-align' # TEMP: one PR run, reverted before merge
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
