@@ -57,6 +57,7 @@ export interface Scenario {
 	sessionFile?: string;
 	promptError?: string; // answer the prompt command with success: false
 	abortSettles?: boolean; // answer an rpc abort with agent_settled aborted: true
+	startDelayMs?: number; // block the process this long before it reads stdin: a slow start on a loaded machine
 	writeFile?: string; // create this file in the child's cwd when the prompt arrives
 	logFile?: string; // append "start" at process start and "line <n>" before each line
 	hold?: { line: number; starts: number }; // before that line, wait (at most 4 s) until the log has that many "start"

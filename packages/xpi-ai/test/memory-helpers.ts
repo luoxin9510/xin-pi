@@ -32,8 +32,17 @@ export async function allocatedBytes(run: () => unknown): Promise<number> {
 	return after - before + freed;
 }
 
-/** Whether `reference` is collected once nothing else holds its target. */
-export async function isCollected(reference: WeakRef<object>): Promise<boolean> {
-	await collectGarbage();
-	return reference.deref() === undefined;
+/**
+ * The references whose targets are still alive once nothing else should hold them. A collection does not always finalize a
+ * weak reference at once (a target can survive a round or two for reasons inside the engine), so this collects up to
+ * `rounds` times with a short wait between and returns as soon as none is left: a real leak still fails, within seconds.
+ */
+export async function survivors(references: WeakRef<object>[], rounds = 50): Promise<WeakRef<object>[]> {
+	let alive = references;
+	for (let round = 0; round < rounds && alive.length > 0; round++) {
+		await collectGarbage();
+		alive = alive.filter((reference) => reference.deref() !== undefined);
+		if (alive.length > 0) await new Promise((resolve) => setTimeout(resolve, 10));
+	}
+	return alive;
 }

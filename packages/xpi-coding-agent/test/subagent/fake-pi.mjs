@@ -7,6 +7,7 @@
 //   across several children), hold?: { line, starts } (before that line, wait until the log has that many "start"
 //   entries, at most 4 s: siblings that should run at the same time are seen to, however slow the machine),
 //   reply?: string[] (lines for a second prompt: the child stays up after `lines` and plays these when one comes),
+//   startDelayMs?: number (block this long before reading stdin; a signal still ends it: a slow start on a loaded machine),
 //   takeSteers?: boolean (answer a steer command with a user message_end carrying its text),
 //   byPrompt?: { [text]: string[] } (lines to play instead of `lines` when the prompt contains that text; first match) }
 // Like pi, it waits for a `prompt` command on stdin, answers it with a response, then plays the lines. Without `hang` it
@@ -74,6 +75,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let played = false;
 let replied = false;
 
+if (scenario.startDelayMs) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, scenario.startDelayMs);
 const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
 rl.on("line", async (line) => {
   const cmd = JSON.parse(line);
