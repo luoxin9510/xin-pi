@@ -296,7 +296,7 @@ package runs; then `roost` and `other`), `mcp-conformance`, and `bun-binary`. On
 `package-install` job runs `npm run check:package-install` (packs each package, installs it into a clean consumer with
 `--ignore-scripts`, smoke-tests it; it rebuilds node-pty in the consumer). It is part of the ci.yml run on main, so a red
 `package-install` blocks `release:tag` like any other job; when it failed on the npm registry (each consumer installs
-third-party dependencies from it), rerun it with `gh run rerun <run-id> --failed`. Every test command in the `test` jobs runs
+third-party dependencies from it), rerun it with `gh run rerun <run-id> --failed` on the run for main's HEAD (`gh run list --workflow ci.yml --commit "$(git rev-parse origin/main)"`): ci.yml cancels in-progress runs per ref (`concurrency` with `cancel-in-progress`), so rerunning an older main run cancels the HEAD run that `release:tag` checks while it is still running. Every test command in the `test` jobs runs
 through `./test.sh <command...>`: an empty environment (`env -i`; only PATH, CI, GITHUB_ACTIONS and NODE_EXTRA_CA_CERTS pass on), a temporary
 HOME and TMPDIR, `TZ=UTC`, `LANG=C`, `XPI_NO_LOCAL_LLM=1`, no API keys, so a runner's credentials or `~/.pi/agent`
 cannot reach the tests and CI behaves like a local run. node-pty is built (`npm rebuild node-pty`, the one
