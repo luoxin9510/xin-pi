@@ -42,7 +42,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: coding-agent
+          # coding-agent is the slowest package: its node:test suites and its vitest run are two jobs. Together they run
+          # what `npm run test` of packages/xpi-coding-agent runs (keep the two in step with that script).
+          - name: coding-agent-node
+          - name: coding-agent-vitest
           - name: roost
           - name: other
     steps:
@@ -68,7 +71,7 @@ jobs:
       # xpi-roost's tests and coding-agent's builtin:roost tests start real PTYs: node-pty's native part is built here
       # (install scripts are off above).
       - name: Build node-pty
-        if: matrix.name == 'roost' || matrix.name == 'coding-agent'
+        if: matrix.name == 'roost' || startsWith(matrix.name, 'coding-agent')
         run: npm rebuild node-pty
 
       - name: Build
@@ -81,6 +84,15 @@ jobs:
           if [ "$SUITE" = roost ]; then
             # real daemons, hosts and PTYs: kept out of "other" and of ./test.sh (no "test" script)
             npm run test:roost --workspace packages/xpi-roost
+            exit 0
+          fi
+          if [ "$SUITE" = coding-agent-node ]; then
+            npm run test:subagent --workspace packages/xpi-coding-agent
+            npm run test:upstream --workspace packages/xpi-coding-agent
+            exit 0
+          fi
+          if [ "$SUITE" = coding-agent-vitest ]; then
+            npm exec --workspace packages/xpi-coding-agent -- vitest --run
             exit 0
           fi
           if [ "$SUITE" != other ]; then
