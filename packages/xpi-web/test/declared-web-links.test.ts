@@ -76,6 +76,7 @@ const config: WebConfig = {
 	exemptEndpoints: [],
 	jinaReader: true,
 	dispatcherOptions: {},
+	search: { order: [], customProviders: {} },
 };
 
 test("HTML extraction surfaces declared documentation links without broad URL heuristics", async () => {

@@ -9,7 +9,33 @@ export {
 	resolveFetchTimeoutMs,
 } from "./extract.ts";
 export { extractPDFToMarkdown, isPDF, type PDFExtractResult } from "./pdf-extract.ts";
-export type { QueryResultData, SearchResult } from "./search/types.ts";
+export { parseCustomSearchProviders } from "./search/custom.ts";
+export {
+	BUILTIN_SEARCH_PROVIDERS,
+	type ChainSearchOptions,
+	expandQueryString,
+	normalizeQueryList,
+	type QuerySearchOutcome,
+	resolveSearchProviders,
+	runSearchQueries,
+	type SearchProviderEntry,
+	searchQueries,
+	searchWithProviders,
+} from "./search/providers.ts";
+export type {
+	ApiProviderSettings,
+	ChainSearchResponse,
+	CustomSearchProviderConfig,
+	GetProviderCredentials,
+	ProviderCredentials,
+	QueryResultData,
+	RecencyFilter,
+	SearchContext,
+	SearchOptions,
+	SearchResponse,
+	SearchResult,
+	WebSearchSettings,
+} from "./search/types.ts";
 export {
 	type CheckedLookupOptions,
 	createCheckedLookup,

@@ -1,4 +1,5 @@
 import type { EnvHttpProxyAgent } from "undici";
+import type { GetProviderCredentials, WebSearchSettings } from "./search/types.ts";
 
 /**
  * Everything the fetch side needs from settings, resolved by the caller (`builtin:web` in the coding agent).
@@ -15,4 +16,8 @@ export interface WebConfig {
 	jinaReader: boolean;
 	/** Options of xpi's global HTTP dispatcher (idle timeouts, proxy), copied into the checked dispatcher. */
 	dispatcherOptions: EnvHttpProxyAgent.Options;
+	/** Search providers: keys, base URLs, custom providers and the provider order (`web.*`). */
+	search: WebSearchSettings;
+	/** Credentials of the model registry for OpenAI and Kimi search; without it those two are unavailable. */
+	getProviderCredentials?: GetProviderCredentials;
 }
