@@ -86,12 +86,28 @@ export interface CodemodeToolOptions {
 	getCoreTools?: () => readonly string[] | undefined;
 	/** Token budget of the one-line entries. Default: {@link DEFAULT_CODEMODE_INDEX_BUDGET}. */
 	getIndexBudget?: () => number | undefined;
+	/**
+	 * Token budget of the signatures `describeNamespace()` returns for one namespace; over it the result lists names and
+	 * one sentence each. Default: {@link DEFAULT_CODEMODE_DESCRIBE_BUDGET}.
+	 */
+	getDescribeBudget?: () => number | undefined;
 	/** Namespaces that are configured but have no tools yet (MCP servers still connecting). */
 	getPendingNamespaces?: () => readonly PendingNamespace[];
 	/** Names announced earlier in the session (from the branch), so a restart does not announce them again. */
 	getAnnounced?: () => Iterable<string>;
 	/** A namespace appeared or went away after the description was committed. */
 	onNamespacesChanged?: (change: NamespaceChange) => void;
+	/**
+	 * Called once with a function that the host calls when the pending list changed: a server that was
+	 * `(connecting)` in the committed text and is neither pending nor registered after a grace period is announced as
+	 * unavailable. No loadout is needed, since a failed server registers nothing.
+	 */
+	watchPending?: (check: (pending: readonly PendingNamespace[]) => void) => void;
+	/**
+	 * The mode of the committed description of this session, once there is one. Set by
+	 * {@link createCodemodeToolDefinition}; the live {@link getMode} says what a new session would do.
+	 */
+	getCommittedMode?: () => CodemodeMode | undefined;
 }
 
 /** A namespace that is configured but not connected: the index shows it as `(connecting)`. */
@@ -103,7 +119,14 @@ export interface PendingNamespace {
 /** What changed in the namespaces since the description was committed. */
 export interface NamespaceChange {
 	added: readonly CodemodeIndexEntry[];
+	/**
+	 * Names announced in this process whose counts changed since they were reported. Only a message that has not been
+	 * sent yet takes them: a server registers its tools one by one, and the message says the final count.
+	 */
+	updated: readonly CodemodeIndexEntry[];
 	removed: readonly string[];
+	/** Namespaces that were `(connecting)` in the text and ended without tools (failed, needs sign-in, disabled). */
+	unavailable: readonly string[];
 }
 
 const TEXT_OUTPUT_SCHEMA: CodemodeJsonSchema = { type: "string" };
@@ -182,7 +205,7 @@ function describeGlobals(models: boolean): string {
 		"Globals:",
 		"- `text(value)`, `image(dataUrlOrImageBlock)`, `console.log(...)`, and top-level `return` add output; `exit()` ends the script. With several text items, each starts with a `==> text N/M <==` line, and `console` lines follow the other output in one `<console_output>` block. `image()` also saves the image to a temp file and the result names its path.",
 		"- `store(key, value)` and `load(key)` keep JSON values across codemode calls.",
-		"- `ALL_TOOLS`, `await searchTools(query, { limit?, namespace? })`, `await describeTool(name)`, `await describeNamespace(name | names, { json? })`, `await listNamespaces({ json? })`: find tools that are not declared here, such as MCP tools.",
+		"- `ALL_TOOLS`, `await searchTools(query, { limit?, namespace? })`, `await describeTool(name | names)`, `await describeNamespace(name | names, { json? })`, `await listNamespaces({ json? })`: find tools that are not declared here, such as MCP tools.",
 	];
 	if (models) {
 		lines.push(`- \`models\`: classifiers and image generation. Read ${CODEMODE_DOCS_PATH} first.`);
@@ -194,6 +217,8 @@ function describeGlobals(models: boolean): string {
 export const DEFAULT_CODEMODE_INLINE_BUDGET = SETTINGS_DEFAULTS.codemode.inlineBudget;
 /** Default for {@link CodemodeDescriptionOptions.indexBudget}, in estimated tokens. */
 export const DEFAULT_CODEMODE_INDEX_BUDGET = SETTINGS_DEFAULTS.codemode.indexBudget;
+/** Default for {@link CodemodeToolOptions.getDescribeBudget}, in estimated tokens. */
+export const DEFAULT_CODEMODE_DESCRIBE_BUDGET = SETTINGS_DEFAULTS.codemode.describeBudget;
 /** Default for the core tools: the `codemode.coreTools` default. */
 export const DEFAULT_CODEMODE_CORE_TOOLS: readonly string[] = SETTINGS_DEFAULTS.codemode.coreTools;
 /**
@@ -251,6 +276,11 @@ export interface CodemodeDescriptionOptions {
 	indexBudget?: number;
 	/** Namespaces that are configured but have no tools yet. */
 	pending?: readonly PendingNamespace[];
+	/**
+	 * Always write the index block, with `(none)` when it has no line: a committed description must carry the format
+	 * markers, or a resume would take it for an old one.
+	 */
+	alwaysIndexed?: boolean;
 	/** Replace named sentences of the intro ({@link CODEMODE_DESCRIPTION_SENTENCES}). */
 	replace?: Readonly<Record<string, string>>;
 	/** Lines added after the intro. */
@@ -322,6 +352,20 @@ export function firstSentence(text: string | undefined): string {
 	return sentence.length > MAX_SENTENCE_CHARS ? `${sentence.slice(0, MAX_SENTENCE_CHARS - 1).trimEnd()}…` : sentence;
 }
 
+/** Names shown in the line of a namespace that has no description of its own. */
+const MAX_LISTED_NAMES = 3;
+
+/** `get_stock, low_stock_report, …`: the first tool names of a namespace, without its `<namespace>__` prefix. */
+function listToolNames(namespaceId: string, members: readonly AgentTool<any>[]): string {
+	const prefix = `${namespaceId}__`;
+	const names = members.slice(0, MAX_LISTED_NAMES).map((tool) => {
+		const id = toCodemodeIdentifier(tool.name);
+		return id.startsWith(prefix) && id.length > prefix.length ? id.slice(prefix.length) : id;
+	});
+	const text = `${names.join(", ")}${members.length > names.length ? ", …" : ""}`;
+	return text.length > MAX_SENTENCE_CHARS ? `${text.slice(0, MAX_SENTENCE_CHARS - 1).trimEnd()}…` : text;
+}
+
 /**
  * The index entries of `tools`, in the fixed omission order: namespaces with a description, other namespaces,
  * single tools; by name inside a group.
@@ -342,10 +386,12 @@ export function buildIndexEntries(
 	const entries: CodemodeIndexEntry[] = [];
 	for (const [name, { namespace, tools: members }] of byName) {
 		const own = namespace?.description?.trim();
+		// A tool's own description says what that tool does, not what its namespace is for: with neither a
+		// description nor instructions the namespace line lists its first tool names.
 		const sentence = namespace
 			? firstSentence(own) ||
 				firstSentence(mcpServerSummary(undefined, namespace.instructions)) ||
-				firstSentence(members[0]?.description)
+				listToolNames(name, members)
 			: firstSentence(members[0]?.description);
 		entries.push({
 			name,
@@ -361,7 +407,8 @@ export function buildIndexEntries(
 		const sentence = firstSentence(namespace.description);
 		entries.push({ name, sentence, tools: 0, connecting: true, group: sentence ? 1 : 2 });
 	}
-	return entries.sort((a, b) => a.group - b.group || a.name.localeCompare(b.name));
+	// Code-unit order, not `localeCompare`: the order must not depend on ICU or the locale.
+	return entries.sort((a, b) => a.group - b.group || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 }
 
 /** `(14 tools)`, `(1 tool)`, `(connecting)`. The one place that decides what follows the sentence of a line. */
@@ -415,7 +462,7 @@ export function createCodemodeDescription(
 	if (options.append && options.append.length > 0) intro = `${intro}\n${options.append.join("\n")}`;
 	const sections = [intro, describeGlobals(options.models === true)];
 	const pending = options.pending ?? [];
-	if (callable.length === 0 && pending.length === 0) return sections.join("\n\n");
+	if (callable.length === 0 && pending.length === 0 && !options.alwaysIndexed) return sections.join("\n\n");
 
 	const shown = new Set<string>();
 	if (mode === "only") {
@@ -459,7 +506,8 @@ export function createCodemodeDescription(
 	}
 	const listed = callable.filter((tool) => !shown.has(tool.name));
 	const entries = buildIndexEntries(listed, (name) => options.namespaces?.get(name), pending);
-	sections.push([INDEX_LEAD_IN, ...fitIndexLines(entries, options.indexBudget)].join("\n"));
+	const lines = fitIndexLines(entries, options.indexBudget);
+	sections.push([INDEX_LEAD_IN, ...(lines.length > 0 ? lines : ["(none)"])].join("\n"));
 	return sections.join("\n\n");
 }
 
@@ -636,6 +684,7 @@ function computeCodemodeLoadout(loadout: ToolLoadout, options: CodemodeToolOptio
 		inlineBudget: options.getInlineBudget?.() ?? DEFAULT_CODEMODE_INLINE_BUDGET,
 		indexBudget: options.getIndexBudget?.() ?? DEFAULT_CODEMODE_INDEX_BUDGET,
 		pending: options.getPendingNamespaces?.() ?? [],
+		alwaysIndexed: true,
 	});
 	return { descriptions, mode };
 }
@@ -663,6 +712,8 @@ interface FrozenSession {
 	announced: Set<string>;
 	gone: Set<string>;
 	seen: Set<string>;
+	/** The tool count last reported for each name added in this process. */
+	counts: Map<string, number>;
 	/** Detection starts at the first request: before it, registering tools simply belong to the first text. */
 	armed: boolean;
 	/** `on` mode: the notes of declared tools, frozen with the text. */
@@ -681,6 +732,7 @@ function freezeSession(text: string, mode: CodemodeMode, options: CodemodeToolOp
 		announced: new Set(options.getAnnounced?.() ?? []),
 		gone: new Set(),
 		seen: new Set(),
+		counts: new Map(),
 		armed: false,
 	};
 }
@@ -707,12 +759,15 @@ function detectNamespaceChange(
 		);
 	}
 	const added: CodemodeIndexEntry[] = [];
+	const updated: CodemodeIndexEntry[] = [];
 	for (const entry of entries) {
 		if (entry.connecting) continue;
 		const inText = state.known.has(entry.name) || state.omittedNames.has(entry.name);
 		const countedNow = state.connecting.has(entry.name) && !state.announced.has(entry.name);
 		if ((!inText && !state.announced.has(entry.name)) || countedNow || state.gone.has(entry.name)) {
 			added.push(entry);
+		} else if (!entry.connecting && state.counts.has(entry.name) && state.counts.get(entry.name) !== entry.tools) {
+			updated.push(entry);
 		}
 	}
 	const removed: string[] = [];
@@ -721,6 +776,7 @@ function detectNamespaceChange(
 		// A name never seen in this process may only be a server that has not connected yet.
 		if (state.seen.has(name)) removed.push(name);
 	}
+	for (const entry of [...added, ...updated]) state.counts.set(entry.name, entry.tools);
 	for (const entry of added) {
 		state.announced.add(entry.name);
 		state.gone.delete(entry.name);
@@ -731,7 +787,9 @@ function detectNamespaceChange(
 		state.announced.delete(name);
 	}
 	for (const entry of entries) if (!entry.connecting) state.seen.add(entry.name);
-	if (added.length > 0 || removed.length > 0) options.onNamespacesChanged?.({ added, removed });
+	if (added.length > 0 || updated.length > 0 || removed.length > 0) {
+		options.onNamespacesChanged?.({ added, updated, removed, unavailable: [] });
+	}
 }
 
 /**
@@ -742,8 +800,11 @@ function detectNamespaceChange(
  * that text whatever the reason it started with. Later changes of the registry are reported through
  * `onNamespacesChanged`, never written into the text.
  */
-function createLoadoutPreparer(options: CodemodeToolOptions): (loadout: ToolLoadout) => ToolLoadoutChanges {
-	const sessions = new Map<string, FrozenSession>();
+function createLoadoutPreparer(
+	options: CodemodeToolOptions,
+	sessions: Map<string, FrozenSession>,
+): (loadout: ToolLoadout) => ToolLoadoutChanges {
+	watchPendingNamespaces(options, sessions);
 	return (loadout) => {
 		const sessionId = options.getSessionId?.();
 		let state = sessionId === undefined ? undefined : sessions.get(sessionId);
@@ -778,10 +839,14 @@ function createLoadoutPreparer(options: CodemodeToolOptions): (loadout: ToolLoad
 		// `on` mode notes are frozen with the text: the recorded ones, or the ones of the commit.
 		const descriptions: Record<string, string> = { [CODEMODE_TOOL_NAME]: state.text };
 		if (mode === "on") {
+			// Only the tools the codemode loadout annotates keep a frozen note: the declared tools a script can call. The
+			// description of any other declared tool (a model-only tool, one that stopped being callable) stays the core's.
+			const callableNames = new Set(getCodemodeCallableTools(loadout.callable).map((tool) => tool.name));
 			const live = recordedNotes ?? computeCodemodeLoadout(loadout, { ...options, getMode: () => "on" });
 			for (const tool of loadout.declared) {
+				if (!callableNames.has(tool.name)) continue;
 				const note = state.notes?.get(tool.name) ?? loadout.recorded.get(tool.name) ?? live.descriptions[tool.name];
-				if (note !== undefined && tool.name !== CODEMODE_TOOL_NAME) descriptions[tool.name] = note;
+				if (note !== undefined) descriptions[tool.name] = note;
 			}
 			state.notes ??= new Map();
 			for (const [name, note] of Object.entries(descriptions)) state.notes.set(name, note);
@@ -805,6 +870,36 @@ function changesOf(loadout: ToolLoadout, computed: Computed, mode: CodemodeMode)
 	};
 }
 
+/** Wait after the pending list lost a name before calling it unavailable: a server that connected registers its tools about then. */
+const PENDING_GRACE_MS = 1000;
+
+/**
+ * A server that was `(connecting)` in a committed text can fail without registering anything, so no registry refresh
+ * reports it. The host calls the check whenever the pending list changes; a name that is still `(connecting)` in the
+ * text a moment after it left the list is announced as unavailable.
+ */
+function watchPendingNamespaces(options: CodemodeToolOptions, sessions: ReadonlyMap<string, FrozenSession>): void {
+	options.watchPending?.((pending) => {
+		const live = new Set(pending.map((namespace) => toCodemodeIdentifier(namespace.name)));
+		for (const state of sessions.values()) {
+			const lost = [...state.connecting].filter((name) => !live.has(name));
+			if (lost.length === 0) continue;
+			setTimeout(() => {
+				const stillPending = new Set(
+					(options.getPendingNamespaces?.() ?? []).map((namespace) => toCodemodeIdentifier(namespace.name)),
+				);
+				const unavailable = lost.filter((name) => state.connecting.has(name) && !stillPending.has(name));
+				for (const name of unavailable) {
+					state.connecting.delete(name);
+					state.gone.add(name);
+				}
+				if (unavailable.length > 0)
+					options.onNamespacesChanged?.({ added: [], updated: [], removed: [], unavailable });
+			}, PENDING_GRACE_MS).unref();
+		}
+	});
+}
+
 /** Script globals that list or look up tools and namespaces, which the script may then call by any name. */
 const DISCOVERY_GLOBALS = /\b(searchTools|describeNamespace|listNamespaces|describeTool|ALL_TOOLS)\b/;
 
@@ -821,6 +916,15 @@ function getScriptReach(code: unknown): "all" | readonly string[] {
 export function createCodemodeToolDefinition(
 	options: CodemodeToolOptions = {},
 ): ToolDefinition<typeof codemodeSchema, CodemodeToolDetails | undefined> {
+	const sessions = new Map<string, FrozenSession>();
+	// Scripts read the mode of the committed text (`getCommittedMode`), not the live setting.
+	const runtimeOptions: CodemodeToolOptions = {
+		...options,
+		getCommittedMode: () => {
+			const sessionId = options.getSessionId?.();
+			return sessionId === undefined ? undefined : sessions.get(sessionId)?.mode;
+		},
+	};
 	return {
 		name: CODEMODE_TOOL_NAME,
 		label: CODEMODE_TOOL_NAME,
@@ -832,13 +936,13 @@ export function createCodemodeToolDefinition(
 		parameters: codemodeSchema,
 		// Scripts must not start other scripts.
 		exposure: "model-only",
-		prepareLoadout: createLoadoutPreparer(options),
+		prepareLoadout: createLoadoutPreparer(runtimeOptions, sessions),
 		reachesTools: (input) => getScriptReach(input.code),
 		// Capable models write the script as raw text instead of a JSON-escaped string.
 		constrainedSampling: { type: "grammar", variants: { openai_lark: CODEMODE_SOURCE_GRAMMAR } },
 		// The sandbox (worker, QuickJS wasm) loads on the first call, not at startup.
 		execute: async (toolCallId, params, signal, onUpdate, ctx) =>
-			(await loadCodemodeExecutor()).executeCodemode(toolCallId, params, signal, onUpdate, ctx, options),
+			(await loadCodemodeExecutor()).executeCodemode(toolCallId, params, signal, onUpdate, ctx, runtimeOptions),
 		...codemodeRenderers,
 	};
 }

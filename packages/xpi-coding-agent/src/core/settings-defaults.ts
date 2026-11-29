@@ -82,6 +82,7 @@ export const SETTINGS_DEFAULTS = {
 		coreTools: ["read", "edit", "write", "bash"],
 		inlineBudget: 3000,
 		indexBudget: 1200,
+		describeBudget: 4000,
 	},
 	cacheWarming: "streaming",
 	tuiMode: "fullscreen",

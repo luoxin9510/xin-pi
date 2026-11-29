@@ -714,6 +714,12 @@
           "minimum": 0,
           "description": "Estimated tokens available for the one-line namespace entries of the codemode description. 0 lists none, only how many can be looked up.",
           "default": 1200
+        },
+        "describeBudget": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Estimated tokens available for the signatures describeNamespace() returns for one namespace. Over it, the result lists each tool's name and one sentence, and describeTool([...]) gives the signatures of the ones needed. Instructions are always returned.",
+          "default": 4000
         }
       }
     },

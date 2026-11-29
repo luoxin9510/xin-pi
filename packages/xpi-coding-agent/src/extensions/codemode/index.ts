@@ -25,6 +25,8 @@ export interface CodemodeExtensionOptions {
 	coreTools?: readonly string[];
 	/** Overrides the `codemode.indexBudget` setting. */
 	indexBudget?: number;
+	/** Overrides the `codemode.describeBudget` setting. */
+	describeBudget?: number;
 	/** Expose the model catalog and classifiers to scripts as `models`. Default: `true`. */
 	models?: boolean;
 }
@@ -48,6 +50,11 @@ function readIndexBudget(pi: ExtensionAPI): number | undefined {
 	return typeof budget === "number" && Number.isFinite(budget) && budget >= 0 ? budget : undefined;
 }
 
+function readDescribeBudget(pi: ExtensionAPI): number | undefined {
+	const budget = pi.getSettings().codemode?.describeBudget;
+	return typeof budget === "number" && Number.isFinite(budget) && budget >= 0 ? budget : undefined;
+}
+
 function readInlineBudget(pi: ExtensionAPI): number | undefined {
 	const budget = pi.getSettings().codemode?.inlineBudget;
 	return typeof budget === "number" && Number.isFinite(budget) && budget >= 0 ? budget : undefined;
@@ -59,6 +66,7 @@ export function createCodemodeExtension(options: CodemodeExtensionOptions = {}):
 		let sessionId: string | undefined;
 		const announcer = createAnnouncer(pi);
 		let pending: readonly PendingNamespace[] = [];
+		let checkPending: ((pending: readonly PendingNamespace[]) => void) | undefined;
 		pi.on("session_start", (_event, ctx) => {
 			sessionId = ctx.sessionManager.getSessionId();
 			announcer.load(ctx.sessionManager.getBranch());
@@ -68,6 +76,7 @@ export function createCodemodeExtension(options: CodemodeExtensionOptions = {}):
 		pi.registerMessageRenderer(CODEMODE_NAMESPACES_MESSAGE_TYPE, renderNamespacesEntry);
 		pi.events.on(CODEMODE_PENDING_CHANNEL, (data) => {
 			pending = data as PendingNamespace[];
+			checkPending?.(pending);
 		});
 		pi.registerTool({
 			...createCodemodeToolDefinition({
@@ -82,7 +91,11 @@ export function createCodemodeExtension(options: CodemodeExtensionOptions = {}):
 				getSessionId: () => sessionId,
 				getCoreTools: () => options.coreTools ?? readCoreTools(pi),
 				getIndexBudget: () => options.indexBudget ?? readIndexBudget(pi),
+				getDescribeBudget: () => options.describeBudget ?? readDescribeBudget(pi),
 				getPendingNamespaces: () => pending,
+				watchPending: (check) => {
+					checkPending = check;
+				},
 				getAnnounced: () => announcer.names(),
 				onNamespacesChanged: (change) => announcer.notify(change),
 			}),

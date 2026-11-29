@@ -11,8 +11,9 @@ import { type NamespaceChange, renderIndexLine } from "./tool.ts";
 
 export const CODEMODE_NAMESPACES_MESSAGE_TYPE = "codemode-namespaces";
 
-/** Servers that connect together are one message. */
+/** Servers that connect together are one message: the timer restarts with every change, up to {@link MAX_WAIT_MS}. */
 const DEBOUNCE_MS = 250;
+const MAX_WAIT_MS = 2000;
 /** Lines of one message; the rest is counted. */
 const MAX_LINES = 20;
 
@@ -21,6 +22,8 @@ export interface NamespacesDetails {
 	/** The lines announced, by namespace name. */
 	added: { name: string; line: string }[];
 	removed: string[];
+	/** Namespaces the text showed as `(connecting)` that ended without tools. */
+	unavailable?: string[];
 }
 
 function renderLines(lines: readonly string[]): string[] {
@@ -38,6 +41,9 @@ export function renderNamespacesMessage(title: string, details: NamespacesDetail
 		parts.push(title, ...renderLines(details.added.map((entry) => entry.line)));
 	}
 	if (details.removed.length > 0) parts.push(`No longer available: ${details.removed.join(", ")}.`);
+	if (details.unavailable && details.unavailable.length > 0) {
+		parts.push(`Not available (the connection failed or needs a sign-in): ${details.unavailable.join(", ")}.`);
+	}
 	if (details.added.length > 0) {
 		parts.push(`Look one up with \`await describeNamespace("${details.added[0].name}")\`.`);
 	}
@@ -49,9 +55,11 @@ export const renderNamespacesEntry: MessageRenderer<NamespacesDetails> = (messag
 	if (!details) return undefined;
 	const count = details.added.length;
 	const gone = details.removed.length;
+	const failed = details.unavailable?.length ?? 0;
 	const parts = [
 		...(count > 0 ? [`${count} new namespace${count === 1 ? "" : "s"}`] : []),
 		...(gone > 0 ? [`${gone} removed`] : []),
+		...(failed > 0 ? [`${failed} unavailable`] : []),
 	];
 	let text = theme.fg("dim", `codemode: ${parts.join(", ")}`);
 	if (expanded) text += `\n${theme.fg("dim", typeof message.content === "string" ? message.content : "")}`;
@@ -85,8 +93,9 @@ export interface Announcer {
 
 export function createAnnouncer(pi: ExtensionAPI): Announcer {
 	let announced = new Map<string, string>();
-	let queued: NamespacesDetails = { added: [], removed: [] };
+	let queued: NamespacesDetails = { added: [], removed: [], unavailable: [] };
 	let timer: NodeJS.Timeout | undefined;
+	let firstQueuedAt = 0;
 
 	const send = (title: string, details: NamespacesDetails) => {
 		// The session may have been replaced while the message waited: its `pi` then throws, and nobody is left to tell.
@@ -108,13 +117,27 @@ export function createAnnouncer(pi: ExtensionAPI): Announcer {
 	const flush = () => {
 		timer = undefined;
 		const details = queued;
-		queued = { added: [], removed: [] };
-		if (details.added.length === 0 && details.removed.length === 0) return;
+		queued = { added: [], removed: [], unavailable: [] };
+		if (details.added.length === 0 && details.removed.length === 0 && !details.unavailable?.length) return;
 		send("New in codemode since the session started:", details);
 	};
 
 	return {
 		notify(change) {
+			// A server registers its tools one by one: a line still waiting to go out takes the latest count.
+			for (const entry of change.updated) {
+				if (!queued.added.some((queuedEntry) => queuedEntry.name === entry.name)) continue;
+				const line = renderIndexLine(entry);
+				announced.set(entry.name, line);
+				queued.added = queued.added.map((queuedEntry) =>
+					queuedEntry.name === entry.name ? { name: entry.name, line } : queuedEntry,
+				);
+			}
+			for (const name of change.unavailable) {
+				announced.delete(name);
+				queued.added = queued.added.filter((queuedEntry) => queuedEntry.name !== name);
+				if (!queued.unavailable?.includes(name)) queued.unavailable = [...(queued.unavailable ?? []), name];
+			}
 			for (const entry of change.added) {
 				const line = renderIndexLine(entry);
 				announced.set(entry.name, line);
@@ -123,13 +146,17 @@ export function createAnnouncer(pi: ExtensionAPI): Announcer {
 					{ name: entry.name, line },
 				];
 				queued.removed = queued.removed.filter((name) => name !== entry.name);
+				queued.unavailable = queued.unavailable?.filter((name) => name !== entry.name);
 			}
 			for (const name of change.removed) {
 				announced.delete(name);
 				queued.added = queued.added.filter((queuedEntry) => queuedEntry.name !== name);
 				if (!queued.removed.includes(name)) queued.removed.push(name);
 			}
-			timer ??= setTimeout(flush, DEBOUNCE_MS);
+			const now = Date.now();
+			if (timer === undefined) firstQueuedAt = now;
+			else clearTimeout(timer);
+			timer = setTimeout(flush, Math.max(0, Math.min(DEBOUNCE_MS, firstQueuedAt + MAX_WAIT_MS - now)));
 			timer.unref();
 		},
 		load(entries) {
@@ -144,7 +171,7 @@ export function createAnnouncer(pi: ExtensionAPI): Announcer {
 		dispose() {
 			if (timer) clearTimeout(timer);
 			timer = undefined;
-			queued = { added: [], removed: [] };
+			queued = { added: [], removed: [], unavailable: [] };
 		},
 	};
 }

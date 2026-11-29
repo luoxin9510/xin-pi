@@ -2,15 +2,17 @@
 // reused, and what is announced afterwards. The loadouts are plain objects, so no session and no model are involved.
 
 import { Type } from "typebox";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentTool } from "xpi-agent-core";
 import type { ToolLoadout, ToolNamespace } from "../src/core/extensions/types.ts";
+import { createAnnouncer, renderNamespacesMessage } from "../src/extensions/codemode/announce.ts";
 import {
 	buildIndexEntries,
 	CODEMODE_INDEX_MARKER,
 	type CodemodeToolOptions,
 	createCodemodeToolDefinition,
 	type NamespaceChange,
+	type PendingNamespace,
 	parseDescriptionNames,
 } from "../src/extensions/codemode/tool.ts";
 
@@ -30,6 +32,8 @@ interface Fixture {
 	beforeRequest?: boolean;
 	recorded?: Map<string, string>;
 	declared?: string[];
+	/** Tools a script may call. Default: `tools`. */
+	callable?: AgentTool[];
 	direct?: string[];
 }
 
@@ -37,7 +41,7 @@ function loadout(fixture: Fixture): ToolLoadout {
 	const direct = new Set(fixture.direct ?? []);
 	return {
 		declared: fixture.tools.filter((entry) => (fixture.declared ?? []).includes(entry.name)),
-		callable: fixture.tools,
+		callable: fixture.callable ?? fixture.tools,
 		registered: fixture.tools,
 		getExposure: (name) => (direct.has(name) ? "direct" : "codemode"),
 		isListed: () => true,
@@ -51,17 +55,26 @@ function loadout(fixture: Fixture): ToolLoadout {
 function setup(options: CodemodeToolOptions = {}) {
 	const changes: NamespaceChange[] = [];
 	let sessionId: string | undefined = "s1";
+	let watched: ((pending: readonly PendingNamespace[]) => void) | undefined;
 	const definition = createCodemodeToolDefinition({
+		watchPending: (check) => {
+			watched = check;
+		},
 		getSessionId: () => sessionId,
 		onNamespacesChanged: (change) => changes.push(change),
 		...options,
 	});
 	const prepare = (fixture: Fixture) => {
 		const result = definition.prepareLoadout?.(loadout(fixture));
-		return { text: result?.descriptions?.codemode ?? "", hidden: result?.hiddenDeclarations ?? [] };
+		return {
+			text: result?.descriptions?.codemode ?? "",
+			hidden: result?.hiddenDeclarations ?? [],
+			descriptions: result?.descriptions ?? {},
+		};
 	};
 	return {
 		changes,
+		checkPending: (pending: readonly PendingNamespace[]) => watched?.(pending),
 		prepare,
 		setSession: (id: string | undefined) => {
 			sessionId = id;
@@ -247,10 +260,165 @@ describe("announcing namespaces", () => {
 });
 
 describe("index entries", () => {
+	it("does not use one tool's description for a namespace that has neither description nor instructions", () => {
+		const many = Array.from({ length: 41 }, (_, index) =>
+			tool(`mcp__fixture__item_${index}`, "Current stock of one item."),
+		);
+		const entries = buildIndexEntries(many, () => ({ name: "mcp__fixture" }));
+		expect(entries).toHaveLength(1);
+		expect(entries[0].sentence).toBe("item_0, item_1, item_2, …");
+		expect(entries[0].tools).toBe(41);
+		// Three tools or fewer: all the names, no ellipsis. Instructions or a description still win.
+		expect(buildIndexEntries(many.slice(0, 2), () => ({ name: "mcp__fixture" }))[0].sentence).toBe("item_0, item_1");
+		expect(
+			buildIndexEntries(many, () => ({ name: "mcp__fixture", instructions: "Warehouse stock.\nMore." }))[0].sentence,
+		).toBe("Warehouse stock");
+		// A tool outside any namespace is described by its own sentence.
+		expect(buildIndexEntries([grep], () => undefined)[0].sentence).toBe("Search file contents");
+	});
+
+	it("sorts by code unit, not by locale", () => {
+		const entries = buildIndexEntries([tool("alpha", "A."), tool("Zeta", "Z."), tool("beta", "B.")], () => undefined);
+		expect(entries.map((entry) => entry.name)).toEqual(["Zeta", "alpha", "beta"]);
+	});
+
 	it("orders namespaces with a description, other namespaces, then single tools", () => {
 		const entries = buildIndexEntries([grep, docs, tickets], (name) =>
 			new Map([...docsNamespace, ...ticketsNamespace]).get(name),
 		);
 		expect(entries.map((entry) => entry.name)).toEqual(["mcp__tickets", "mcp__docs", "grep"]);
+	});
+});
+
+describe("on mode notes", () => {
+	it("keeps the format markers when every tool is declared natively and the index has no line", () => {
+		const { prepare } = setup({ getMode: () => "on" });
+		const text = prepare({ tools: [read], direct: ["read"], declared: ["read"], beforeRequest: true }).text;
+		// Without the marker a resume would take the text for an old one and recompute it.
+		expect(text).toContain(CODEMODE_INDEX_MARKER);
+		expect(text).toContain("(none)");
+		expect(parseDescriptionNames(text).mode).toBe("on");
+	});
+
+	it("freezes the note only of declared tools a script can call", () => {
+		const modelOnly = tool("Agent", "Start an agent.");
+		const { prepare } = setup({ getMode: () => "on" });
+		const committed = prepare({
+			tools: [read, modelOnly],
+			callable: [read],
+			declared: ["read", "Agent"],
+			beforeRequest: true,
+		});
+		expect(committed.descriptions.read).toContain("Codemode: `tools.read(args)`");
+		// A tool that is declared but not callable keeps whatever description the core gives it.
+		expect(committed.descriptions.Agent).toBeUndefined();
+		const later = prepare({ tools: [read, modelOnly], callable: [read], declared: ["read", "Agent"] });
+		expect(later.descriptions.Agent).toBeUndefined();
+		expect(later.descriptions.read).toBe(committed.descriptions.read);
+		// A tool that stopped being callable loses the note.
+		const stopped = prepare({ tools: [read, modelOnly], callable: [modelOnly], declared: ["read", "Agent"] });
+		expect(stopped.descriptions.read).toBeUndefined();
+	});
+});
+
+describe("late registration", () => {
+	const ticketTools = Array.from({ length: 5 }, (_, index) =>
+		tool(`mcp__tickets__t${index}`, `Ticket tool ${index}.`),
+	);
+	const ticketsNs = new Map(
+		ticketTools.map((entry) => [entry.name, { name: "mcp__tickets" } as ToolNamespace] as const),
+	);
+
+	it("reports the later counts of a server whose tools register one by one", () => {
+		const { prepare, changes } = setup();
+		prepare({ tools: [read], beforeRequest: true });
+		for (let count = 1; count <= ticketTools.length; count++) {
+			prepare({ tools: [read, ...ticketTools.slice(0, count)], namespaces: ticketsNs });
+		}
+		expect(changes[0].added.map((entry) => `${entry.name}:${entry.tools}`)).toEqual(["mcp__tickets:1"]);
+		expect(changes.slice(1).map((change) => change.updated.map((entry) => entry.tools))).toEqual([
+			[2],
+			[3],
+			[4],
+			[5],
+		]);
+		// Nothing changes once the count is stable.
+		prepare({ tools: [read, ...ticketTools], namespaces: ticketsNs });
+		expect(changes).toHaveLength(5);
+	});
+
+	describe("the message", () => {
+		afterEach(() => vi.useRealTimers());
+
+		it("is one message with the final count, whichever step registered it", () => {
+			vi.useFakeTimers();
+			const sent: { content: string }[] = [];
+			const announcer = createAnnouncer({
+				sendMessage: (message: { content: string }) => {
+					sent.push(message);
+				},
+			} as never);
+			const { prepare } = setup({ onNamespacesChanged: (change) => announcer.notify(change) });
+			prepare({ tools: [read], beforeRequest: true });
+			for (let count = 1; count <= ticketTools.length; count++) {
+				prepare({ tools: [read, ...ticketTools.slice(0, count)], namespaces: ticketsNs });
+			}
+			vi.advanceTimersByTime(300);
+			expect(sent).toHaveLength(1);
+			expect(sent[0].content).toContain("- mcp__tickets: t0, t1, t2, … (5 tools)");
+			// Late counts after the message went out are not announced again.
+			const extra = tool("mcp__tickets__t5", "More.");
+			prepare({
+				tools: [read, ...ticketTools, extra],
+				namespaces: new Map([...ticketsNs, [extra.name, { name: "mcp__tickets" }]]),
+			});
+			vi.advanceTimersByTime(3000);
+			expect(sent).toHaveLength(1);
+			announcer.dispose();
+		});
+
+		it("says a namespace is unavailable", () => {
+			expect(renderNamespacesMessage("New:", { added: [], removed: [], unavailable: ["mcp__x"] })).toBe(
+				"Not available (the connection failed or needs a sign-in): mcp__x.",
+			);
+		});
+	});
+
+	describe("a server that never connects", () => {
+		afterEach(() => vi.useRealTimers());
+
+		it("is announced as unavailable once it leaves the pending list without tools", () => {
+			vi.useFakeTimers();
+			let pending: PendingNamespace[] = [{ name: "mcp__tickets" }];
+			const { prepare, changes, checkPending } = setup({ getPendingNamespaces: () => pending });
+			expect(prepare({ tools: [read], beforeRequest: true }).text).toContain("- mcp__tickets: (connecting)");
+			// Still pending: nothing to say.
+			checkPending(pending);
+			vi.advanceTimersByTime(2000);
+			expect(changes).toEqual([]);
+			// The connection failed: no tools, and the list no longer names it.
+			pending = [];
+			checkPending(pending);
+			vi.advanceTimersByTime(2000);
+			expect(changes).toHaveLength(1);
+			expect(changes[0].unavailable).toEqual(["mcp__tickets"]);
+			// Said once.
+			checkPending(pending);
+			vi.advanceTimersByTime(2000);
+			expect(changes).toHaveLength(1);
+		});
+
+		it("is not unavailable when its tools registered meanwhile", () => {
+			vi.useFakeTimers();
+			let pending: PendingNamespace[] = [{ name: "mcp__tickets" }];
+			const { prepare, changes, checkPending } = setup({ getPendingNamespaces: () => pending });
+			prepare({ tools: [read], beforeRequest: true });
+			pending = [];
+			checkPending(pending);
+			prepare({ tools: [read, tickets], namespaces: ticketsNamespace });
+			vi.advanceTimersByTime(2000);
+			expect(changes.flatMap((change) => change.unavailable)).toEqual([]);
+			expect(changes[0].added.map((entry) => entry.name)).toEqual(["mcp__tickets"]);
+		});
 	});
 });

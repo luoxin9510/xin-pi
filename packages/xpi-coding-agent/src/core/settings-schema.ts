@@ -218,6 +218,14 @@ const CodemodeSettingsSchema = Type.Object({
 			default: SETTINGS_DEFAULTS.codemode.indexBudget,
 		}),
 	),
+	describeBudget: Type.Optional(
+		Type.Number({
+			minimum: 0,
+			description:
+				"Estimated tokens available for the signatures describeNamespace() returns for one namespace. Over it, the result lists each tool's name and one sentence, and describeTool([...]) gives the signatures of the ones needed. Instructions are always returned.",
+			default: SETTINGS_DEFAULTS.codemode.describeBudget,
+		}),
+	),
 });
 
 const PackageSourceSchema = Type.Union(

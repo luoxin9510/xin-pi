@@ -359,7 +359,7 @@ describe("AgentSession MCP integration", () => {
 		expect(nestedToolNames(harness)).toEqual([searchName, "mcp__docs__fail", "mcp__docs__shot"]);
 		// The description has one line for the server and no declaration of its tools.
 		const codemode = harness.session.agent.state.tools.find((tool) => tool.name === "codemode");
-		expect(codemode?.description).toContain("- mcp__docs: Search the docs (3 tools)");
+		expect(codemode?.description).toContain("- mcp__docs: search, fail, shot (3 tools)");
 		expect(codemode?.description).not.toContain("### `mcp__docs__");
 		expect(codemode?.description).not.toContain("Shared MCP Types:");
 
@@ -828,7 +828,7 @@ return { docs, text, sameForAliases: aliases.every((alias) => JSON.stringify(ali
 		expect(systemMessages).toHaveLength(1);
 		expect(serversSection(harness)).toBeUndefined();
 		expect(harness.session.agent.state.tools.find((tool) => tool.name === "codemode")?.description).toBe(frozen);
-		expect(JSON.stringify(announcements()[0])).toContain("- mcp__slow: Slow docs (1 tool)");
+		expect(JSON.stringify(announcements()[0])).toContain("- mcp__slow: Slow docs (3 tools)");
 	});
 
 	it("waits for servers with direct tools before listing the servers", async () => {
