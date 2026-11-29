@@ -1285,6 +1285,68 @@ lists `Read, Grep, Glob, Bash` under `childCodemode: "inherit"` (direct tools), 
 Codemode-only saves turns and about 40% wall time. Cost is about equal (+21% on the first task, -9% on the second, on
 fractions of a cent); direct tools got the first task wrong twice (haiku miscounted by hand).
 
+### Measuring codemode (the delegation eval)
+
+`npm run eval:delegation` (`test/delegation/run.ts`) runs small tasks, three ways of working (`solo`, `delegate`,
+`relay`) and a real model, and grades the result from outside. It is also the way to measure what a change to codemode
+(its tool list, on-demand loading of tools) does to cost. By hand, real model (Haiku 5.5 by default), after
+`npm run build`; the copied OAuth token must have more than 30 minutes left (see the note on `user-auth.ts` in
+[docs/xin-pi.md](../../../docs/xin-pi.md)). The runs write `test/delegation/results/<stamp>.json` (ignored by git).
+
+| option | what it does |
+|---|---|
+| `--suite small\|long\|tools` | The ten small tasks (default), the long tasks (same as `--long`), or the "find the tool" tasks below. |
+| `--arms solo,delegate,relay` | Arms to run. The codemode baselines below need only `solo`. |
+| `--runs N`, `--only <text>`, `--parallel N` | Repeats per cell, tasks whose name contains the text, runs at once (default 3). |
+| `--no-codemode` | Run with `--tools -codemode` instead of `--tools +codemode`. |
+| `--mcp-exposure codemode\|direct\|deferred` | Exposure of the tools suite's MCP server. Default `codemode`; `direct` with `--no-codemode`. |
+| `--cli <path>` | Measure another build (a checkout of an older commit), for a before/after comparison. |
+| `--compare <a.json> <b.json>` | Print the change of every metric between two result files, per task and arm and in total. No model is called. |
+| `--selftest` | Offline checks: every task fails on an untouched repository, the tools suite's fixture and checks, the counting and compare functions. |
+| `EVAL_SETTINGS=<json>` | Settings merged into every run's `.pi/settings.json`, such as `{"codemode":{"mode":"only"}}`. |
+
+**Metrics** (counted from the main session's files, so subagent sessions are left out; the relay arm's worker phase is in
+the main session):
+
+| metric | meaning |
+|---|---|
+| `requests` | Requests of the main model in the main session. |
+| `lookup only` | Assistant turns in which a codemode script uses `searchTools`, `describeTool`, `describeNamespace` or `ALL_TOOLS` (the pattern codemode uses for "may call any tool"), or the model calls `tool_search`, and which made no tool call otherwise: no nested call (`details.calls` empty) and no other direct call. |
+| `lookup mixed` | The same turns when they also called tools (a non-empty `details.calls`, or another direct call). |
+| `tool errors` | Nested calls of scripts with status `error`. |
+| `script fails` | codemode results that failed as a whole (`isError`, or "Script failed"). `errors total` is the sum of both. |
+| `cache hit` | `cacheRead / (input + cacheRead + cacheWrite)` of the main model's requests. |
+| `tool calls` | Calls by tool name, direct calls and the nested calls of scripts both (the result JSON has the map; the report shows the total and the most called tools). |
+
+The result JSON also records `settings` (`EVAL_SETTINGS`), `cli`, `gitSha` (of the checkout that holds the CLI; `+dirty` when it has uncommitted changes), `suite`, `codemode`, and `mcpExposure`.
+
+**Baselines.** Run the same suite three ways, then compare. Build first (`npm run build`), and run from `packages/xpi-coding-agent`:
+
+```bash
+# codemode on (the default mode)
+EVAL_SETTINGS='{"codemode":{"mode":"on"}}'   npm run eval:delegation -- --suite tools --arms solo --runs 3
+# codemode only: built-in and extension tools are hidden, the model reaches them through codemode
+EVAL_SETTINGS='{"codemode":{"mode":"only"}}' npm run eval:delegation -- --suite tools --arms solo --runs 3
+# no codemode: the tools are declared to the model one by one
+npm run eval:delegation -- --suite tools --arms solo --runs 3 --no-codemode
+# the change between two of them
+npm run eval:delegation -- --compare test/delegation/results/<a>.json test/delegation/results/<b>.json
+```
+
+Leave out `--suite tools` for the default small tasks. After a change to codemode, run the same command again on the new build
+and compare it with the result of the old one (`--cli` runs an old build without a checkout switch).
+
+**The tools suite** (`--suite tools`, `tool-tasks.ts`; the default suite is unchanged, so earlier results stay comparable) gives each run a fake stdio MCP server
+(`tool-server.ts`, tools in `tool-fixture.ts`) through `--mcp-config`. It has 41 tools in five groups (inventory, calendar,
+tickets, unit conversion, staff), local and deterministic, with look-alike names (`ticket_set_status`, `ticket_resolve`,
+`ticket_close`; `calendar_update_event`, `calendar_reschedule_event`), nested arguments (`lines: [{sku, quantity}]`, a
+`window` object) and JSON results. The five tasks can be done only by finding and calling some of the tools, one to
+three of them, one at a time or in batches: a restock request for the low items of a warehouse, eight conversions of
+different kinds, booking a meeting from a free slot and a room that fits, triage of the matching tickets (with
+`resolve` and `close` as traps) and the people free all day. The prompts name no tool. The server logs every call to a file
+next to the repository, outside the model's reach; the checks read the files the model wrote and that log. The server
+and the logs hold no real data and need no network.
+
 ### Stress test
 
 ```bash

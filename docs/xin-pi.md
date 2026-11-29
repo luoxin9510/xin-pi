@@ -602,6 +602,7 @@ files, the child's session file), never on model wording, and never start a test
 | `npm run test:subagent:evals -- --runs 3` | `evals/`: 22 cases on haiku, graded on structure | `npm run build`, auth |
 | `npm run test:subagent:stress -- --calls 20 --limit 20` | `stress/`: 20 concurrent children | `npm run build`, auth, about 4 GB of memory |
 | `npm run test:subagent:cache` | `cache/`: what the provider's prompt cache reuses between agent types, a worktree child and a memory edit, siblings at once with `staggerStart` off and on, plus a payload dump | `npm run build`, auth |
+| `npm run eval:delegation -- --suite tools` | `test/delegation/`: the delegation eval; with codemode metrics (requests, lookup turns, tool errors, cache hit rate), `--no-codemode`, `--compare`, and the "find the tool" suite on a fake MCP server; `--selftest` and `--compare` are offline. See `docs/subagent.md`, "Measuring codemode" | `npm run build`, auth (not for `--selftest`, `--compare`) |
 | `npm run test:upstream:real` | `/upstream` on the built xpi in rpc mode, Claude Haiku 5.5 | `npm run build`, auth |
 | `npm run test:web:real` | the web tools on the built xpi in print mode, Claude Haiku 5.5: a search, a fetch, a stored page read in parts, a codemode script that fetches two pages, a loopback URL refused (reads the session file for tool calls) | `npm run build`, auth, network |
 

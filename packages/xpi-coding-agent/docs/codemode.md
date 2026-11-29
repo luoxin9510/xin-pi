@@ -260,3 +260,7 @@ for (const block of result.output) {
 - At most two codemode workers may be alive across all sessions in one pi process; `XPI_CODEMODE_MAX_WORKERS` changes the limit. A cancelled worker occupies its slot until it exits. At capacity, new scripts wait for a free worker in arrival order. A script that gets no worker within 60 seconds, or before its `timeout_ms`, fails without running.
 - A script that waits on a promise that can never settle (no tool call pending) fails immediately, since there are no timers.
 - Scripts cannot start other `codemode` scripts.
+
+## Measuring
+
+`npm run eval:delegation` counts, per run, the requests, the turns spent on `searchTools()`/`describeTool()`/`tool_search`, the failed tool calls and scripts, and the cache hit rate, and runs a suite with 41 MCP tools to find; see [Measuring codemode](subagent.md#measuring-codemode-the-delegation-eval).
