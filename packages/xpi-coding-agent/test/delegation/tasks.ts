@@ -18,6 +18,8 @@ export interface Task {
 	/** How the run is driven: print mode (`-p`, the default) or rpc mode (rpc-driver.ts), where scripts can run in the
 	 * background and the way main waits for its agents is measured. */
 	driver?: "print" | "rpc";
+	/** Attach the fake MCP server of tool-server.ts to the run (tool-tasks.ts). Its call log is `mcpLogPath(repo)`. */
+	mcp?: boolean;
 	/** Fill the empty directory `repo`. It may make it a git repository; otherwise the runner does. */
 	setup(repo: string): void;
 	/** Undefined: passed. A string: why not. */
