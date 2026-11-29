@@ -51,6 +51,12 @@ recursively for `*.md`):
 5. `~/.claude/agents/`
 6. Built-in: `Explore`, `Plan`, `general-purpose`, `reviewer`
 
+`Explore` and `Plan` list `Read`, `Grep`, `Glob`, `LS`, `Bash` and the web tools `web_search`, `web_fetch`, `web_read`
+(the built-in [web extension](web.md)); `reviewer` has no web tools. `general-purpose` has no `tools` list, so it gets
+them as it gets every tool. With `-builtin:web` in the `extensions` setting those tools do not exist and the agents run
+without them. A `web_read` handle from a subagent's own search or fetch lives in that subagent's session: the parent's
+`web_read` cannot open it, so ask the subagent to put what it found in its answer.
+
 `reviewer` is a read-only code reviewer (tools `Read`, `Grep`, `Glob`, `LS`, `Bash`; no `Write` or `Edit`; model
 `sonnet`). It looks for bugs a change introduced that the author would want fixed before merge: each finding needs a
 provable impact, must be actionable and must come from the change itself. It traces new values to where they are used,
@@ -72,7 +78,7 @@ continued on indented lines is still invalid: quote it or use a `|` block.
 | Field | Handling |
 |---|---|
 | `name`, `description`, body | Same as Claude Code. The body replaces pi's default system prompt: the child gets a one-line preamble, the project context, then the body in an `<instructions>` section at the end. |
-| `tools`, `disallowedTools` | Without `tools` the agent gets your normal pi tools (`defaultTools`) and every installed extension. Otherwise mapped to `--tools` / `--exclude-tools`. `Read→read`, `Write→write`, `Edit→edit`, `Bash→bash`, `Grep→grep`, `Glob→find`, `LS→ls`, `mcp__*` unchanged. A `tools` list without `mcp__` entries also excludes all MCP tools. A `Bash(...)` deny rule removes the whole tool. Tools with no pi equivalent are dropped with a warning. |
+| `tools`, `disallowedTools` | Without `tools` the agent gets your normal pi tools (`defaultTools`) and every installed extension. Otherwise mapped to `--tools` / `--exclude-tools`. `Read→read`, `Write→write`, `Edit→edit`, `Bash→bash`, `Grep→grep`, `Glob→find`, `LS→ls`, `WebSearch→web_search`, `WebFetch→web_fetch`, `mcp__*` unchanged. A `tools` list without `mcp__` entries also excludes all MCP tools. A `Bash(...)` deny rule removes the whole tool. Tools with no pi equivalent are dropped with a warning. |
 | `codemode` | `false` keeps this agent on direct tools. Default: children see only the `codemode` tool and call their allowed tools from scripts. See [Codemode-only children](#codemode-only-children). |
 | `model` | See [Model selection](#model-selection). |
 | `effort` | `--thinking` |

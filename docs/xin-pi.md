@@ -142,8 +142,14 @@ relative to the repo root; `coding-agent/` stands for `packages/xpi-coding-agent
     [protect.md](../packages/xpi-coding-agent/docs/protect.md). Tests: `test/protect-match.test.ts`,
     `test/suite/protect.test.ts` (faux provider, nested codemode write), `test/settings-manager.test.ts`.
   - `web` (`src/extensions/web/`, off with `-builtin:web`, replaceable, not registered under `--offline`): `web_search`,
-    `web_fetch` and `web_read` over the private `xpi-web` package, a hard fork of pi-web-access (spec:
-    `.scratch/xpi-web/01-xpi-web.md`). `index.ts` builds one `ResultStore` under `<agent dir>/web`, resolves the
+    `web_fetch`, `web_read` and `web_check` over the private `xpi-web` package, a hard fork of pi-web-access (spec:
+    `.scratch/xpi-web/01-xpi-web.md`). GitHub URLs in `web_fetch` are `github-extract.ts` (`GitHubClones`: shallow
+    clones under `<agent dir>/web/github/runtime-*`, one directory per session, removed at `session_shutdown`, stale ones
+    of dead owners swept), `github-api.ts` (`gh api`, else `fetchRemoteUrl`), `github-issue-pr.ts` and `github-run.ts`
+    (`git` and `gh` spawned with argument arrays in their own process group, killed on abort, closed before the call
+    returns); `source-check.ts` is `web_check` (retrieval only). The built-in `Explore` and `Plan` agents list the three
+    web tools and `subagent/resolve.ts` maps `WebSearch` and `WebFetch` to them. `index.ts` builds one `ResultStore` and
+    one `GitHubClones` under `<agent dir>/web`, resolves the
     `web` settings per session (`settings.ts`: the user's and the project's files apart, a project may set only
     `search.order` and `fetch.jinaReader: false`, one notice for what it ignored) and keeps one checked dispatcher
     (`createWebDispatcher`, built from `createHttpDispatcherOptions()` so `httpProxy`, the proxy variables and idle
@@ -154,7 +160,7 @@ relative to the repo root; `coding-agent/` stands for `packages/xpi-coding-agent
     `withUndiciErrorListener`; the `web` block in `settings-schema.ts`. A subagent child has its own extension
     instance, so its handles do not open in the parent (`web_read` says so). User docs:
     [web.md](../packages/xpi-coding-agent/docs/web.md). Tests: `packages/xpi-web/test/`,
-    `test/web-extension.test.ts`.
+    `test/web-extension.test.ts`, `test/web-subagent.test.ts`; by hand on Haiku 5.5, `npm run test:web:real`.
   - `roost` (`src/extensions/roost/`, off with `-builtin:roost`): the session side of background sessions. In every
     session (not in a subagent child) the session write lock, `<session file>.lock`, taken at `session_start` and
     released at `session_shutdown` (DM-8: the daemon refuses to start a session on a locked file). It imports only
@@ -279,15 +285,17 @@ read its releases and commits on GitHub, or a clone you keep outside the reposit
    server, hosted fetchers, every other provider, every feature that calls a model). Rewrite by hand: the files differ
    (types in `src/search/types.ts`, the provider table in `src/search/providers.ts`, settings arrive as `WebConfig`).
 3. Keep the properties the spec set: no module reads a file or an environment variable for configuration, requests go
-   through `fetchRemoteUrl` and the checked dispatcher, nothing calls a model.
-4. `npm run check`, the package tests (`packages/xpi-web`, `npm test`) and `test/web-extension.test.ts`. No changelog
-   entry.
+   through `fetchRemoteUrl` and the checked dispatcher, nothing calls a model; `git` and `gh` are spawned only through
+   `runCommand` (argument arrays, killed on abort).
+4. `npm run check`, the package tests (`packages/xpi-web`, `npm test`), `test/web-extension.test.ts` and
+   `test/web-subagent.test.ts`. No changelog entry.
 
 Ports so far:
 
 | PR | Upstream range | Notes |
 |---|---|---|
 | xpi-web PR 2 (2026-11-29) | the fork point `4427fb204` | the fork itself, trimmed per spec 01; GitHub URLs and `web_check` are PR 3 |
+| xpi-web PR 3 (2026-11-29) | `4427fb204` | `github-extract.ts`, `github-api.ts`, `github-issue-pr.ts` and `source-check.ts`, trimmed: clones under the cache dir passed in `WebConfig`, no config file, `gh api` or `fetchRemoteUrl` for the API, no REST fallback for issues and pull requests, no appendix or anchors (the document is stored and read with `web_read`), no stored research artifact, no claim status |
 
 ## Releasing
 
@@ -611,6 +619,7 @@ files, the child's session file), never on model wording, and never start a test
 | `npm run test:subagent:stress -- --calls 20 --limit 20` | `stress/`: 20 concurrent children | `npm run build`, auth, about 4 GB of memory |
 | `npm run test:subagent:cache` | `cache/`: what the provider's prompt cache reuses between agent types, a worktree child and a memory edit, siblings at once with `staggerStart` off and on, plus a payload dump | `npm run build`, auth |
 | `npm run test:upstream:real` | `/upstream` on the built xpi in rpc mode, Claude Haiku 5.5 | `npm run build`, auth |
+| `npm run test:web:real` | the web tools on the built xpi in print mode, Claude Haiku 5.5: a search, a fetch, a stored page read in parts, a codemode script that fetches two pages, a loopback URL refused (reads the session file for tool calls) | `npm run build`, auth, network |
 
 The real-model scripts are run by hand, never in CI. They use the built bundle (`dist/bundle/cli.js`);
 `XPI_SUBAGENT_TEST_PI` points them at another build. Every sandbox sets `XPI_CODING_AGENT_DIR` to a temp dir holding a copy

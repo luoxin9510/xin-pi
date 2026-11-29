@@ -45,7 +45,7 @@ What xin-pi adds to pi:
 - **Waits**: the model ends its run with `tools.wait` (until a time, or until a shell check such as CI passes) instead of
   sleeping or polling in bash; when the wait ends it gets a note and goes on, and `/wait` shows or cancels it
   ([docs/wait.md](docs/wait.md)).
-- **Web search and fetch**: `web_search`, `web_fetch` and `web_read` search the web and read pages and PDFs as text, with no API key needed (Exa and DuckDuckGo; Brave, Tavily, Jina, SearXNG, OpenAI and Kimi logins and your own endpoints when configured); private networks are refused unless `web.allow` lists them ([docs/web.md](docs/web.md)).
+- **Web search and fetch**: `web_search`, `web_fetch`, `web_read` and `web_check` search the web, read pages and PDFs as text and GitHub repositories, issues and pull requests (with `git` or `gh`), with no API key needed (Exa and DuckDuckGo; Brave, Tavily, Jina, SearXNG, OpenAI and Kimi logins and your own endpoints when configured); private networks are refused unless `web.allow` lists them ([docs/web.md](docs/web.md)).
 - **`/upstream`**: compares upstream pi with xin-pi and asks the model what is worth porting.
 - **shadow-git**: in a workspace owned by another version control system and registered with `xpi sg init`, git works with no setup, `/sg` imports, exports and merges, and subagents and teammates work in sandboxes ([docs/shadow-git.md](https://github.com/luoxin9510/xin-pi/blob/main/packages/xpi-coding-agent/docs/shadow-git.md)).
 - **Background sessions** (macOS and Linux): `xpi --bg "<task>"` or `/bg` hands a session to a daemon that keeps it

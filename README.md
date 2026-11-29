@@ -38,7 +38,7 @@ to npm), environment variables are `XPI_*`, and these built-in extensions are ad
 - [checks](packages/xpi-coding-agent/docs/checks.md): after a turn that changed something, runs the commands in the
   `checks.commands` setting (type checker, linter) and shows the model the errors that are new, before its next request.
   Off until you name commands.
-- [web](packages/xpi-coding-agent/docs/web.md): `web_search`, `web_fetch` and `web_read` search the web and read pages and
+- [web](packages/xpi-coding-agent/docs/web.md): `web_search`, `web_fetch`, `web_read` and `web_check` search the web and read pages, GitHub URLs and
   PDFs as text with no API key needed; private networks are refused unless `web.allow` lists them. Not registered under
   `--offline`; `-builtin:web` turns it off.
 - [wait](packages/xpi-coding-agent/docs/wait.md): the model ends its run with `tools.wait` (until a time, or until a

@@ -243,7 +243,7 @@ trusted.
 
 ## Web search and fetch
 
-The `web` block configures the built-in web tools (`web_search`, `web_fetch`, `web_read`; see [Web search and fetch](web.md)).
+The `web` block configures the built-in web tools (`web_search`, `web_fetch`, `web_read`, `web_check`; see [Web search and fetch](web.md)).
 Keys and header values are literals, `$NAME` or `${NAME}` (an environment variable) or `!command` (its output), as in
 `models.json`. The environment variables of pi-web-access are not read: write `"$BRAVE_API_KEY"`. Only your user
 settings set keys, base URLs, `customProviders` and `allow`; a trusted project's settings may set only `web.search.order`

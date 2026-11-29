@@ -1,4 +1,4 @@
-// builtin:web (`web_search`, `web_fetch`, `web_read`): web search and page fetch on xpi-web (spec 01,
+// builtin:web (`web_search`, `web_fetch`, `web_read`, `web_check`): web search and page fetch on xpi-web (spec 01,
 // `.scratch/xpi-web/01-xpi-web.md`; user docs `docs/web.md`). Not registered under `--offline` / `XPI_OFFLINE`, where the
 // tools could only fail. Settings are the `web` section, read from the user's and the project's files apart (settings.ts).
 
@@ -7,6 +7,7 @@ import type { EnvHttpProxyAgent } from "undici";
 import {
 	configuredEndpoints,
 	createWebDispatcher,
+	GitHubClones,
 	RESULT_ENTRY_TYPE,
 	ResultStore,
 	type SearchContext,
@@ -36,6 +37,8 @@ export default function webExtension(pi: ExtensionAPI) {
 	const cacheDir = join(getAgentDir(), "web");
 	// The extension instance is one session's: the stored results are its own, so a subagent child's handles are not here.
 	const store = new ResultStore(cacheDir);
+	// Clones of GitHub URLs this session fetched; removed at shutdown (and by the next session if this process dies).
+	const github = new GitHubClones(cacheDir);
 	let runtime: SessionRuntime | undefined;
 
 	function say(ctx: Pick<ExtensionContext, "hasUI" | "ui">, message: string): void {
@@ -91,6 +94,7 @@ export default function webExtension(pi: ExtensionAPI) {
 	pi.on("session_shutdown", () => {
 		closeRuntime();
 		store.clearResults();
+		github.dispose();
 	});
 
 	registerWebTools(pi, {
@@ -105,6 +109,7 @@ export default function webExtension(pi: ExtensionAPI) {
 				},
 				dispatcher,
 				endpointDispatcher,
+				github,
 			};
 		},
 	});

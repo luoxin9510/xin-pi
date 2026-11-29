@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fauxAssistantMessage, fauxToolCall } from "xpi-ai";
 import { configuredEndpoints } from "xpi-web";
 import { AuthStorage } from "../src/core/auth-storage.ts";
-import type { ExtensionAPI, ToolDefinition } from "../src/core/extensions/types.ts";
+import type { ExtensionAPI, ExtensionToolContext, ToolDefinition } from "../src/core/extensions/types.ts";
 import { DefaultResourceLoader } from "../src/core/resource-loader.ts";
 import { builtInExtensions } from "../src/extensions/index.ts";
 import { providerCredentials } from "../src/extensions/web/credentials.ts";
@@ -19,7 +19,7 @@ import { resolveWebSettings } from "../src/extensions/web/settings.ts";
 import { createInMemoryModelRegistry } from "./model-runtime-test-utils.ts";
 import { createHarness, getMessageText, getToolResult, type Harness } from "./suite/harness.ts";
 
-const WEB_TOOLS = ["web_fetch", "web_read", "web_search"];
+const WEB_TOOLS = ["web_check", "web_fetch", "web_read", "web_search"];
 
 let sandbox: string;
 
@@ -47,7 +47,7 @@ function fakePi() {
 }
 
 describe("builtin:web registration", () => {
-	it("registers web_search, web_fetch and web_read as read tools with output schemas", () => {
+	it("registers web_search, web_fetch, web_read and web_check as read tools with output schemas", () => {
 		const { pi, tools } = fakePi();
 		webExtension(pi);
 		expect(tools.map((tool) => tool.name).sort()).toEqual(WEB_TOOLS);
@@ -56,6 +56,17 @@ describe("builtin:web registration", () => {
 			expect(tool.outputSchema).toBeDefined();
 			expect(tool.promptSnippet).toBeTruthy();
 		}
+	});
+
+	it("web_fetch takes forceClone, and web_check takes no model or proxy parameter", () => {
+		const { pi, tools } = fakePi();
+		webExtension(pi);
+		const parameters = (name: string) =>
+			Object.keys((tools.find((tool) => tool.name === name)?.parameters as { properties: object }).properties);
+		expect(parameters("web_fetch")).toContain("forceClone");
+		expect(parameters("web_check").sort()).toEqual(
+			["claim", "domainFilter", "fetchContent", "numResults", "provider", "queries", "recencyFilter"].sort(),
+		);
 	});
 
 	it("has no per-call proxy parameter and none of the removed upstream parameters", () => {
@@ -325,6 +336,67 @@ describe("web_read in a session", () => {
 				expect(isError, target).toBe(true);
 				expect(text, target).toContain("web.allow");
 			}
+		});
+
+		it("web_check returns sources and passages as structured data, from the search only (no model is called)", async () => {
+			const address = server.address();
+			const port = typeof address === "object" && address ? address.port : 0;
+			writeFileSync(
+				join(sandbox, "agent", "settings.json"),
+				JSON.stringify({
+					web: { searxng: { baseUrl: `http://127.0.0.1:${port}/searx` }, fetch: { jinaReader: false } },
+				}),
+			);
+			const { pi, tools } = fakePi();
+			webExtension(pi);
+			const check = tools.find((tool) => tool.name === "web_check");
+			if (!check) throw new Error("web_check is not registered");
+			const cwd = join(sandbox, "project");
+			mkdirSync(cwd, { recursive: true });
+			const ctx = {
+				cwd,
+				hasUI: false,
+				isProjectTrusted: () => true,
+				modelRegistry: await createInMemoryModelRegistry(AuthStorage.inMemory()),
+				sessionManager: { getEntries: () => [] },
+			} as unknown as ExtensionToolContext;
+			const result = await check.execute(
+				"call-1",
+				{ claim: "Local results are returned", provider: "searxng" },
+				undefined,
+				undefined,
+				ctx,
+			);
+			expect(result.isError).toBeFalsy();
+			expect(JSON.stringify(result.content)).toContain("Source check: Local results are returned");
+			expect(result.structuredContent).toMatchObject({
+				claim: "Local results are returned",
+				providers: ["searxng"],
+				sources: [
+					{ rank: 1, url: "https://example.com/r", title: "Local result", quality: "unknown", fetched: false },
+				],
+				passages: [{ passageId: "p-1-0", sourceRank: 1, text: "c" }],
+				errors: [],
+			});
+		});
+
+		it("web_check errors, naming each failure, when the search fails", async () => {
+			writeFileSync(
+				join(sandbox, "agent", "settings.json"),
+				JSON.stringify({ web: { fetch: { jinaReader: false } } }),
+			);
+			harness = await createHarness({ initialActiveToolNames: ["web_check"], extensionFactories: [webExtension] });
+			await harness.session.bindExtensions({});
+			harness.setResponses([
+				fauxAssistantMessage(fauxToolCall("web_check", { claim: "x", provider: "nope" }), {
+					stopReason: "toolUse",
+				}),
+				fauxAssistantMessage("done"),
+			]);
+			await harness.session.prompt("check it");
+			const result = getToolResult(harness, "web_check");
+			expect(result.isError).toBe(true);
+			expect(getMessageText(result)).toContain('Search provider "nope" is not available');
 		});
 
 		it("reads it when web.allow lists the host, and stores the result for web_read", async () => {

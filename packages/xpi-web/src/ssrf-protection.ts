@@ -22,6 +22,30 @@ type Fetch = typeof fetch;
  */
 export const defaultFetch: Fetch = undiciFetch as unknown as Fetch;
 
+/** True for the messages of a refusal by the network rules (and the checked lookup behind them). */
+export function isNetworkRuleMessage(message: string): boolean {
+	return (
+		message.startsWith("Blocked internal ") ||
+		message.startsWith("Too many redirects fetching ") ||
+		message === "Only HTTP and HTTPS URLs can be fetched remotely" ||
+		message === "URL must include a hostname" ||
+		message.startsWith("Failed to resolve ") ||
+		message.startsWith("Invalid ")
+	);
+}
+
+/**
+ * The error of a network-rule refusal in `err` or its `cause` chain. When the connect-time address check refuses an
+ * address, undici throws `TypeError("fetch failed")` and the refusal is only in the cause; this finds it.
+ */
+export function networkRuleCause(err: unknown): Error | undefined {
+	for (let current: unknown = err, depth = 0; current instanceof Error && depth < 5; depth++) {
+		if (isNetworkRuleMessage(current.message)) return current;
+		current = current.cause;
+	}
+	return undefined;
+}
+
 /** The part of `WebConfig` the network rules need. */
 export type NetworkRules = Pick<WebConfig, "allow">;
 

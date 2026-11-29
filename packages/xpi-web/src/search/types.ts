@@ -1,6 +1,7 @@
 import type { EnvHttpProxyAgent } from "undici";
 import type { WebConfig } from "../config.ts";
 import type { ExtractedContent } from "../extract.ts";
+import type { GitHubClones } from "../github-extract.ts";
 import type { Lookup } from "../ssrf-protection.ts";
 
 export interface SearchResult {
@@ -121,4 +122,6 @@ export interface SearchContext {
 	endpointDispatcher?: EnvHttpProxyAgent;
 	lookup?: Lookup;
 	fetch?: typeof fetch;
+	/** The session's GitHub reader, for page fetches of GitHub URLs (`includeContent`, `web_check`). */
+	github?: GitHubClones;
 }

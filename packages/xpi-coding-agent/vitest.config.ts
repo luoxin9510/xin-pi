@@ -5,9 +5,15 @@ export default mergeConfig(
 	baseConfig,
 	defineConfig({
 		test: {
-			// test/subagent/**, test/upstream/** and test/relay/** are node:test suites (`npm run test:subagent`,
-			// `npm run test:upstream`, `npm run test:relay:real`), not vitest.
-			exclude: [...configDefaults.exclude, "test/subagent/**", "test/upstream/**", "test/relay/**"],
+			// test/subagent/**, test/upstream/**, test/relay/** and test/web/real/** are node:test suites (`npm run
+			// test:subagent`, `npm run test:upstream`, `npm run test:relay:real`, `npm run test:web:real`), not vitest.
+			exclude: [
+				...configDefaults.exclude,
+				"test/subagent/**",
+				"test/upstream/**",
+				"test/relay/**",
+				"test/web/real/**",
+			],
 			globals: true,
 			environment: "node",
 			testTimeout: 30000,

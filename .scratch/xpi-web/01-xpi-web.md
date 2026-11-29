@@ -54,7 +54,7 @@ read and ported from, never merged. Later ports are recorded in the same table f
 | `web_search` | `web_search` | one query or several (run three at a time); result count, recency and domain filters; titles, URLs, snippets, optionally page content |
 | `web_fetch` | `fetch_content` | one URL or several; page to markdown; PDF to text; GitHub URLs (PR 3); long content is stored and returned in part, with a handle |
 | `web_read` | `get_search_content` | reads a stored result or page by handle: offset and limit, or find text (exact, case-insensitive, fuzzy) |
-| `web_check` | `source_check` | searches for a claim and returns the sources for and against (PR 3) |
+| `web_check` | `source_check` | searches for a claim (plus optional queries) and returns the sources with the passages that bear on it; the session's model judges for and against (no model call, decision 6) (PR 3) |
 
 All four are visible to the model and callable from codemode scripts, with `outputSchema` and `structuredContent` so
 scripts get typed data. Their effect (`ToolEffect`) is `read`; a GitHub URL makes `web_fetch` clone into a temporary

@@ -104,6 +104,9 @@ const BUILTIN_TOOL_MAP: Record<string, string> = {
 	Grep: "grep",
 	Glob: "find",
 	LS: "ls",
+	// builtin:web (spec 01, section 8). When that extension is off the tools do not exist and the child runs without them.
+	WebSearch: "web_search",
+	WebFetch: "web_fetch",
 };
 
 // permissionMode "plan": the tools an agent may have (intersected with its `tools` list). With an explicit --tools list

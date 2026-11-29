@@ -1,4 +1,4 @@
-// The three web tools of `builtin:web`: `web_search`, `web_fetch` and `web_read` (spec 01, section 3). They hold the
+// The four web tools of `builtin:web`: `web_search`, `web_fetch`, `web_read` and `web_check` (spec 01, section 3). They hold the
 // presentation only: where text is cut, which hint follows it, what structured data scripts get. Searching, fetching,
 // the network rules and the result store are xpi-web's.
 
@@ -8,6 +8,7 @@ import type { JsonValue } from "xpi-ai";
 import { Text } from "xpi-tui";
 import {
 	type ChainSearchOptions,
+	checkClaim,
 	type ExtractedContent,
 	expandQueryString,
 	type FindMode,
@@ -20,6 +21,7 @@ import {
 	type ResultStore,
 	type SearchContext,
 	type SearchResult,
+	type SourceCheck,
 	type StoredSearchData,
 	searchQueries,
 } from "xpi-web";
@@ -98,6 +100,55 @@ const searchOutputSchema = Type.Object({
 const fetchParameters = Type.Object({
 	url: Type.Optional(Type.String()),
 	urls: Type.Optional(Type.Array(Type.String(), { description: "Fetched in parallel (three at a time)" })),
+	forceClone: Type.Optional(
+		Type.Boolean({
+			description:
+				"GitHub repository URLs: clone even a repository over 350 MB (otherwise an API view is shown). Ask the user before using it.",
+		}),
+	),
+});
+
+const checkParameters = Type.Object({
+	claim: Type.String({ description: "The assertion to check" }),
+	queries: Type.Optional(
+		Type.Array(Type.String(), { description: "Search these instead of the claim; at most eight" }),
+	),
+	numResults: Type.Optional(Type.Integer({ minimum: 1, maximum: 20, description: "Per query, default 5" })),
+	fetchContent: Type.Optional(Type.Boolean({ description: "Fetch the top five pages to quote exact passages" })),
+	recencyFilter: Type.Optional(literals(["day", "week", "month", "year"])),
+	domainFilter: Type.Optional(Type.Array(Type.String(), { description: DOMAIN_FILTER_NOTE })),
+	provider: Type.Optional(
+		Type.String({ description: "One search provider of this session, instead of the default order" }),
+	),
+});
+
+const checkOutputSchema = Type.Object({
+	claim: Type.String(),
+	queries: Type.Array(Type.String(), { description: "Queries that ran" }),
+	providers: Type.Array(Type.String(), { description: "Providers that answered" }),
+	sources: Type.Array(
+		Type.Object({
+			rank: Type.Integer(),
+			url: Type.String(),
+			title: Type.String(),
+			snippet: Type.String(),
+			quality: Type.String({ description: "official_docs, vendor_docs, repo_issue, blog, forum, news or unknown" }),
+			fetched: Type.Boolean(),
+			fetchError: Type.Optional(Type.String()),
+		}),
+	),
+	passages: Type.Array(
+		Type.Object({
+			passageId: Type.String(),
+			sourceUrl: Type.String(),
+			sourceRank: Type.Integer(),
+			text: Type.String(),
+			origin: Type.Optional(
+				Type.String({ description: "provider_summary: written by the provider, not quoted from a page" }),
+			),
+		}),
+	),
+	errors: Type.Array(Type.Object({ query: Type.String(), error: Type.String() })),
 });
 
 const fetchOutputSchema = Type.Object({
@@ -351,8 +402,8 @@ function webFetchTool(host: WebToolsHost): ToolDefinition<typeof fetchParameters
 		name: "web_fetch",
 		label: "Web Fetch",
 		description:
-			"Fetch web pages (as markdown) and PDFs (as text). Long content is stored: the result shows the start and a responseId for web_read.",
-		promptSnippet: "Use to read the content of a URL: a page, a PDF.",
+			"Fetch web pages (as markdown), PDFs (as text) and GitHub repositories, files, issues and pull requests (cloned or read with gh). Long content is stored: the result shows the start and a responseId for web_read.",
+		promptSnippet: "Use to read the content of a URL: a page, a PDF, a GitHub repository, issue or pull request.",
 		parameters: fetchParameters,
 		prepareArguments: (args) => unstringify(args, ["urls"]),
 		outputSchema: fetchOutputSchema,
@@ -367,7 +418,10 @@ function webFetchTool(host: WebToolsHost): ToolDefinition<typeof fetchParameters
 				content: [{ type: "text", text: `Fetching ${plural(urls.length, "URL")}...` }],
 				details: { summary: "fetching" },
 			});
-			const pages = await fetchAllContent(urls, signal, host.context(ctx));
+			const pages = await fetchAllContent(urls, signal, {
+				...host.context(ctx),
+				...(params.forceClone ? { forceClone: true } : {}),
+			});
 			const responseId = generateId();
 			host.appendEntry(
 				host.store.storeFetchedContentResult(responseId, {
@@ -559,8 +613,112 @@ function webReadTool(host: WebToolsHost): ToolDefinition<typeof readParameters, 
 	};
 }
 
+const PASSAGE_CHARS = 400;
+const PASSAGE_BUDGET = 4_000;
+
+function formatCheck(check: SourceCheck): string {
+	const lines = [`# Source check: ${check.claim}`, ""];
+	if (check.sources.length === 0) lines.push("No sources were found.", "");
+	else {
+		lines.push("## Sources");
+		let budget = PASSAGE_BUDGET;
+		let omitted = 0;
+		for (const source of check.sources) {
+			lines.push(`${source.rank}. [${source.quality}] ${source.title}\n   ${source.url}`);
+			for (const passage of check.passages.filter((candidate) => candidate.sourceRank === source.rank)) {
+				const flat = passage.text.replace(/\s+/g, " ").trim();
+				// Drop a trailing high surrogate so the cut never splits an emoji.
+				const text =
+					flat.length > PASSAGE_CHARS
+						? `${flat.slice(0, PASSAGE_CHARS).replace(/[\uD800-\uDBFF]$/, "")}...`
+						: flat;
+				if (text.length > budget) {
+					omitted++;
+					continue;
+				}
+				budget -= text.length;
+				const label = passage.origin === "provider_summary" ? " [provider summary, not page text]" : "";
+				lines.push(`   - ${passage.passageId}${label}: ${text}`);
+			}
+		}
+		if (omitted > 0) lines.push(`${omitted} more passage${omitted === 1 ? "" : "s"} in the structured result.`);
+		lines.push("");
+	}
+	if (check.errors.length > 0) {
+		lines.push(`Search errors: ${check.errors.map((entry) => `${entry.query}: ${entry.error}`).join("; ")}`, "");
+	}
+	lines.push(
+		"These are passages, not a verdict: read them and decide whether the sources support the claim. web_fetch reads a whole page.",
+	);
+	return lines.join("\n");
+}
+
+function webCheckTool(host: WebToolsHost): ToolDefinition<typeof checkParameters, WebDetails> {
+	return {
+		name: "web_check",
+		label: "Web Check",
+		description:
+			"Search for a claim and gather cited passages from the sources that discuss it, for you to judge. Retrieval only: it does not decide whether the claim is true.",
+		promptSnippet: "Use to gather sources and passages for a factual claim before relying on it.",
+		parameters: checkParameters,
+		prepareArguments: (args) => unstringify(args, ["queries", "domainFilter"]),
+		outputSchema: checkOutputSchema,
+		effect: "read",
+		...renderers<typeof checkParameters>("web_check"),
+		async execute(_toolCallId, params, signal, onUpdate, ctx) {
+			const claim = params.claim.trim();
+			if (!claim) return failure("No claim provided.");
+			onUpdate?.({ content: [{ type: "text", text: "Checking sources..." }], details: { summary: "checking" } });
+			let check: SourceCheck;
+			try {
+				check = await checkClaim(host.context(ctx), claim, {
+					...(params.queries ? { queries: params.queries } : {}),
+					...(params.numResults !== undefined ? { numResults: params.numResults } : {}),
+					...(params.fetchContent ? { fetchContent: true } : {}),
+					...(params.recencyFilter ? { recencyFilter: params.recencyFilter satisfies RecencyFilter } : {}),
+					...(params.domainFilter ? { domainFilter: params.domainFilter } : {}),
+					...(params.provider ? { provider: params.provider } : {}),
+					...(signal ? { signal } : {}),
+				});
+			} catch (err) {
+				if (signal?.aborted) throw err;
+				return failure(err instanceof Error ? err.message : String(err));
+			}
+			return {
+				content: [{ type: "text", text: formatCheck(check) }],
+				details: {
+					summary: `${plural(check.sources.length, "source")}, ${plural(check.passages.length, "passage")}`,
+				},
+				structuredContent: asJson({
+					claim: check.claim,
+					queries: check.queries,
+					providers: check.providers,
+					sources: check.sources.map(({ rank, url, title, snippet, quality, fetched, fetchError }) => ({
+						rank,
+						url,
+						title,
+						snippet,
+						quality,
+						fetched,
+						...(fetchError ? { fetchError } : {}),
+					})),
+					passages: check.passages.map(({ passageId, sourceUrl, sourceRank, text, origin }) => ({
+						passageId,
+						sourceUrl,
+						sourceRank,
+						text,
+						...(origin ? { origin } : {}),
+					})),
+					errors: check.errors,
+				}),
+			};
+		},
+	};
+}
+
 export function registerWebTools(pi: Pick<ExtensionAPI, "registerTool">, host: WebToolsHost): void {
 	pi.registerTool(webSearchTool(host));
 	pi.registerTool(webFetchTool(host));
 	pi.registerTool(webReadTool(host));
+	pi.registerTool(webCheckTool(host));
 }

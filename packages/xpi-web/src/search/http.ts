@@ -3,7 +3,7 @@
  * Ported from pi-web-access (utils.ts, domain-filter-normalization.ts, search-*.ts); every request goes through
  * `fetchRemoteUrl` and the checked dispatcher, so redirects and addresses follow the network rules.
  */
-import { dispatcherInit, fetchRemoteUrl } from "../ssrf-protection.ts";
+import { dispatcherInit, fetchRemoteUrl, networkRuleCause } from "../ssrf-protection.ts";
 import type { SearchContext, SearchResult, WebSearchSettings } from "./types.ts";
 
 export function errorMessage(err: unknown): string {
@@ -44,11 +44,25 @@ export function configuredEndpoints(search: WebSearchSettings): string[] {
  * `fetch` through the network rules: the URL and every redirect target are checked, direct connections use the checked
  * address. On a redirect to another origin the named credential headers are dropped.
  */
-export function searchFetch(
+export async function searchFetch(
 	ctx: SearchContext,
 	url: string | URL,
 	init: RequestInit,
 	credentialHeaders: readonly string[] = [],
+): Promise<Response> {
+	try {
+		return await fetchChecked(ctx, url, init, credentialHeaders);
+	} catch (err) {
+		// A refusal at connect time reaches here as `TypeError("fetch failed")` with the rule in its cause: report the rule.
+		throw networkRuleCause(err) ?? err;
+	}
+}
+
+function fetchChecked(
+	ctx: SearchContext,
+	url: string | URL,
+	init: RequestInit,
+	credentialHeaders: readonly string[],
 ): Promise<Response> {
 	return fetchRemoteUrl(
 		url,
