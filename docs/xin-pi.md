@@ -294,11 +294,13 @@ push to `main`: `build-check` (build and `npm run check`), `test` (four parallel
 `test:subagent` and `test:upstream`, `coding-agent-vitest` runs `vitest --run`, together what `npm run test` of the
 package runs; then `roost` and `other`), `mcp-conformance`, and `bun-binary`. On pushes to `main` only, a
 `package-install` job runs `npm run check:package-install` (packs each package, installs it into a clean consumer with
-`--ignore-scripts`, smoke-tests it; it rebuilds node-pty in the consumer). Every test command in the `test` jobs runs
-through `./test.sh <command...>`: an empty environment (`env -i`; only PATH, CI and GITHUB_ACTIONS pass on), a temporary
+`--ignore-scripts`, smoke-tests it; it rebuilds node-pty in the consumer). It is part of the ci.yml run on main, so a red
+`package-install` blocks `release:tag` like any other job; when it failed on the npm registry (each consumer installs
+third-party dependencies from it), rerun it with `gh run rerun <run-id> --failed`. Every test command in the `test` jobs runs
+through `./test.sh <command...>`: an empty environment (`env -i`; only PATH, CI, GITHUB_ACTIONS and NODE_EXTRA_CA_CERTS pass on), a temporary
 HOME and TMPDIR, `TZ=UTC`, `LANG=C`, `XPI_NO_LOCAL_LLM=1`, no API keys, so a runner's credentials or `~/.pi/agent`
-cannot reach the tests and CI behaves like a local run. node-pty is built (`npm rebuild node-pty`, the one lifecycle step
-CI runs) only in `roost` and `coding-agent-vitest`; the `coding-agent-node` suites do not load it. The
+cannot reach the tests and CI behaves like a local run. node-pty is built (`npm rebuild node-pty`, the one
+lifecycle step allowed in CI, also run by `check:package-install` in its consumer) only in `roost` and `coding-agent-vitest`; the `coding-agent-node` suites do not load it. The
 `coding-agent-node` / `coding-agent-vitest` split must stay in step with the `test` script in
 `packages/xpi-coding-agent/package.json` (`test:subagent`, `test:upstream`, `vitest --run`; JSON allows no comment
 there): change one, change the other.

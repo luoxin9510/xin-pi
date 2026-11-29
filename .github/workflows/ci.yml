@@ -79,7 +79,7 @@ jobs:
         run: npm run build
 
       # Every command runs through ./test.sh: an empty environment (env -i) with a temporary HOME and TMPDIR, TZ=UTC,
-      # LANG=C, XPI_NO_LOCAL_LLM=1 and no API keys, the same as a local run. Only PATH, CI and GITHUB_ACTIONS are passed on.
+      # LANG=C, XPI_NO_LOCAL_LLM=1 and no API keys, the same as a local run. Only PATH, CI, GITHUB_ACTIONS and NODE_EXTRA_CA_CERTS are passed on.
       - name: Test
         env:
           SUITE: ${{ matrix.name }}
@@ -200,7 +200,7 @@ jobs:
   # Packs every package and installs each into a clean consumer to smoke-test it, with install scripts off. Slow and
   # not affected by most PRs, so it runs on pushes to main only.
   package-install:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.head_ref == 'ci-env-align' # TEMP: one PR run, reverted before merge
     runs-on: ubuntu-latest
     permissions:
       contents: read
