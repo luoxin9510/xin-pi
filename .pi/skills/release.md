@@ -12,6 +12,7 @@ Run repository commands from the repo root (two directories above this skill), u
 **What does what**:
 - `npm run release:patch` / `release:minor` / `release:major` (or `node scripts/release.mjs bump x.y.z`): opens the version bump as a PR.
 - `npm run release:tag`: tags main once that PR is merged and CI on main passed.
+- The Bun build is not only a release-time step: the `bun-binary` job in `.github/workflows/ci.yml` builds the `linux-x64` binary from the source archive and smoke-tests it (`--help`, `--version`, codemode smoke) on every PR and push to main. A red `bun-binary` on main blocks `release:tag` like any other CI failure; keep it in step with `release.yml`.
 - `.github/workflows/release.yml` (on the tag): builds the source archive and the standalone `xpi` binaries, smoke-tests them on Linux, macOS and Windows, and publishes the GitHub Release with notes generated from the merged PRs.
 - npm: the owner publishes by hand (2FA). Never run `npm publish` unless the owner says so in that turn.
 
@@ -26,7 +27,7 @@ Run repository commands from the repo root (two directories above this skill), u
    /tmp/xpi-local-release/node/xpi -p "Say exactly: ok"
    ```
    It also imports the SDK from the isolated npm install. Only the Node build is tested locally; `--bun` adds the
-   standalone Bun binary and a Bun install (needs `bun` on PATH), which the release workflow builds anyway. For real prompts, use a temporary `XPI_CODING_AGENT_DIR` holding a copy of `auth.json`, never the real `~/.pi/agent`. Load [interactive-testing.md](interactive-testing.md) for the tmux workflow if the interactive mode needs a check.
+   standalone Bun binary and a Bun install (needs `bun` on PATH), which CI's `bun-binary` job (linux-x64, every PR and push to main) and the release workflow (every platform) build anyway. For real prompts, use a temporary `XPI_CODING_AGENT_DIR` holding a copy of `auth.json`, never the real `~/.pi/agent`. Load [interactive-testing.md](interactive-testing.md) for the tmux workflow if the interactive mode needs a check.
 
 2. **Open the release PR** from an up-to-date main with a clean tree:
    ```bash

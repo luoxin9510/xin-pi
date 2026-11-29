@@ -312,7 +312,12 @@ npm is not published by either step or by CI. The owner publishes by hand (2FA),
 `npm run xpi:pack && npm publish ./dist-pack/xpi-coding-agent-<version>.tgz --access public`. So npm can be behind the latest GitHub Release. Publishing the package folder directly is refused by its
 `prepublishOnly` (`scripts/refuse-folder-publish.mjs`): that folder is not the package npm users get.
 
-The other workflows are `ci.yml` (build, check, tests) and `npm-audit.yml` (scheduled audit).
+The other workflows are `ci.yml` and `npm-audit.yml` (scheduled audit). `ci.yml` runs, in parallel on every PR and
+push to `main`: `build-check` (build and `npm run check`), `test` (three suites), `mcp-conformance`, and `bun-binary`.
+`bun-binary` follows the release path for `linux-x64` only (model data, source archive, `scripts/build-binaries.sh` from
+the extracted archive, then `--help`, `--version` and `scripts/smoke-test-codemode-binary.mjs`), so a change that
+breaks `bun build --compile` fails the PR instead of the release. Keep it in step with the `build` and `smoke-test`
+jobs of `release.yml`.
 
 ## Core changes: codemode background controller
 
