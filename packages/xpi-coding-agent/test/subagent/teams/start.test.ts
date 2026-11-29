@@ -578,5 +578,22 @@ test(
 	},
 );
 
+test(
+	"a stop whose child is killed before it could settle still ends the teammate stopped",
+	{ timeout: 60_000 },
+	async () => {
+		const x = await setup();
+		// The child is slow to start (a loaded machine): it would read the abort only after the runner's 2 s grace has run
+		// out and stopped it, so it never reports `aborted`.
+		x.s.scenario({ lines: [ev.session()], hang: true, abortSettles: true, startDelayMs: 4000 });
+		const a = (await x.t.run({ name: "a" })).structuredContent;
+		await until("the child", () => registry.handle(a.agentId) !== undefined);
+		registry.stop(a.agentId);
+		await until("stopped", () => teams.current()!.members.get("a")!.status === "stopped", 10_000);
+		assert.equal(registry.get(a.agentId)!.status, "stopped");
+		await x.end();
+	},
+);
+
 test.afterEach(cleanupNow);
 test.after(() => registry.clear());

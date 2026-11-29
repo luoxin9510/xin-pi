@@ -41,7 +41,9 @@ export interface RunResult {
 	turns: number;
 	durationMs: number;
 	error?: string;
-	aborted: boolean; // the child reported that its run was aborted (an rpc abort took effect)
+	// An rpc abort took effect: the child reported its run aborted, or it did not settle within the grace period after one
+	// and was stopped (a child that is slow to start reads the abort too late).
+	aborted: boolean;
 	structured?: unknown; // a call with `schema`: the arguments of the child's accepted StructuredOutput call
 }
 
@@ -192,6 +194,7 @@ export function runChild(
 		let cutShort = false; // the last allowed turn called tools: partial, whatever the child does next
 		let parentAborted = false; // our caller aborted
 		let childAborted = false; // the child reported agent_settled with aborted: true
+		let abortTimedOut = false; // an rpc abort was sent and the child did not settle in time: we stopped it
 		let stderr = "";
 		let pending = Buffer.alloc(0);
 		let killTimer: NodeJS.Timeout | undefined;
@@ -219,7 +222,10 @@ export function runChild(
 			aborting = true;
 			send({ type: "abort" });
 			if (graceTimer) clearTimeout(graceTimer);
-			graceTimer = setTimeout(stopChild, SETTLE_GRACE_MS);
+			graceTimer = setTimeout(() => {
+				abortTimedOut = true;
+				stopChild();
+			}, SETTLE_GRACE_MS);
 		};
 
 		const onAbort = () => {
@@ -387,7 +393,7 @@ export function runChild(
 				...(usageByModel ? { usageByModel } : {}),
 				turns,
 				durationMs: Date.now() - started,
-				aborted: childAborted,
+				aborted: childAborted || abortTimedOut,
 				...(structured === undefined ? {} : { structured }),
 			};
 			if (hitMaxTurns && structured === undefined && (cutShort || !settled || childAborted))
