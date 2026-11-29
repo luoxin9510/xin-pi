@@ -309,6 +309,55 @@ describe("AgentSession codemode tool", () => {
 		expect(resultText(codemodeResult(harness))).toContain("- Use read to examine files instead of cat or sed.");
 	});
 
+	it("lets the parent's XPI_SUBAGENT_CHILD_CODEMODE=on beat an explicit mode only in the child's settings", async () => {
+		const previous = process.env.XPI_SUBAGENT_CHILD_CODEMODE;
+		try {
+			process.env.XPI_SUBAGENT_CHILD_CODEMODE = "on";
+			const harness = await setup(undefined, { codemode: { mode: "only" } });
+			harness.session.setActiveToolsByName(["echo", "codemode"]);
+			const description = (name: string) =>
+				harness.session.agent.state.tools.find((tool) => tool.name === name)?.description ?? "";
+			expect(description("echo")).toContain("Codemode: `tools.echo(args)` resolves to");
+			expect(description("codemode")).not.toContain("Core tools (full declarations):");
+		} finally {
+			if (previous === undefined) delete process.env.XPI_SUBAGENT_CHILD_CODEMODE;
+			else process.env.XPI_SUBAGENT_CHILD_CODEMODE = previous;
+		}
+	});
+
+	it("adds the signature to the error of a nested call with wrong arguments, a missing tool and an unknown namespace", async () => {
+		const harness = await setup();
+		harness.setResponses([
+			fauxAssistantMessage(
+				[
+					fauxToolCall("codemode", {
+						code: `const wrongArguments = await tools.echo({ nope: 1 }).catch((error) => error.message);
+const missingTool = (() => { try { return tools.ech; } catch (error) { return error.message; } })();
+text(JSON.stringify({ wrongArguments, missingTool, unknown: await describeNamespace("nothing_here"), bare: await describeNamespace("echo"), list: await listNamespaces() }));`,
+					}),
+				],
+				{ stopReason: "toolUse" },
+			),
+			fauxAssistantMessage("done"),
+		]);
+
+		await harness.session.prompt("go");
+
+		const answer = JSON.parse(resultText(codemodeResult(harness)).split("\n").at(-1) ?? "") as Record<string, string>;
+		expect(answer.wrongArguments).toMatch(
+			/^Validation failed for tool "echo":[\s\S]*\n\nSignature: tools\.echo\(args: \{\n\s*\/\/ Text to echo\n\s*text: string/,
+		);
+		expect(answer.missingTool).toMatch(/does not exist\. Did you mean tools\.echo\?\nSignature: tools\.echo\(args: /);
+		expect(answer.missingTool).toContain('Look it up with: await describeTool("echo")');
+		expect(answer.unknown).toMatch(
+			/^No namespace or tool "nothing_here"\. Namespaces: .*echo.* \(await listNamespaces\(\) lists all\)\.$/,
+		);
+		expect(answer.bare).toMatch(
+			/^Namespace echo \(1 tool\): Echo text back\n\nTools \(call as tools\.<name>\(args\)\):\n/,
+		);
+		expect(answer.list).toContain("- echo: Echo text back (1 tool)");
+	});
+
 	it("runs nested calls in parallel and returns only the script result", async () => {
 		const harness = await setup();
 		harness.setResponses([

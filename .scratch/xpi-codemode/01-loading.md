@@ -571,6 +571,21 @@ baseline for all three modes.
    folded models (an existing behaviour). Out of scope here; it could use the same custom-message mechanism.
 5. **Default `indexBudget` 1200 and the `coreTools` order are guesses**; the baseline numbers should set them.
 
+6. **Found while implementing (decisions unchanged).**
+   - 4.4 and the Tests section disagree: 4.4 says the `mcp_servers` section is empty for every server while codemode is
+     active, the Tests list says `tool_search` servers stay listed. The code follows 4.4 (decision 3 and the review).
+   - The sentence of a namespace without a `description` is the first line of its instructions, then the first sentence of
+     its first tool's description (the spec has the tool's description first). A tool's own description is a poor summary of
+     a server.
+   - Candidate matching for a wrong tool name is the substring match the prelude already had, so a one-letter typo
+     (`creat_issue`) finds no candidate and gets the namespaces list instead; the example in 5.3 does not match.
+   - `xpi-codemode` cannot import `declarations.ts` in its runtime (the `./portable` entry budget), so the host puts the
+     rendered signature and the namespace on each tool (`CodemodeDeclaredTool.signature`, `.namespace`).
+   - The unknown-name text of `describeNamespace` lists the closest names by the same substring rule, not a shared helper.
+   - A namespaced core tool (a user puts an MCP tool in `coreTools`) is named by its tool id in the text and by its namespace in
+     the registry, so it can be announced once although it is in the text. Not handled.
+   - `describeNamespace(name, ...)` of a bare tool prints `Namespace <tool> (1 tool)` like a one-tool namespace.
+
 ## Changes since draft 1
 
 Review 1 (`review-1.md`) applied in full; the owner's answers recorded in `decisions.md` (Grill 2).

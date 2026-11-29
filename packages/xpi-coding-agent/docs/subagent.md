@@ -805,7 +805,7 @@ Why: fewer turns and less wall time. In the [comparison](#codemode-only-vs-direc
 Opt out:
 
 - per agent: `codemode: false` in the agent file
-- for everything: `"childCodemode": "inherit"` in `subagent` settings (direct tools)
+- for everything: `"childCodemode": "inherit"` in `subagent` settings (direct tools). Such children get `XPI_SUBAGENT_CHILD_CODEMODE=on`, which keeps them on direct tools even though `codemode.mode` now defaults to `only` (it matters for a child that has MCP servers, where codemode is reached from scripts)
 
 Such a child gets direct tools and no `codemode`. One exception: a child without a `tools` list that has MCP servers
 (any configured server, or the ones its `mcpServers` names) gets `codemode` from the MCP extension when a server's tools
@@ -1311,7 +1311,7 @@ the main session):
 | metric | meaning |
 |---|---|
 | `requests` | Requests of the main model in the main session. |
-| `lookup only` | Assistant turns in which a codemode script uses `searchTools`, `describeTool`, `describeNamespace` or `ALL_TOOLS` (the pattern codemode uses for "may call any tool"; a name in a comment or a string matches too), or the model calls `tool_search`, and which made no tool call otherwise: no nested call (`details.calls` empty) and no other direct call. |
+| `lookup only` | Assistant turns in which a codemode script uses `searchTools`, `describeTool`, `describeNamespace`, `listNamespaces` or `ALL_TOOLS` (the pattern codemode uses for "may call any tool"; a name in a comment or a string matches too), or the model calls `tool_search`, and which made no tool call otherwise: no nested call (`details.calls` empty) and no other direct call. |
 | `lookup mixed` | The same turns when they also called tools (a non-empty `details.calls`, or another direct call). |
 | `tool errors` | Nested calls of scripts with status `error`. |
 | `script fails` | codemode results that failed as a whole (`isError`, or "Script failed"). A script that awaits a failing nested call without catching it is in both columns. |

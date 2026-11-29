@@ -168,7 +168,7 @@ function withSignature(
 		...outcome,
 		result: {
 			...outcome.result,
-			content: [...outcome.result.content, { type: "text", text: `\n\nSignature: tools.${signature}` }],
+			content: [...outcome.result.content, { type: "text", text: `\nSignature: tools.${signature}` }],
 		},
 	};
 }
