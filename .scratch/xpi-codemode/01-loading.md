@@ -48,7 +48,8 @@ extension; MCP prompts.
     "mode": "only",
     "coreTools": ["read", "edit", "write", "bash"],
     "inlineBudget": 3000,
-    "indexBudget": 1200
+    "indexBudget": 1200,
+    "describeBudget": 4000
   }
 }
 ```
@@ -63,7 +64,10 @@ extension; MCP prompts.
   they do not fit, the existing cheapest-first selection (`selectCatalog`) applies to them as before. With the default
   list the four declarations are well under it.
 - `indexBudget` (new, default 1200 estimated tokens, about 40 lines of 110 characters): the budget of the one-line
-  entries (section 4). `0` shows no lines, only the count of namespaces that can be looked up.
+  entries (section 4). `0` shows no lines, only the count of namespaces that can be looked up. The lead-in and the
+  omission line are not counted.
+- `describeBudget` (new, decision 29, default 4000 estimated tokens): how many tokens of signatures one namespace may
+  spend in a `describeNamespace()` result (5.1).
 - Schema next to `CodemodeSettingsSchema` in `CA/src/core/settings-schema.ts`, defaults in `settings-defaults.ts`,
   regenerated `CA/schemas/settings.schema.json`. `readMode()` in `extensions/codemode/index.ts` currently returns `on`
   for anything but `"only"`; it now reads `pi.getSettings().codemode?.mode === "on" ? "on" : "only"`, and
@@ -98,7 +102,7 @@ changed it are dropped for the text, and handled as follows:
 | Mode, `coreTools`, budgets, add-on answers | read once, at the commit; a change applies to the next new session |
 | Active set | ignored for the text. In `only`, `hiddenDeclarations` stays dynamic (it is not part of the cached prefix: a hidden tool is simply not sent), so a direct tool that is activated later is hidden and announced instead of being declared |
 | Namespace metadata, tool descriptions | the frozen lines keep the old words; `describeNamespace()` and `describeTool()` read live data |
-| `on` mode per-tool notes | frozen with the rest: `descriptions` returned by `prepareLoadout` is the frozen map, not recomputed |
+| `on` mode per-tool notes | frozen with the rest: `descriptions` returned by `prepareLoadout` is the frozen map, not recomputed; only for the declared tools a script can call, the tools the loadout annotates (a model-only tool, or one that stopped being callable, keeps the core's description) |
 
 #### 2.3 When the text is committed (review 1, blocker 2)
 
@@ -230,6 +234,18 @@ Look one up with `await describeNamespace("mcp__tickets")`.
 Lines use the same format as section 4 (`- name: sentence (counts)`), no budget (a message of this kind is short; capped
 at 20 lines, then `and N more; await listNamespaces() lists them`).
 
+Two refinements after the first real run and the review:
+
+- The counts are final. A server registers its tools one by one and each registration refreshes the registry, so the
+  first detection saw one tool. Detection also reports a changed count of a name that was added in this process
+  (`NamespaceChange.updated`); a line still waiting to go out takes it, one that went out does not. The timer restarts on
+  every change (250 ms, at most 2 s after the first).
+- A server that was `(connecting)` in the text and ends without tools (its connection failed or timed out, it needs a
+  sign-in, it was disabled) never registers anything, so no registry refresh reports it. The MCP extension's pending
+  list (`mcp:pending-namespaces`) is the signal: a name that left it and has no tools one second later is announced as
+  `Not available (the connection failed or needs a sign-in): <name>.` (`NamespaceChange.unavailable`). The connect
+  timeout of the MCP client turns a stuck connection into this case.
+
 #### 3.4 After compaction and in subagents
 
 At `session_compact`, if `announced` is not empty, one message with the whole announced list (same text, title
@@ -279,9 +295,11 @@ callable tools that are not declared.
 - **A tool with no namespace that is not in `coreTools`** (`grep`, `find`, `ls`, `web_search`, `web_fetch`, `Agent`,
   task tools, extension tools): its own entry, `- <name>: <sentence> (1 tool)`. `describeNamespace("grep")` accepts a
   bare tool name and answers as for a one-tool namespace (section 5).
-- **`<sentence>`**: the namespace's `description` if set, else the first sentence of the tool's description, else for
-  MCP the `mcpServerSummary(config.description, instructions)` that the `mcp_servers` section already uses. First
-  sentence: up to the first `. ` or line break, collapsed whitespace, cut at 100 characters with `…`.
+- **`<sentence>`**: the namespace's `description` if set, else the first sentence of its instructions
+  (`mcpServerSummary`), else (decision 29's follow-up) its first three tool names without the `<namespace>__` prefix,
+  `a, b, c, …`, because one tool's description does not say what the namespace is for. A tool with no namespace is
+  described by its own first sentence. First sentence: up to the first `. ` or line break, collapsed whitespace, cut at
+  100 characters with `…`.
 - A namespace that is configured but not connected: `- <name>: <sentence from config> (connecting)` or, without
   a description, `- <name>: (connecting)`.
 - Names are printed as the script identifier (`toCodemodeIdentifier`), which is also what `describeNamespace` and
@@ -297,7 +315,8 @@ The order is fixed, with no usage data:
 2. other namespaces,
 3. single tools with no namespace.
 
-Inside a group, by name (`localeCompare`, so the order is stable and independent of registration order). The
+Inside a group, by name in code-unit order (not `localeCompare`: the order must not depend on ICU or the locale, and not on
+registration order). The
 omission line is `- ... <N> more namespaces not listed here. ...` (as in 4.1; `N` counts namespaces and single tools
 together). With `indexBudget: 0` only that line is shown. Nothing is dropped from the core block by this budget.
 
@@ -342,7 +361,7 @@ describeNamespace(name: string | string[], opts: { json: true }): Promise<Namesp
 - A name is resolved as today (`isNamespaceName`: name, alias, same identifier), then as a bare tool name (a one-tool
   namespace). Unknown: the string `No namespace or tool "x". Namespaces: a, b, c ... (await listNamespaces() lists
   all).` listing at most 20 names, closest first (the matching helper of the prelude guard, shared).
-- Text for one namespace, everything in one result:
+- Text for one namespace, everything in one result while the signatures fit `codemode.describeBudget` (decision 29):
 
 ```
 Namespace mcp__tickets (14 tools): Issue tracker for the ENG project
@@ -353,6 +372,11 @@ Instructions:
 Tools (call as tools.<name>(args)):
 <for each tool, renderToolSample(declaration with guidelines): its description, then the ts declaration with the input type and the return shape>
 ```
+
+  Over the budget the `Tools` part is one line per tool, `- <name>: <first sentence>`, under a sentence that says the
+  signatures are too long to list and to use `await describeTool(["<name>", ...])`; the instructions stay. Each name of
+  an array is judged by itself; `{ json: true }` is not limited. `describeTool` takes a name or an array of names (one
+  text, `---` between, `No tool "x".` for an unknown one).
 
   The instructions come before the tools (they say how to use them). `renderToolSample` is what `describeTool` returns
   now, so the signatures and return shapes (`renderToolOutputType`) are the same text. The result is not cut by the
@@ -381,7 +405,8 @@ Signature: tools.mcp__tickets__create_issue({ project: string, title: string, bo
 Look up the whole namespace with: await describeNamespace("mcp__tickets")
 ```
 
-- Candidates: as today (comparable-name match, at most 5 named in the first line). The `Signature:` line is added for
+- Candidates: the comparable-name substring match as before, else the names within two edits of it, nearest first (at
+  most 5 named in the first line). The same rule orders the names of `describeNamespace`'s unknown-name text. The `Signature:` line is added for
   the first candidate only, to keep the text short. With no candidate: `tools.X does not exist. Namespaces: ...
   (await listNamespaces() lists all).` (names of namespaces, not tools, at most 20).
 - The namespace in the `describeNamespace` hint is the candidate's namespace; with none, the hint is
@@ -574,14 +599,14 @@ baseline for all three modes.
 6. **Found while implementing (decisions unchanged).**
    - 4.4 and the Tests section disagree: 4.4 says the `mcp_servers` section is empty for every server while codemode is
      active, the Tests list says `tool_search` servers stay listed. The code follows 4.4 (decision 3 and the review).
-   - The sentence of a namespace without a `description` is the first line of its instructions, then the first sentence of
-     its first tool's description (the spec has the tool's description first). A tool's own description is a poor summary of
-     a server.
-   - Candidate matching for a wrong tool name is the substring match the prelude already had, so a one-letter typo
-     (`creat_issue`) finds no candidate and gets the namespaces list instead; the example in 5.3 does not match.
+   - (Changed after the first real run) The sentence of a namespace without a `description` is the first sentence of its
+     instructions, then its first tool names (see 4.2); a tool's own description was a poor, misleading summary of a server.
+   - (Fixed after review 2) Candidate matching also takes names within two edits, so `creat_issue` finds
+     `create_issue` and the example in 5.3 is right.
    - `xpi-codemode` cannot import `declarations.ts` in its runtime (the `./portable` entry budget), so the host puts the
      rendered signature and the namespace on each tool (`CodemodeDeclaredTool.signature`, `.namespace`).
-   - The unknown-name text of `describeNamespace` lists the closest names by the same substring rule, not a shared helper.
+   - The unknown-name text of `describeNamespace` uses the same rule (substring, then two edits), as a host copy of the
+     prelude's function, not a shared helper.
    - A namespaced core tool (a user puts an MCP tool in `coreTools`) is named by its tool id in the text and by its namespace in
      the registry, so it can be announced once although it is in the text. Not handled.
    - `describeNamespace(name, ...)` of a bare tool prints `Namespace <tool> (1 tool)` like a one-tool namespace.

@@ -113,3 +113,23 @@ Taken as defaults after review 1 (told to the owner in the summary)
     what this costs.
 28. Measurement uses two Haiku models: 5.5 (native mid-conversation changes) and 4.5 (folds system messages). PR 0 is
     PR #174, and its baselines are a precondition (`00-metrics.md`).
+
+## Grill 3 (2026-11-29). The owner's answer after the independent review and the first real-model run (Q27)
+
+29. (Q27, spec 01) `describeNamespace`'s "everything in one result" has a ceiling. The setting `codemode.describeBudget`
+    (default 4000 estimated tokens, characters / 4, next to `indexBudget`) is how much of the signatures of one namespace
+    a result may carry. Within it, all signatures come at once (decision 5). Over it, the result has each tool's name and
+    one sentence, and says to get the signatures it needs with `describeTool([...])`, which now takes several names.
+    The namespace's instructions (and, from spec 02, its template list) are always given. A call with several
+    namespaces judges each one by itself. `{ json: true }` is not limited.
+
+Taken as defaults while fixing the review findings and the run's observations (told to the owner in the PR comment)
+
+- A namespace with neither a `description` nor `instructions` shows its first three tool names in its line (`a, b, c, …
+  (41 tools)`), not the description of one tool. A single tool with no namespace keeps its own sentence.
+- A tool name with a typo finds candidates within two edits (after the substring match), in the sandbox guard and in
+  `describeNamespace`'s unknown-name text; spec 5.3's example is therefore right as written.
+- A namespace is announced with its final tool count: a line that has not gone out yet takes the later counts, and the
+  message goes out 250 ms after the last change (at most 2 s after the first).
+- A server that was `(connecting)` in the text and ends without tools is announced as not available.
+- On `on` mode only the declared tools that a script can call keep a frozen note.

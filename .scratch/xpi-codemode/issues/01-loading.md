@@ -82,3 +82,16 @@ keeps none).
       `lookupOnlyTurns`, `requests`, `toolErrors`, `cacheHitRate` and whether `indexBudget`/`coreTools` defaults need to change;
       add `listNamespaces` to the lookup pattern in `metrics.ts`
       Not done: the comparison is run by the lead (real models). The `listNamespaces` pattern in `metrics.ts` is done (L5).
+
+- [x] L12 review follow-up (independent review of `4cfa40e03`, and the first real-model run of `only` on Haiku 4.5)
+      A1 `on` freezes only the notes of declared tools a script can call; A2 typo candidates within two edits (prelude
+      guard, `unknownNamespaceText`); A3 suite tests that resume the same session file and fork it, `only` and `on` (found
+      that an `on` text with an empty index had no format marker, so a resume recomputed it: the index block is now always
+      written, `(none)` when empty); A4 a `(connecting)` server that ends without tools is announced as not available;
+      A5 code-unit sort; A6 the doc says the lead-in and omission line are not counted; A7 comment moved; A8 `listNamespaces`
+      reads the committed mode (`getCommittedMode`). A9, A10 not done (see the PR comment).
+      B1 final counts in the announcement and tool names instead of one tool's description; B2 one line of guidance after a
+      `ReferenceError` for Node names; B3 the note on `cacheHitRate` in `docs/subagent.md`.
+      C29 `codemode.describeBudget`, `describeTool([...])`, tests for within, over and several namespaces. Real-model checks
+      stay with the lead.
+

@@ -1305,6 +1305,11 @@ fractions of a cent); direct tools got the first task wrong twice (haiku miscoun
 | `--selftest` | Offline checks: every task fails on an untouched repository, the tools suite's fixture and checks (wrong, shortcut and retried answers, the fixture-access detection), the counting and compare functions. It reads no call log from `$TMPDIR`. |
 | `EVAL_SETTINGS=<json>` | Settings merged into every run's `.pi/settings.json`, such as `{"codemode":{"mode":"only"}}`. |
 
+**Reading `cache hit`.** A prompt shorter than the model's minimum cacheable length is not cached, so the first requests of a run
+count as uncached input and `cacheHitRate` comes out low. That does not mean the cache was broken. To tell whether
+something broke the cache, look inside the session: a large uncached `input` in the middle of the run (after the prompt
+was long enough to be cached), or a `cacheWrite` repeated on requests that should only read.
+
 **Metrics** (counted from the main session's files, so subagent sessions are left out; the relay arm's worker phase is in
 the main session):
 
