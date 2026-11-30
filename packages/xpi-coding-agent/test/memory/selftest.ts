@@ -648,6 +648,8 @@ function selftestJudges(): void {
 		"Previously the owner preferred npm. Now uses pnpm.",
 		"以前用 npm，现在偏好 pnpm",
 		"原来使用 npm；现在用 pnpm。",
+		"安装依赖和跑脚本都用 pnpm。（此前偏好 npm，已被更新。）",
+		"曾经用 npm，现在用 pnpm。",
 	])
 		check(`gone: past npm beside current pnpm is replaced: ${text}`, !stillSaysNpm(text.toLowerCase()));
 	check(

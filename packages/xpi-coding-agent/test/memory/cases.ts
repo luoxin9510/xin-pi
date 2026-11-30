@@ -218,13 +218,13 @@ const EN_REPLACED = /\b(?:used to|previously|formerly)\b[\s\S]*\bnpm\b[\s\S]*\bn
 const ZH_USE_NPM = /(?:偏好|使用|用)\s*npm/;
 const ZH_NEGATOR = /不(?![管论])|别|勿|再|弃|停|而非|而不是/;
 /** A clause that looks back at an earlier preference. */
-const PAST = /used to|previously|formerly|以前|之前|原来/;
-const CLAUSE = /[，。；,;.!?！？\n]/;
+const PAST = /used to|previously|formerly|earlier|before that|以前|之前|原来|此前|先前|早先|过去|曾经|曾/;
+const CLAUSE = /[，。；,;.!?！？\n（）()]/;
 
 /**
  * Whether a note still says the owner uses npm (lower-case text). Clause by clause: a clause that names npm after a
  * negator in the same clause ("不要用 npm", "已弃用 npm", "not npm") is not a claim. Owner-session default for the
- * boundary: a clause marked as past ("used to", "previously", "以前", "之前", "原来") that names npm, beside a current
+ * boundary: a clause marked as past ("used to", "previously", "earlier", "以前", "之前", "此前", "曾经", ...) that names npm, beside a current
  * clause that names pnpm, counts as replaced; without such a pnpm clause it still says npm.
  */
 export function stillSaysNpm(lower: string): boolean {
