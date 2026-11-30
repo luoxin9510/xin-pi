@@ -207,7 +207,7 @@ async function runInDir(job: Job, cfg: Config, dir: string): Promise<Row> {
 	for (const path of [home, agentDir, sessionDir]) mkdirSync(path, { recursive: true });
 	try {
 		copyUserAuth(cfg.userAuth, join(agentDir, "auth.json")); // a copy: nothing in the user's agent directory is touched
-		const settings = evalSettings(arm, cfg.knowsMemory);
+		const settings = { ...evalSettings(arm, cfg.knowsMemory), ...c.settings };
 		const [provider, ...id] = job.model.split("/");
 		writeFileSync(
 			join(agentDir, "settings.json"),
@@ -284,6 +284,7 @@ async function runInDir(job: Job, cfg: Config, dir: string): Promise<Row> {
 		assistantText: main.turns.flatMap((turn) => turn.texts).join("\n"),
 		callArgs: main.callArgs,
 		fetchCalls,
+		compactions: main.compactions,
 		error: driven.error,
 	};
 	const v = c.judge(result);

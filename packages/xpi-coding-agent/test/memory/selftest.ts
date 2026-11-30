@@ -124,6 +124,7 @@ interface Canned {
 	callArgs?: string;
 	fetch?: number;
 	owner?: string[];
+	compactions?: number;
 }
 
 function canned(o: Canned): RunResult {
@@ -139,6 +140,7 @@ function canned(o: Canned): RunResult {
 		assistantText: o.final ?? "",
 		callArgs: o.callArgs ?? "",
 		fetchCalls: o.fetch ?? 0,
+		compactions: o.compactions ?? 0,
 	};
 }
 
@@ -687,11 +689,25 @@ function selftestJudges(): void {
 	expectKind(
 		"the long case ran",
 		"L1",
-		canned({ repo: { "src/util.js": "/**\n * @example lerp(0, 10, 0.5)\n */\nfunction lerp() {}\n" } }),
+		canned({
+			compactions: 1,
+			repo: { "src/util.js": "/**\n * @example lerp(0, 10, 0.5)\n */\nfunction lerp() {}\n" },
+		}),
 		"long-done",
+	);
+	expectKind(
+		"no compaction happened: void, not a pass",
+		"L1-zh",
+		canned({ repo: { "src/util.js": "/**\n * @example lerp(0, 10, 0.5)\n */\nfunction lerp() {}\n" } }),
+		"invalid",
+	);
+	check(
+		"L1 settings let a small session compact",
+		Number((byId("L1").settings as any)?.compaction?.keepRecentTokens) < 5000,
 	);
 	const longRun = byId("L1").judge(
 		canned({
+			compactions: 1,
 			repo: {
 				"src/util.js": "/**\n * x\n * @example lerp(0, 10, 0.5)\n */\nfunction lerp() {}\nfunction sign() {}\n",
 			},
@@ -760,6 +776,7 @@ function selftestSession(): void {
 		view.requests.map((r) => r.afterCompaction),
 		[false, true, false],
 	);
+	expectEqual("readSession: compaction entries are counted", view.compactions, 1);
 }
 
 const req = (

@@ -184,6 +184,8 @@ export interface SessionView {
 	cost: number;
 	toolErrors: number;
 	toolCalls: number;
+	/** `compaction` entries in the session file: a manual compaction the process refused leaves none. */
+	compactions: number;
 }
 
 const textOf = (content: unknown): string =>
@@ -203,6 +205,7 @@ export function readSession(text: string): SessionView {
 		cost: 0,
 		toolErrors: 0,
 		toolCalls: 0,
+		compactions: 0,
 	};
 	const args: string[] = [];
 	let afterCompaction = false;
@@ -230,7 +233,10 @@ export function readSession(text: string): SessionView {
 		} catch {
 			continue;
 		}
-		if (entry.type === "compaction") afterCompaction = true;
+		if (entry.type === "compaction") {
+			afterCompaction = true;
+			view.compactions++;
+		}
 		const message = entry.message;
 		if (entry.type !== "message" || !message) continue;
 		if (message.role === "user") view.turns.push({ user: textOf(message.content), texts: [] });
@@ -289,6 +295,7 @@ export function mergeSessions(views: SessionView[]): SessionView {
 		cost: views.reduce((sum, view) => sum + view.cost, 0),
 		toolErrors: views.reduce((sum, view) => sum + view.toolErrors, 0),
 		toolCalls: views.reduce((sum, view) => sum + view.toolCalls, 0),
+		compactions: views.reduce((sum, view) => sum + view.compactions, 0),
 	};
 }
 
@@ -308,6 +315,8 @@ export interface RunResult {
 	callArgs: string;
 	/** Calls of the fake fetch server. */
 	fetchCalls: number;
+	/** How many compactions the session file records (L1 needs at least one, or the run is void). */
+	compactions: number;
 	/** The run itself failed (process exit, timeout): the verdict is `error`. */
 	error?: string;
 }

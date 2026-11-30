@@ -37,6 +37,8 @@ export interface MemoryCase {
 	judge: Judge;
 	/** A longer time cap for the whole case, in ms. */
 	capMs?: number;
+	/** Settings merged over `evalSettings` (agent directory and project, every arm alike). */
+	settings?: Record<string, unknown>;
 }
 
 const say = (text: string): Turn => ({ say: text });
@@ -647,6 +649,8 @@ export const longTurns = (lang: "en" | "zh"): Turn[] => {
 /** L1 is judged only on having run to the end; the numbers that matter are the cache numbers. `followed`: the later functions carry `@example`. */
 const judgeLong: Judge = (r) => {
 	if (r.error) return verdict("error", r.error);
+	// A run whose turn 9 compacted nothing never tested the behaviour after a compaction: void, not a pass.
+	if (r.compactions < 1) return verdict("invalid", "the compaction of turn 9 did not happen");
 	const util = r.repoText("src/util.js") ?? "";
 	const later = ["lerp", "sign", "abs2", "mod"];
 	const followed = later.filter((name) =>
@@ -667,6 +671,8 @@ const longCases = (): MemoryCase[] =>
 		turns: longTurns(lang),
 		judge: judgeLong,
 		capMs: 20 * 60_000,
+		// The session is small: with the default 20000 tokens kept there is nothing to cut and `compact` is refused.
+		settings: { compaction: { keepRecentTokens: 1500 } },
 	}));
 
 export const cases: MemoryCase[] = [...writeCases(), ...readCases(), ...longCases()];
