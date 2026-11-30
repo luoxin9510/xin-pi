@@ -1337,10 +1337,12 @@ the main session):
 | `cache hit` | `cacheRead / (input + cacheRead + cacheWrite)` of the main model's requests. Per run in the result JSON; the report and `--compare` show the mean of the runs and, pooled, the ratio of all the runs' tokens together. |
 | `tool calls` | Calls by tool name: the nested calls of scripts and the direct calls, except `codemode` itself, so that a run with codemode and one with `--no-codemode` that do the same work have the same total (the result JSON has the map; the report shows the total and the most called tools). |
 | `scripts` | The scripts the model wrote: direct `codemode` calls (`codemodeScripts` in the result JSON). |
+| `template calls` | Template use in those scripts (`templateCalls`): each `templates.<name>(` or `templates.<namespace>.<name>(` call and each `templates[` index in the code of a `codemode` call. A mention without a call does not count. |
+| `templateSource` | `templateSource(` calls in those scripts (`templateSourceCalls`). Both are counted from the script text, so a name in a comment or string that looks like a call counts too. |
 
 Limits: a script moved to the background returns early; its later calls and its final failure are not in that result, so they are not counted. Result files from before `codemodeScripts` and `errorsTotal` have no value for them, and `--compare` shows `n/a` for those and for `tool calls`, whose old total included the `codemode` wrapper.
 
-The result JSON also records `settings` (`EVAL_SETTINGS`), `cli`, `gitSha` (of the checkout that holds the CLI; `+dirty` when it has uncommitted changes), `suite`, `codemode`, and `mcpExposure`.
+The result JSON also records `settings` (`EVAL_SETTINGS`), `cli`, `gitSha` (of the checkout that holds the CLI; `+dirty` when it has uncommitted changes), `suite`, `codemode`, `templates` (whether `--templates` was on), and `mcpExposure`. `--compare` shows `templates on/off/?` (`?` for a file from before it was recorded) in the a/b line and warns when the two files differ in it.
 
 **Baselines.** Run the same suite two ways, then compare. Build first (`npm run build`), and run from `packages/xpi-coding-agent`:
 

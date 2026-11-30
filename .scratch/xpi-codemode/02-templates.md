@@ -114,8 +114,11 @@ All four have the same layout and the same file format. Details:
 - **Attaching to an MCP server (decision 10).** A directory named `mcp__<server>` attaches to the namespace of that
   name (`isNamespaceName`: the name, an alias, or the same identifier; so `tickets/` attaches to `mcp__tickets`).
   Nothing is configured. If no registered tool belongs to a namespace named like a directory and the name starts with
-  `mcp__`, the templates are hidden for the session and one diagnostic names them (the server is not configured or not
-  connected: a template for a tool that does not exist would only fail). Any other directory name is a template group
+  `mcp__` and the server is not pending either, the templates are hidden (a template for a tool that does not exist
+  would only fail). Visibility is decided when the templates are used, not at the scan: the MCP extension loads after
+  codemode, so at `session_start` no server has registered anything. A pending server counts its templates on its
+  line, `(connecting, 3 templates)`. One warning names the templates of a server that is not configured at all, after
+  the first request starts. Any other directory name is a template group
   of its own that gets a catalog line (`- git: ... (0 tools, 3 templates)`).
 - **Templates in no group (decision 23).** Files directly in the user or the project template directory are called
   `templates.<name>(...)`. They are counted in one line of the frozen description, as the namespace `my_templates`:

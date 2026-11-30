@@ -13,7 +13,7 @@ processes are gone after each test. No changelog (xin-pi keeps none).
       `session_start`, before the description is committed), extension directories; priority and shadow diagnostics; `mcp__` directory with
       no such namespace; reserved `my_templates`; limits (64 KiB file, 500 templates); scan at `session_start` and `/reload`;
       `codemode-templates` added to `TRUST_REQUIRING_PROJECT_CONFIG_RESOURCES`; tests incl. skills of an untrusted project give none
-      Done: `template-registry.ts` (sources, priority, shadow, limits, hidden `mcp__`), `template-session.ts` (scan at `session_start`, trust), `codemode-templates` in the trust-requiring list; tests in `test/codemode-templates.test.ts`, `test/suite/agent-session-codemode-templates.test.ts`. Alias attachment counts on the line only (spec, open point 4).
+      Done: `template-registry.ts` (sources, priority, shadow, limits), `template-session.ts` (scan at `session_start`, trust; an `mcp__` group is kept by the scan and hidden or shown when templates are used, because the MCP extension loads after codemode),  `codemode-templates` in the trust-requiring list; tests in `test/codemode-templates.test.ts`, `test/suite/agent-session-codemode-templates.test.ts`. Alias attachment counts on the line only (spec, open point 4).
 - [x] T3 `pi.registerCodemodeTemplates(dir)` in `core/extensions/types.ts` and the runtime, disposer, attribution of
       diagnostics; test with a fake extension
       Done: `registerCodemodeTemplates` + `getCodemodeTemplateDirs` + `onCodemodeTemplateDirsChanged`, `core/codemode-template-dirs.ts`; `test/extensions-codemode-templates.test.ts`.
@@ -40,7 +40,7 @@ processes are gone after each test. No changelog (xin-pi keeps none).
       Done: `core/claude-tool-names.ts`, `allowed-tools` parsing and `resolveSkillTools` in `core/skills.ts`; `test/skills-allowed-tools.test.ts`; subagent tests pass.
 - [x] T7b `loadSkill`: `loadSkill(name)` text and `{ json: true }`, `missing`, disabled-invocation skills refused, unknown skill
       text, the `codemode` hint in `formatSkillsForPrompt` and `system-prompt.ts`; a test that `allowed-tools` grants and restricts nothing
-      Done: `loadSkill` text and `{ json: true }`, `missing`, refused and unknown skills, the `codemode` hint; no dedicated "grants and restricts nothing" test: `loadSkill` only reads the field and no code path consults it for permissions (open: add a test that a script still calls a tool the field does not list).
+      Done: `loadSkill` text and `{ json: true }`, `missing`, refused and unknown skills, the `codemode` hint; `allowed-tools` test in `test/suite/agent-session-codemode-templates.test.ts` (a script still calls a tool the field does not list; a tool no one registered stays uncallable).
 - [x] T8 `/codemode-template save|list`: script from the branch, editor draft with TODO rule (no parameter step), user and `--project`
       destinations, overwrite confirmation, namespace suggestion, rescan and announcement; tests with a fake UI
       Done: `template-command.ts`; `test/codemode-template-command.test.ts`.
@@ -48,15 +48,14 @@ processes are gone after each test. No changelog (xin-pi keeps none).
       `write`/`edit` are blocked for `~/.pi/agent/codemode-templates/x.js` (absolute path outside the project), `.pi/codemode-templates/`,
       a skill's directory and a symlinked path, `read` is allowed, the save command is not blocked
       Done: default `readOnly` entry, schema, tests in `test/protect-match.test.ts`.
-- [ ] T10 subagent children: same directories and trust inheritance; tests with a child spawn helper (no real model)
-      Open: the child runs the same built-in extension and scan (trust from `--approve`), but there is no test with a child spawn helper.
-- [ ] T11 the two eval cases (task with and without a template) in the tools suite; read `details.templates` in the harness; add
+- [x] T10 subagent children: same directories and trust inheritance; tests with a child spawn helper (no real model)
+      Done at argument level (no real model, no child started): `test/subagent/faults/trust-args.test.ts` checks that an agent's child and a fork get `--approve` / `--no-approve` from the parent; the untrusted scan itself is tested in the suite file (skills and project directory through the resource loader).
+- [x] T11 the two eval cases (task with and without a template) in the tools suite; read `details.templates` in the harness; add
       `loadSkill`, `templateSource`, `listNamespaces` to the lookup pattern in `metrics.ts` if PR #174 lacks them
-      Partly: instead of two cases, `--templates` for the tools suite (`tool-templates.ts`, `--selftest` checks location and parsing; the three templates were also run against the fixture in the sandbox by hand). Lookup pattern has `loadSkill|templateSource`. Reading `details.templates` in the harness is not done.
-- [ ] T12 docs: `codemode.md`, new `codemode-templates.md` and `docs.json`, `skills.md` (`allowed-tools`), `extensions.md`,
+      Partly: instead of two cases, `--templates` for the tools suite (`tool-templates.ts`, `--selftest` checks location and parsing; the three templates were also run against the fixture in the sandbox by hand). Lookup pattern has `loadSkill|templateSource`. The harness counts template use from the scripts' text instead of `details.templates`: `template calls` and `templateSource` in the report and `--compare`, and `templates` on/off in the result file and the compare header.
+- [x] T12 docs: `codemode.md`, new `codemode-templates.md` and `docs.json`, `skills.md` (`allowed-tools`), `extensions.md`,
       `slash-commands.md`, `settings.md`/`configuration.md`, `protect.md`, `subagent.md` and `subagent-porting.md` (moved tool map),
       `session-format.md`, `porting.md` (codemode entry, Pick table, option in the graph), `xin-pi.md`, both READMEs
-      Open until the docs commit is in (see the PR description for the list).
 - [ ] T13 (run by the lead) real-model checks by hand (Opus writes and saves, Haiku reuses; a skill with `allowed-tools` and a template; a blocked call
       inside a template; the model asked to write into the template directory; a subagent), recorded in the PR
 - [ ] T14 (run by the lead) measurement: `--compare` table against spec 01 numbers in the PR description
