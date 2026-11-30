@@ -160,11 +160,17 @@ model, and an archive for what nobody confirms. The model is told how to read ma
 index): check a marked memory before using it, and say that something comes from memory, with its date, when it could not be checked.
 
 **Anchors.** At save the gate looks in the description and body for paths (`src/core/side-call.ts`, a bare file name with a known
-extension, an absolute or `~/` path; URLs and globs are skipped) and keeps the ones that exist right now, at most 8, as `anchors:` in
+extension, an absolute or `~/` path; URLs and globs are skipped) and keeps the ones that exist right now and are a specific source
+file, at most 8, as `anchors:` in
 the file (relative to the project root for a project memory, absolute with `~` for a global one; a global memory drops relative
-ones). The save result says `anchors: N`. When a new session starts, each anchor is checked with `stat` (no file is read; at most 200
+ones). A directory, `/tmp` (and anything under it), a dotfile in the home directory and a common file name (`package.json`,
+`package-lock.json`, `README*`, `LICENSE*`, `CHANGELOG*`, `.gitignore`, `tsconfig.json`, `Cargo.toml`, `go.mod`, `pyproject.toml`,
+`Makefile`, `Dockerfile`) are not anchors: they exist anyway and prove nothing. The save result says `anchors: N`. When a new session starts, each anchor is checked with `stat` (no file is read; at most 200
 per start; a check that throws counts as not found). A path that is gone puts `(unverified: <path> not found)` on the memory's line.
-An anchor proves only that the path exists, not that the memory about it is right.
+An anchor proves only that the path exists, not that the memory about it is right. When you or the model confirm a memory, or you
+edit it, the anchors are taken again from its current words and only paths that exist now are kept, so an `(unverified)` mark does not
+outlive the verdict. A start check that runs out of its 200-`stat` budget leaves the rest "not checked" (the `/memory` header shows
+the count).
 
 **Review dates.** `review_after` is written at save, by `confirm` and by an edit:
 
@@ -184,7 +190,7 @@ temporary, this sprint, ongoing, 进行中, 待定, 等待, 评审中, 未合并
 | Every anchor passes at session start, and the text has no state words | the due date moves to the pass day plus the period (recorded in `usage.json`, not committed); applies to `project` and `reference` memories, `told` ones included, and to `observed` ones. **Never** for a memory with state words: a file that still exists says nothing about "PR open" |
 | You confirm ("still true" in `/memory review`), edit (`/memory edit`) or restore a memory, or accept a pending item | `confirmed` and `review_after` renewed, `suspect` cleared; one commit |
 | The model confirms after a check (`memory__confirm`) | the same, `Origin: model`, the check in the commit body; refused in a session that read outside content |
-| `save({ replaces })` | a new `updated` and `review_after` |
+| `save({ replaces })` | a new `updated` and `review_after`; **unless the body is the same as the replaced memory's**: then nothing is renewed (`updated`, `review_after`, `confirmed`, `suspect` and `anchors` stay), the save is not refused, and its note points to `memory__confirm`; a rewrite that changes nothing at all makes no commit |
 | A read of the file, the memory being in the index | nothing (the read is counted in `usage.json`) |
 
 **Marks.** A line carries up to three, in this order: `(unverified: <path> not found)` (`+N more` for several), `(review due)`,
@@ -197,7 +203,9 @@ works from a text as old as its first request, and a resume shows the marks of i
 **Three verdicts, and a fourth.** When the model finds a memory wrong it saves again with `replaces` (the right value is known), calls
 `memory__remove` (it is useless) or `tools.memory__flag({ name, reason })` (it is unsure): the memory gets `suspect: <reason>` (one
 line, at most 120 characters, no evidence needed, allowed in a session that read outside content, where it replaces the removal
-that session may not make). A memory you told still needs your new quote to be rewritten or removed. If it checked and the memory
+that session may not make). In such a session the flag of a memory **you told** is held in `pending/` (a held flag) and takes effect
+only when you accept it in `/memory review`, since hostile content must not mark your own words as doubtful; flagging an `observed`
+memory stays direct. A memory you told still needs your new quote to be rewritten or removed. If it checked and the memory
 holds it calls `tools.memory__confirm({ name, how })` (`how`: what was checked, 10 to 200 characters). Each shows as one line to you.
 A flag or confirm changes the next session's index, never the running one.
 
@@ -205,14 +213,22 @@ A flag or confirm changes the next session's index, never the running one.
 whose last update, confirmation or anchor pass (without state words) is older than `memory.review.observed` plus 30 days moves to
 `archive/<layer>/<name>.md` and leaves the index (`archive N memories: unconfirmed since <date>`, `Origin: system`). The 30 days are
 the grace in which it shows `(review due)`. `told` memories are never archived. `archive/` is hidden from the model's tools.
+A candidate that names paths is not archived on the strength of `usage.json` alone: its anchors are `stat`ed at that moment (inside the
+same 200-`stat` budget) and when they all exist it counts as passed today, so a lost or unreadable `usage.json` archives nothing that
+is still anchored.
 `/memory list archive` shows what is there, `/memory restore <layer/name>` brings one back (confirmed today, one commit); the model
 cannot restore. A running session that has the memory in its frozen text keeps it until it ends and cannot read the moved file.
 
-**Usage.** `<store>/usage.json` (git-ignored, written atomically; two sessions can lose a count) holds a session counter and per memory
-`reads`, `sessionsRead`, `lastRead`, `firstSession` and `anchorPassed`. A `tool_call` observer counts a `read` of a memory file of a
+**Usage.** `<store>/usage.json` (git-ignored, written atomically through a temp file of its own per write; two sessions can lose a
+count) holds a session counter and per memory `reads`, `sessionsRead` (each session counted once, a `/reload` included), `lastRead`,
+`lastReadSession`, `firstSession` and `anchorPassed`. A file that cannot be parsed is never written over: the counts pause, you get one
+notice, and removing the file starts them again. The entry of a memory that is removed, replaced under another name, purged, archived or
+tidied away is dropped, so a new memory of the same name starts from nothing. A `tool_call` observer counts a `read` of a memory file of a
 loaded layer (also a nested call of a script, and a symlinked path); it never blocks or changes the call and appends nothing to the
 session. `grep`, `ls` and `bash cat` are not counted. Usage is a signal, never a reason to change a memory by itself: it orders the
-"least used" memories the cap error names, fills the "never read" list, and is shown to `tidy`'s model.
+"least used" memories the cap error names, fills the "not read in the last N sessions" list (N is `memory.review.unusedSessions`,
+counted from the session of the last read, or from the first session that listed a memory nobody has read), and is shown to
+`tidy`'s model.
 
 **`/memory review`** after the pending items and the no-model-check list: failed anchors (computed when you run it, so a fixed path
 is gone from the list), suspect memories with the model's reason, review due (oldest first), never read in the last
@@ -227,8 +243,12 @@ worktree of the store (`<agent dir>/memory-tidy/<date-time>`, branch `tidy/<date
 an op that fails the shape, character, secret or size checks, names an unknown memory, or is a rewrite is dropped and reported. A
 `told` memory's body, and every memory's name, type, origin and evidence, never change; a merge removes the others (their text stays
 in git history), and only an `observed` survivor may take a new description and body. You accept or drop each op (with a diff to
-view), then choose merge (a fast-forward, under the lock, only if the store did not move; then the model sees a `memory-changes`
-message), keep (the worktree stays, its path is printed) or discard. The store's working tree is untouched until the merge.
+view; Esc ends the review and discards the proposal, and each op names whether its memories are `told` or `observed`), then choose
+merge (a fast-forward, under the lock, only if the store did not move; then the model sees a `memory-changes` message), keep (the
+worktree stays, its path is printed) or discard. The proposal is built on the commit the store was at when the memories were read
+(they are read as committed there, the worktree is made from it, and the merge checks the store is still there), so a change made
+meanwhile is never overwritten: run tidy again. The worktree and branch are removed on every way out except keep, an error included.
+The store's working tree is untouched until the merge.
 Text of your memories goes to the tidy model: that is the one place bodies are sent.
 
 ## What the model sees: the frozen index
@@ -274,14 +294,14 @@ not load them and leaves the question for the next interactive session. The froz
 
 | Command | What it does |
 |---|---|
-| `/memory` | Header (store path, entries per layer, frozen and current size, pending, no model check, writes of this session; a line when the store changed outside the program) and the list. With `--no-memory` it only says memory is off |
+| `/memory` | Header (store path, entries per layer, frozen and current size, pending, failed and not-checked anchors, suspect, review due, reads, no model check, writes of this session; a line when the store changed outside the program) and the list. With `--no-memory` it only says memory is off |
 | `/memory list [global\|project\|archive]` | One line per memory; `archive` lists the archived ones |
 | `/memory show <name>` | The file, its last three commits (`name` or `layer/name`) and the suspect reason, if any |
 | `/memory edit <name>` | Edit the file in the editor; the result must pass the shape, character, secret and size checks; one commit, `Origin: owner`; announced to the model |
 | `/memory undo` | Undo this session's last write; with `<commit>` any commit that carries the trailer (asks first). Only the memory files that commit touched go back to their earlier state and the index is rebuilt from the files, so an older commit can be undone after later writes to other memories; it is refused when a later commit changed the same memory |
 | `/memory log [n]` | `git log --oneline` of the store |
 | `/memory purge <layer/name>` | Remove a memory from the store **and from its git history** (one `git filter-branch` index filter, reflog expiry, `gc`; the message reports the number of rewritten commits); needs a UI and a yes |
-| `/memory review` | The pending items: accept (one commit, `Confirmed-By: owner`; the checks run again), edit, reject, skip; then the memories saved with no model check: edit, remove, skip (a skip writes nothing, so the memory is listed again next time); then the [staleness lists](#staleness) |
+| `/memory review` | The pending items (a held flag shows the model's reason: accept marks the memory `suspect`, reject leaves it): accept (one commit, `Confirmed-By: owner`; the checks run again), edit, reject, skip; then the memories saved with no model check: edit, remove, skip (a skip writes nothing, so the memory is listed again next time); then the [staleness lists](#staleness) |
 | `/memory restore <layer/name>` | Bring an archived memory back, confirmed today (one commit, `Origin: owner`) |
 | `/memory tidy` | Propose merges and removals in a worktree of the store; you accept op by op, then merge, keep or discard ([Staleness](#staleness)); needs a UI |
 | `/memory promote <name>` | Turn a memory that proved itself into a rule: pick the instruction file (only `AGENTS.override.md`, `AGENTS.md` or `CLAUDE.md` in the project root (the git top directory of the working directory) for a project memory, or in the agent directory for a global one, default `AGENTS.md`; a symbolic link is refused), edit the drafted bullet (the description and its **How to apply:** line), and it is appended under `## Rules from memory`; only then the memory is removed (commit `promote ...` with `Promoted-To` and, for a told memory, your quote as `Evidence`). A project file is left uncommitted for you to review; it needs a trusted folder. If the file already says it, only removal is offered. The model cannot promote |

@@ -151,7 +151,7 @@ async function bare(rt: Runtime, ctx: ExtensionCommandContext): Promise<void> {
 	const usage = readUsage(store.root);
 	const totalReads = Object.values(usage.memories).reduce((sum, entry) => sum + entry.reads, 0);
 	lines.push(
-		`failed anchors ${live.report.failed.length}, suspect ${live.report.suspect.length}, review due ${live.report.due.length}, reads ${totalReads} in ${usage.sessions} sessions`,
+		`failed anchors ${live.report.failed.length}, anchors not checked ${live.report.notChecked.length}, suspect ${live.report.suspect.length}, review due ${live.report.due.length}, reads ${totalReads} in ${usage.sessions} sessions`,
 	);
 	lines.push(`no model check ${(await noModelCheckList(store)).length}`);
 	const wrote = ctx.sessionManager
