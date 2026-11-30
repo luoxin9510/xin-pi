@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ExtensionAPI, ExtensionContext } from "../src/core/extensions/types.ts";
 import type { SessionEntry } from "../src/core/session-manager.ts";
+import { purgeMsgFilter } from "../src/extensions/memory/commands.ts";
 import type { SaidEntry } from "../src/extensions/memory/evidence.ts";
 import { renderIndex as renderIndexOf } from "../src/extensions/memory/format.ts";
 import {
@@ -634,6 +635,29 @@ describe("git", () => {
 		await saveMemory(env, { ...observed, name: "after", type: "user" });
 		expect(readFileSync(join(store.root, ".gitignore"), "utf8")).toContain("usage.json");
 		expect(git(store.root, "log", "--format=%s")).toContain("edit .gitignore");
+	});
+});
+
+describe("purge message filter", () => {
+	it("blanks the words of plain, undo and pending subjects of the purged memory and no other", () => {
+		const subjects = [
+			"remember global/some-name: the secret words",
+			"undo update global/some-name: the secret words",
+			"hold pending/global/some-name: the secret words",
+			"remember global/other-name: keep these words",
+			"undo remember global/other-name: keep these words",
+		].join("\n");
+		const out = execFileSync("sh", ["-c", purgeMsgFilter("global", "some-name")], {
+			input: subjects,
+			encoding: "utf8",
+		});
+		expect(out.trimEnd().split("\n")).toEqual([
+			"remember global/some-name: (purged)",
+			"undo update global/some-name: (purged)",
+			"hold pending/global/some-name: (purged)",
+			"remember global/other-name: keep these words",
+			"undo remember global/other-name: keep these words",
+		]);
 	});
 });
 

@@ -311,6 +311,10 @@ async function undo(
 	announce(pi, [`- undone: ${neutralise(original.subject)}`]);
 }
 
+/** The `sed` of the purge's message filter: keeps an earlier subject's verb and reference, drops its words. */
+export const purgeMsgFilter = (layer: string, name: string): string =>
+	`sed -E 's#^(undo )?([a-z]+) (pending/)?${layer}/${name}: .*#\\1\\2 \\3${layer}/${name}: (purged)#'`;
+
 const GREP_SAFE = /^[a-z0-9-]+$/;
 
 async function purge(
@@ -353,18 +357,23 @@ async function purge(
 		await store.run(["add", "-A", "--", layerIndex]);
 		await store.run(["rm", "-q", "--cached", "--ignore-unmatch", "--", ...paths]);
 		await store.commitStaged(subjectOf("purge", ref, "removed"), { Origin: "owner", Session: env.sessionId });
-		const before = Number.parseInt((await store.run(["rev-list", "--count", "HEAD"])).stdout.trim(), 10) || 0;
-		const treeFilter = `f=${layerIndex}; [ -f "$f" ] && { grep -v -F '(${parsed.name}.md)' "$f" > "$f.new"; mv "$f.new" "$f"; } || true`;
+		const listCommits = async () => (await store.run(["rev-list", "--all"])).stdout.split("\n").filter(Boolean);
+		const before = await listCommits();
+		// One index filter: drop the files from every commit and the memory's line from the derived index (no checkout).
+		const indexFilter = [
+			`git rm -q --cached --ignore-unmatch -r -- ${paths.join(" ")}`,
+			`mode=$(git ls-files -s -- ${layerIndex} | cut -d' ' -f1)`,
+			`if [ -n "$mode" ]; then blob=$(git show ":${layerIndex}" | { grep -v -F '(${parsed.name}.md)' || true; } | git hash-object -w --stdin); git update-index --cacheinfo "$mode,$blob,${layerIndex}"; fi`,
+		].join("; ");
 		const filtered = await store.run([
 			"filter-branch",
 			"-f",
-			"--tree-filter",
-			treeFilter,
-			"--msg-filter",
-			// The subject of an earlier commit holds the description: keep the line, drop the words.
-			`sed -E 's#^([a-z]+) ${parsed.layer}/${parsed.name}: .*#\\1 ${parsed.layer}/${parsed.name}: (purged)#'`,
 			"--index-filter",
-			`git rm -q --cached --ignore-unmatch -r -- ${paths.join(" ")}`,
+			indexFilter,
+			"--msg-filter",
+			// The subject of an earlier commit holds the description: keep the line, drop the words. Undo and pending
+			// subjects carry the same reference.
+			purgeMsgFilter(parsed.layer, parsed.name),
 			"--",
 			"--all",
 		]);
@@ -376,7 +385,8 @@ async function purge(
 		await store.run(["gc", "-q", "--prune=now", "--aggressive"]);
 		const sha = (await store.head()) ?? "";
 		store.writeRecord(sha);
-		return before;
+		const after = new Set(await listCommits());
+		return before.filter((commit) => !after.has(commit)).length;
 	});
 	const remote = (await store.run(["remote"])).stdout.trim();
 	const sessions = scanSessions(texts);

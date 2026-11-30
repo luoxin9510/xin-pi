@@ -41,7 +41,12 @@ export const runGit: GitRunner = (cwd, args, input) =>
 		const child = execFile(
 			"git",
 			[...IDENTITY, ...args],
-			{ cwd, env: { ...scrubbedGitEnv(), ...IDENTITY_ENV }, maxBuffer: 64 * 1024 * 1024, timeout: 120_000 },
+			{
+				cwd,
+				env: { ...scrubbedGitEnv(), ...IDENTITY_ENV, FILTER_BRANCH_SQUELCH_WARNING: "1" },
+				maxBuffer: 64 * 1024 * 1024,
+				timeout: 120_000,
+			},
 			(error, stdout, stderr) => {
 				const code = error
 					? typeof (error as { code?: unknown }).code === "number"
