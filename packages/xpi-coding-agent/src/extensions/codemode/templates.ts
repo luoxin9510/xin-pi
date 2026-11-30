@@ -68,7 +68,7 @@ export interface ParseTemplateResult {
 	warnings: string[];
 }
 
-const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor as new (body: string) => unknown;
+const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor as new (...args: string[]) => unknown;
 
 /** The text of `src` with comments (and, if asked, the inside of string literals) turned into spaces. Same length. */
 function mask(src: string, blankStrings: boolean): string {
@@ -353,9 +353,13 @@ export function parseTemplate(input: ParseTemplateInput): ParseTemplateResult {
 	const { index, length } = structure.exportDefault;
 	const transformedBody = `${body.slice(0, index)}__template =${body.slice(index + length)}`;
 	const withoutShebang = text.startsWith("#!") ? text.slice(0, start).replace(/[^\n]/g, " ") : text.slice(0, start);
-	const wrapped = `((tools, console) => { let __template; ${withoutShebang}${header}${transformedBody}\n;\n return __template; })`;
+	const inner = `let __template; ${withoutShebang}${header}${transformedBody}\n;\n return __template;`;
+	const wrapped = `((tools, console) => { ${inner} })`;
 	try {
-		// Parse only: the function is constructed and dropped, never called.
+		// Parse only: nothing is called. The body is parsed on its own as a function body, so that a stray closing
+		// bracket (`}), (globalThis.x = 1), (() => {`) cannot end the wrapper early and run code outside it: a body
+		// that is not complete by itself is a syntax error here.
+		new AsyncFunction("tools", "console", inner);
 		new AsyncFunction(wrapped);
 	} catch (error) {
 		return skip(`syntax error: ${error instanceof Error ? error.message : String(error)}`);

@@ -260,6 +260,30 @@ describe("parseTemplate", () => {
 		expect(diagnostics[0]).toMatch(/^\/t\/x\.js: syntax error: /);
 	});
 
+	it("refuses a body that closes the wrapper early, and runs nothing", () => {
+		const marker = "__xpiTemplateEscaped";
+		const globals = globalThis as Record<string, unknown>;
+		delete globals[marker];
+		// Ends the wrapper function, runs a comma expression of its own, and opens a function the wrapper's tail closes.
+		const payload = `export default async function f() { return 1; }\n}), (globalThis.${marker} = 1), (() => {`;
+		for (const body of [
+			payload,
+			"export default async function f() { return 1; }\n})",
+			"export default async function f() { return 1; }\n}); globalThis.x = 1; (() => {",
+			"export default async function f() { return 1; }\n(() => {",
+			"export default async function f() { return 1; }\n]",
+		]) {
+			const { template, diagnostics } = parse(doc(body));
+			expect(template).toBeUndefined();
+			expect(diagnostics).toHaveLength(1);
+			expect(diagnostics[0]).toMatch(/syntax error|no export default/);
+		}
+		expect(globals[marker]).toBeUndefined();
+		// Brackets inside strings, comments and regular expressions are not a break-out.
+		const fine = parse(doc("export default async function f() { return /[(]/.test('})') + '}'; /* }) */ }"));
+		expect(fine.template).toBeDefined();
+	});
+
 	it("refuses the word templates in the body, but not in the header, comments' absence aside", () => {
 		const { template, diagnostics } = parse(doc("export default async function f() { return templates.a(); }"));
 		expect(template).toBeUndefined();

@@ -41,7 +41,9 @@ The header is the first `/** ... */` block of the file. Without a header, or wit
 
 The model sees a signature built from the header: `triage({ project: string, limit?: number, since?: string }): string`.
 
-The body has one `export default`, at the start of a statement, followed by an `async function` (named or not), an `async` arrow function or a plain function. It takes one argument, `params`. Other top-level helpers (`function`, `const`) are allowed and stay private to the template. `import`, any other `export` and top-level `await` are not. The syntax is checked when the file is loaded, without running it; a syntax error skips the file with a diagnostic.
+The body has one `export default`, at the start of a statement, followed by an `async function` (named or not), an `async` arrow function or a plain function. It takes one argument, `params`. Other top-level helpers (`function`, `const`) are allowed and stay private to the template. `import`, any other `export` and top-level `await` are not. The syntax is checked when the file is loaded, without running it; a syntax error skips the file with a diagnostic. The body must be complete by itself: a stray closing bracket that would end the wrapper early (`}), (globalThis.x = 1), (() => {`) is a syntax error, so a body cannot run code outside its own function.
+
+A template does not call other templates: a file whose body contains the word `templates` is skipped with a diagnostic. This is a convention checked by a word scan, not a boundary. A script can still `templateSource(...)` another template and paste what it needs, and a template can still reach any tool the script itself can.
 
 ## Names
 
