@@ -143,3 +143,7 @@ are fixed as the review proposes.
     is allowed; only registered directories and protected patterns make it matter.
 39. (Q39) A draft edited in an external editor keeps its paste spans by a conservative remap: spans shift with the edit, and a span overlapping a changed region grows to cover the whole inserted text; text pasted inside $EDITOR is not recognised (documented).
 40. (review of #187, owner session default) The memory store's directories are registered with protect by protect itself from `getAgentDir()`, not by `builtin:memory`, so the store is protected in subagent children and when memory is off (spec 02 §12).
+41. (Q40) Replies sent from the roost hub do not count as evidence (they arrive with `source: "extension"`); the hub does not track pastes. Documented; revisit when the hub tracks pastes.
+42. (Q41) Holes outside the gate are closed: the sessions directory is read-only to the model (protect); memory is read-only, with a notice, when protect is not loaded or is off; `-builtin:memory` in project settings is ignored (only user settings and `--no-memory` switch memory off).
+43. (Q42) Spec 02 merges to main but is not released before spec 03 (the quote judgement) is in.
+44. (Q43) The memory index is delivered before the first user message (still frozen, byte-identical reuse), so the model's last input on turn 1 is the owner's request.
