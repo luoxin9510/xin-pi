@@ -7,7 +7,7 @@ Spec: `.scratch/xpi-memory/02-store-and-gate.md` (revised after review 2). Start
 cache targets (no memory-attributable prefix break, none at the restart, with the external commit of `L1`) must be 0. Unit tests use temp `XPI_CODING_AGENT_DIR`; no test runs `npm
 test`, vitest or `node --test` from inside; processes gone after each test (two-writer lock test included). No changelog.
 
-- [ ] S0 settings: `memory.enabled`, `maxIndexTokens`, `maxLineChars`, `maxBodyBytes` in `settings-schema.ts`,
+- [ ] S0 (partly, PR 2a done: `ExtensionAPI.getGlobalSettings()` with docs and test; the `memory` settings block, `settings.ts` and the rest remain) settings: `memory.enabled`, `maxIndexTokens`, `maxLineChars`, `maxBodyBytes` in `settings-schema.ts`,
       `settings-defaults.ts`, `schemas/settings.schema.json`, `docs/settings.md`; `builtin:memory` in the built-in list;
       `ExtensionAPI.getGlobalSettings()` and `settings.ts` (user settings only, a project `memory` block ignored and reported
       once); tests
@@ -37,14 +37,14 @@ test`, vitest or `node --test` from inside; processes gone after each test (two-
 - [ ] S7 `gate.ts` and the tools `memory__save`, `memory__remove`, `memory__list`: `SAVE_STAGES` with names and `insertAfter`,
       stage order, `replaces` rules for `told`, layer defaults, untrusted project, cap stage that names five memories; namespace
       description and instructions as fixed text; registered at `session_start`; tests of each stage and of the error texts
-- [ ] S8 protect: `readOnlyDirs` and `secretDirs` with `dirLevelOf` in `match.ts` (the existing `secret` level, no new level),
+- [ ] S8 (partly, PR 2a done: `readOnlyDirs`/`secretDirs` via `registerProtectedDirs` in `dirs.ts` and `dirLevelOf`, `bash-check.ts` never exempts a directory hit, `protect.bash: false` still checks directories, `shell.ts` `git` and `env` forms with tests and `docs/protect.md`; remaining: `readRules` adding the memory paths, memory-specific reason texts and `/protect` lines, `suite/protect` cases with the store) protect: `readOnlyDirs` and `secretDirs` with `dirLevelOf` in `match.ts` (the existing `secret` level, no new level),
       `readRules` adds the real paths of `<agentDir>/memory`, `<agentDir>/memory-state` (read-only) and the store's `pending/`
       and `archive/` (secret); the extension reads and writes those two with plain `fs`;
       `bash-check.ts` never passes a directory hit through `bashExempt`; `protect.bash: false` still checks the directories;
       `shell.ts` `case "git"` (global options `-C`/`--git-dir`/`--work-tree`/`-c`, default-deny subcommands, `pendingAssigns`
       for `GIT_DIR=x git ...`, the `env` wrapper: `env NAME=v git`, `env -C <dir> git`, `env -i`, emitted write targets); memory-specific reason texts, `/protect` lines; tests in
       `protect-match`, `protect-bash-check` (every `git` case of spec 12.3, the `env` forms included: `env GIT_DIR=<store>/.git git commit`, `env -C <store> git commit` blocked, `env -C <store> git log` allowed), `suite/protect`
-- [ ] S8b `docs/protect.md`: store entry, `git` and `env` in bash, the `secret` store directories, the uncovered forms
+- [ ] S8b (partly, PR 2a done: git and env forms, registered directories, the uncovered forms; the store entry and the `secret` store directories remain) `docs/protect.md`: store entry, `git` and `env` in bash, the `secret` store directories, the uncovered forms
 - [ ] S9 start check: the HEAD record `<agentDir>/memory-state/head` (written under the lock after every store write), moved
       `HEAD` handled as an unconfirmed manual edit (`confirm` in a UI session, recorded sha loaded otherwise), `git status`,
       owner-edit validation, no load in a background or print session, frozen text from the accepted sha (`store.readLayer(rev)`);
@@ -74,7 +74,7 @@ test`, vitest or `node --test` from inside; processes gone after each test (two-
 - [ ] S18 `pending.ts` and `/memory review` (pending part): stage 9 routes `observed` (and `observed` `replaces`) to `pending/`,
       tainted `remove` refused, file fields, commit `hold`, not in index, frozen text or cap; accept (pipeline without stage 9,
       `Confirmed-By`), edit, reject, skip, `(old)`, no-UI printing, status line; tests
-- [ ] S19 paste spans end to end (decision 34, review 2): the editor records the range of **every** paste, short or long, and
+- [x] S19 (PR 2a) paste spans end to end (decision 34, review 2): the editor records the range of **every** paste, short or long, and
       keeps it through later edits and undo/redo (spec 7.2 item 1); `submitValue` computes spans on the final string after both
       trims (`trimWithSpans`) and calls `onSubmit(text, { pastedSpans })`; `EditorComponent.onSubmit` gains the options argument;
       every submit path forwards them: normal submit, Alt+Enter follow-up (`interactive-mode.ts:4715`), compaction queue

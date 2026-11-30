@@ -135,3 +135,9 @@ are fixed as the review proposes.
 37. (Q38) Spec 02 ships as two PRs: (a) the independent prerequisites (protect parses `git` and `env` forms into the
     store as writes; the editor tracks every paste and the spans travel to `InputEvent`, incl. stdin and `@file` parts of
     the CLI's first message; `ExtensionAPI.getGlobalSettings()`), (b) `builtin:memory` itself.
+38. (PR 2a, author's choices where the spec was silent) Protect gets directories through a module registry
+    (`extensions/protect/dirs.ts`, `registerProtectedDirs`), not through the settings and not through a new event; reason
+    texts for a directory hit are the generic ones until `builtin:memory` brings its own. The editor keeps ranges of short
+    pastes in coordinates where each valid marker is one placeholder character (a renumbered marker moves nothing) and
+    derives long pastes from the markers. A bare `git` that changes nothing in the project is read as a write to `.`, which
+    is allowed; only registered directories and protected patterns make it matter.
