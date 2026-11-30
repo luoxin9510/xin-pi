@@ -235,11 +235,11 @@ the agent directory): a repository's `memory` block could otherwise lower the ga
 | `memory.maxIndexTokens` | number | `4000` | Estimated tokens the frozen index of both layers may take. A save over it fails and names the five least-used memories. |
 | `memory.maxLineChars` | number | `200` | Characters of one index line. |
 | `memory.maxBodyBytes` | number | `4096` | Bytes of one memory body. |
-| `memory.dedup.enabled` | boolean | `true` | Check a new memory against the saved ones with a small model (one side call per save; always one for a memory you told, to judge your quote). `false` uses word overlap only, which warns and never refuses. |
+| `memory.dedup.enabled` | boolean | `true` | Check a new memory against the saved ones with a small model (one side call per save; always one for a memory you told, to judge your quote). `false` uses word overlap only, which warns and never refuses (except that in a session that read outside content a `told` save is then refused, because its quote cannot be judged). |
 | `memory.dedup.model` | string | `"haiku"` | Model of that call: an alias (`haiku` is `anthropic/claude-haiku-5-5`, overridable in `models`), `provider/id` or a pattern. If it cannot be resolved or has no credentials, word overlap runs instead. |
-| `memory.dedup.timeoutMs` | number | `8000` | Milliseconds the call may take before word overlap runs instead. |
+| `memory.dedup.timeoutMs` | number | `8000` | Milliseconds the call may take before word overlap runs instead (a `told` save in a session that read outside content is refused instead). |
 | `memory.dedup.overlap` | number | `0.6` | Word-overlap score (0 to 1) at which the fallback warns that a save looks like a repeat. |
-| `memory.instructionOverlap` | number | `0.85` | Share (0 to 1) of a sentence's 4-grams that a loaded instruction file must already hold for a save to be refused as "already said". |
+| `memory.instructionOverlap` | number | `0.85` | Share (0 to 1) of a sentence's 4-grams that a loaded instruction file must already hold for a save to be refused as "already said"; the sentence must be found within three adjacent lines, and sentences under 20 letters and digits are not counted. |
 
 ## Checks
 

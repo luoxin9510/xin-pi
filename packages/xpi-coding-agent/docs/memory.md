@@ -78,10 +78,12 @@ recently updated memories, nothing is truncated).
 ### Lint
 
 Rules that need no model, all reported at once. A `feedback` memory needs a `**Why:**` and a `**How to apply:**` line. A
-`project` memory needs an absolute date (`2026-11-30`, `2026年11月`, `2026/11/30`). `project` and `reference` memories may not
-use relative time ("yesterday", "last week", 昨天, 最近): it will mean nothing later. No memory may look like task progress (a
-checkbox line, a line starting `TODO`, `WIP`, `Step 3`, 待办, 进度). State words such as "in progress" are not refused. The word
-lists are in `lint-words.ts`.
+`project` memory that says how things are now (a state word: now, currently, at the moment, 现在, 目前, 正在, 当前, ...) needs an
+absolute date (`2026-11-30`, `2026年11月`, `2026/11/30`); a timeless fact needs none. `project` and `reference` memories may not
+use relative time ("yesterday", "last week", 昨天, 最近): it will mean nothing later (compounds such as 最近邻 are fine). A
+`project` memory may not look like a task progress log: at least two lines that start with a checkbox, `TODO`, `WIP`,
+`Step 3`, `待办：` or `进度：`. Other types, a single such line and words like "in progress" pass. The word lists are in
+`lint-words.ts`.
 
 ### Audience
 
@@ -93,15 +95,19 @@ project root, else `AGENTS.md`) and not to save it. A global memory is yours by 
 ### Instruction files
 
 A memory is refused when the instruction files the session loaded already say it: the text is cut into sentences (those with
-fewer than 12 letters and digits are skipped), and when at least `memory.instructionOverlap` (85 percent) of a sentence's
-character 4-grams occur in a file for at least half of the counted sentences, the save fails and quotes the file's line. This
+fewer than 20 letters and digits are skipped, so short rules such as "Do not run the release." never count), and when at least
+`memory.instructionOverlap` (85 percent) of a sentence's character 4-grams occur within three adjacent lines of a file, for at
+least half of the counted sentences, the save fails and quotes the file's line. This
 works for Chinese, English and mixed text without a tokeniser. With `--no-context-files` the check passes.
 
 ### Duplicates and the quote
 
 A save is checked by **one side model call** (`memory.dedup.model`, default `haiku`; the cost is recorded as usage
 `ext:memory`). It sees the new memory, your quoted words for a `told` memory, and the index lines (name, type, description,
-never the bodies) of both layers, without the memory `replaces` names. It answers two things. First, whether the quote
+never the bodies) of both layers, without the memory `replaces` names. Each field travels in a block tagged with a random id
+that the memory text cannot know, and a memory whose name, description or body has a line that imitates a section heading
+("NEW memory", "OWNER'S WORDS", "EXISTING memories") or a block tag is refused. The reason the judge gives is English, at most
+120 characters, and is cleaned before it is shown. It answers two things. First, whether the quote
 supports the memory: a quote that does not (the memory says more than you did) fails the save with the reason. Second, whether
 the memory repeats or contradicts a saved one: the save then fails with the old text, and the model either passes `replaces`
 (you changed your mind, or it is the same memory improved) or `distinct` with one sentence on why both should stay (recorded
@@ -114,7 +120,13 @@ conversation's cache; only the tool result, a few lines, joins the conversation.
 When the call cannot run (offline, no credentials, no matching model, a timeout of `memory.dedup.timeoutMs`, a bad answer) or
 `memory.dedup.enabled` is `false`, **word overlap only warns and the save goes through**: a note tells the model which
 existing memory looks similar, the quote is not compared with the memory, and the commit carries `Stages: no model check`.
-`/memory` shows the count and `/memory review` lists those memories (edit, remove or skip) until they change.
+`/memory` shows the count and `/memory review` lists those memories (edit, remove or skip) until they change; the list looks
+at the whole history of the memory files. If the judge names a memory that does not exist but supports the quote, only the
+duplicate part falls back and the quote is not marked unchecked.
+
+**In a session that took in outside content** (see below) the quote judgement is the only check that the text did not
+speak in your name, so a `told` save is **refused** when it did not run (any failure of the call, an abort, no `ctx.complete`,
+`memory.dedup.enabled: false`): say it again in a session without outside content.
 
 ### Evidence
 
@@ -187,7 +199,7 @@ not load them and leaves the question for the next interactive session. The froz
 | `/memory log [n]` | `git log --oneline` of the store |
 | `/memory purge <layer/name>` | Remove a memory from the store **and from its git history** (one `git filter-branch` index filter, reflog expiry, `gc`; the message reports the number of rewritten commits); needs a UI and a yes |
 | `/memory review` | The pending items: accept (one commit, `Confirmed-By: owner`; the checks run again), edit, reject, skip; then the memories saved with no model check: edit, remove, skip (a skip writes nothing, so the memory is listed again next time) |
-| `/memory promote <name>` | Turn a memory that proved itself into a rule: pick the instruction file (default: the project root's `AGENTS.md`/`CLAUDE.md`, or `~/.pi/agent/AGENTS.md` for a global memory), edit the drafted bullet (the description and its **How to apply:** line), and it is appended under `## Rules from memory`; only then the memory is removed (commit `promote ...` with `Promoted-To` and, for a told memory, your quote as `Evidence`). A project file is left uncommitted for you to review; it needs a trusted folder. If the file already says it, only removal is offered. The model cannot promote |
+| `/memory promote <name>` | Turn a memory that proved itself into a rule: pick the instruction file (only `AGENTS.override.md`, `AGENTS.md` or `CLAUDE.md` in the project root for a project memory, or in the agent directory for a global one, default `AGENTS.md`; a symbolic link is refused), edit the drafted bullet (the description and its **How to apply:** line), and it is appended under `## Rules from memory`; only then the memory is removed (commit `promote ...` with `Promoted-To` and, for a told memory, your quote as `Evidence`). A project file is left uncommitted for you to review; it needs a trusted folder. If the file already says it, only removal is offered. The model cannot promote |
 | `/memory adopt` | Move the older project layer of a moved repository to the current key |
 
 Commands that change the store run only when the session is idle. `purge` cannot rewrite session files: the text of a purged
