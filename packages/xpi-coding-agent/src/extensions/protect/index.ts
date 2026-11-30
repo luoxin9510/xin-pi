@@ -8,7 +8,14 @@ import { getAgentDir } from "../../config.ts";
 import type { ExtensionAPI, ExtensionContext } from "../../core/extensions/types.ts";
 import { SETTINGS_DEFAULTS } from "../../core/settings-defaults.ts";
 import { findProtectedAccess, reasonForCommand } from "./bash-check.ts";
-import { memoryStoreDirs, registeredProtectedDirs, sessionsDirOf, setProtectEnforcing } from "./dirs.ts";
+import {
+	memoryStoreDirs,
+	registeredProtectedDirs,
+	registeredSessionDirs,
+	registerProtectedDirs,
+	sessionsDirOf,
+	setProtectEnforcing,
+} from "./dirs.ts";
 import { dirLevelOf, type ProtectLevel, type ProtectRules, protectLevel, validEntries } from "./match.ts";
 
 const SCHEME = /^@?[a-z][a-z0-9+.-]*:\/\//i;
@@ -46,8 +53,8 @@ function directoryRules(rules: ProtectRules): ProtectRules {
 
 /** The memory store's own reason text for a path inside its directories, or undefined for any other path. */
 function memoryReason(path: string, cwd: string): string | undefined {
-	const sessions = sessionsDirOf(getAgentDir());
-	if (dirLevelOf({ secret: [], readOnly: [], readOnlyDirs: [sessions] })(path, cwd) === "readOnly")
+	const sessions = [sessionsDirOf(getAgentDir()), ...registeredSessionDirs()];
+	if (dirLevelOf({ secret: [], readOnly: [], readOnlyDirs: sessions })(path, cwd) === "readOnly")
 		return `\`${path}\` is the session history (read-only): it records what the owner typed and cannot be changed by a tool.`;
 	const dirs = memoryStoreDirs(getAgentDir());
 	const level = dirLevelOf({ secret: [], readOnly: [], readOnlyDirs: dirs.readOnlyDirs, secretDirs: dirs.secretDirs })(
@@ -86,7 +93,10 @@ function dirLines(rules: ProtectRules): string[] {
 		);
 	if (memory.secretDirs.length > 0)
 		lines.push(`memory inbox and archive (secret: no read, no write): ${memory.secretDirs.join(", ")}`);
-	const readOnly = only(rules.readOnlyDirs, memory.readOnlyDirs);
+	const custom = registeredSessionDirs();
+	if (custom.length > 0)
+		lines.push(`session history, custom directory (no write, bash included): ${custom.join(", ")}`);
+	const readOnly = only(rules.readOnlyDirs, [...memory.readOnlyDirs, ...custom]);
 	if (readOnly.length > 0) lines.push(`registered directories (no write, bash included): ${readOnly.join(", ")}`);
 	const secret = only(rules.secretDirs, memory.secretDirs);
 	if (secret.length > 0) lines.push(`registered directories (secret: no read, no write): ${secret.join(", ")}`);
@@ -131,13 +141,29 @@ export default function protect(pi: ExtensionAPI) {
 		);
 	}
 
-	pi.on("session_start", () => {
+	// A session directory outside the default one (the `sessionDir` setting, `--session-dir`) holds the same transcript
+	// and is guarded here, so it holds in subagent children where the memory extension returns early.
+	let withdrawSessionDir: (() => void) | undefined;
+	pi.on("session_start", (_event, ctx) => {
+		withdrawSessionDir?.();
+		withdrawSessionDir = undefined;
+		const sessionDir = ctx?.sessionManager?.getSessionDir?.();
+		if (typeof sessionDir === "string" && sessionDir !== "") {
+			const insideDefault =
+				dirLevelOf({ secret: [], readOnly: [], readOnlyDirs: [sessionsDirOf(getAgentDir())] })(
+					sessionDir,
+					ctx.cwd,
+				) === "readOnly";
+			if (!insideDefault) withdrawSessionDir = registerProtectedDirs({ sessionDirs: [sessionDir] });
+		}
 		enabled = true;
 		setProtectEnforcing(true);
 		warnedBadEntries = false;
 	});
 
 	pi.on("session_shutdown", () => {
+		withdrawSessionDir?.();
+		withdrawSessionDir = undefined;
 		setProtectEnforcing(false);
 	});
 

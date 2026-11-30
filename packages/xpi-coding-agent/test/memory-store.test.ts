@@ -515,6 +515,13 @@ console.log("released");
 			writeFileSync(store.lockFile, JSON.stringify({ pid: process.pid, at: Date.now() - 11 * 60_000 }));
 			await store.withLock(async () => undefined);
 			expect(existsSync(store.lockFile)).toBe(false);
+			// refreshing moves the lock's age back to zero, so a long operation is not freed by the age cap
+			await store.withLock(async () => {
+				writeFileSync(store.lockFile, JSON.stringify({ pid: process.pid, at: Date.now() - 9 * 60_000 }));
+				store.refreshLock();
+				const at = (JSON.parse(readFileSync(store.lockFile, "utf8")) as { at: number }).at;
+				expect(Date.now() - at).toBeLessThan(5000);
+			});
 		} finally {
 			child.kill();
 		}

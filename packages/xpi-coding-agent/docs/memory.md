@@ -166,7 +166,8 @@ changes.
 The store directories and the sessions directory are guarded by [protect](protect.md#registered-directories) whether or not the memory
 extension is loaded. The model's saves and removals need protect to be loaded and on: with `-builtin:protect` or after `/protect off` the
 memory is **read-only** to the model (the index says so, a save fails, and you get one line saying why); your `/memory` commands still
-work. The sessions directory is read-only to the file tools because the transcript is the evidence of what you typed.
+work. The sessions directory (also a custom one from the `sessionDir` setting or `--session-dir`, which protect registers itself) is read-only to the file tools because the transcript is the evidence of what you typed.
+The frozen index's "read-only in this run" note reflects protect's state on the first turn and stays as recorded; a save or removal checks protect live on every call, so turning protect on or off later changes what works, not what the index says.
 
 ## Roost
 

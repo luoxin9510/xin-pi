@@ -190,6 +190,16 @@ export class MemoryStore {
 		}
 	}
 
+	/**
+	 * Marks the lock as just taken. A long operation (the purge's history rewrite runs several git steps of up to 120 s)
+	 * calls it between steps so the absolute age cap does not free a lock that is still in use. Call inside `exclusive`.
+	 */
+	refreshLock(): void {
+		try {
+			atomicWrite(this.lockFile, JSON.stringify({ pid: process.pid, at: Date.now() }));
+		} catch {}
+	}
+
 	private lockIsStale(): boolean {
 		const raw = readIfExists(this.lockFile);
 		if (raw === null) return false;

@@ -215,7 +215,7 @@ and not settings:
 **The memory store** is guarded by protect itself, not registered by an extension: on each check protect derives the directories from
 the agent directory (`~/.pi/agent`, or `--agent-dir`). `<agentDir>/memory/` (the store, a git repository) and
 `<agentDir>/memory-state/` (the record of the store's HEAD) are `readOnly`; `<agentDir>/memory/pending/` (memory held for
-the owner's review) and `<agentDir>/memory/archive/` are `secret`. The sessions directory `<agentDir>/sessions/` is `readOnly` too: the transcript records what the owner typed, so a tool cannot rewrite it (a write says `` `<path>` is the session history (read-only) ``; `/protect` lists `session history`). Because protect does this, the store is guarded in a
+the owner's review) and `<agentDir>/memory/archive/` are `secret`. The sessions directory `<agentDir>/sessions/` is `readOnly` too: the transcript records what the owner typed, so a tool cannot rewrite it (a write says `` `<path>` is the session history (read-only) ``; `/protect` lists `session history`). A session directory outside it (the `sessionDir` setting or `--session-dir`) is guarded the same way, by protect itself from the session's start to its end, so it holds in subagent and workflow children too and with the memory extension off. Because protect does this, the store is guarded in a
 subagent or workflow child process and when the memory extension is off or not loaded; only `/protect off` or turning protect
 off lifts it, and then the memory extension makes memory read-only to the model (see [Memory](memory.md#settings-and-switches)). The file tools read the live store (`read`, `grep`, `find`, `ls` of the memories pass); `bash` may read it too,
 and `git -C <store> commit` is a write.
@@ -263,6 +263,7 @@ files in `pending/`; that gap stays open (the read subcommands are allowed, and 
 
 ## /protect
 
+- `protectEnforcing`, the flag the memory extension reads to decide whether the model may write memory, is process-wide: an SDK host that runs several sessions in one process shares it. The tool-call checks themselves are per session and live.
 - `/protect` shows whether protection is on for this session and the effective lists of both levels.
 - `/protect off` and `/protect on` switch it for this session only, in memory; the bash check goes with it. A new or resumed session, a `/reload` and a fork start with
   protection on again. Subagents and other sessions are not affected; each has its own switch.

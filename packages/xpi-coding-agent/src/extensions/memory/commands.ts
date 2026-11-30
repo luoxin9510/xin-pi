@@ -357,6 +357,7 @@ async function purge(
 		await store.run(["add", "-A", "--", layerIndex]);
 		await store.run(["rm", "-q", "--cached", "--ignore-unmatch", "--", ...paths]);
 		await store.commitStaged(subjectOf("purge", ref, "removed"), { Origin: "owner", Session: env.sessionId });
+		store.refreshLock();
 		const listCommits = async () => (await store.run(["rev-list", "--all"])).stdout.split("\n").filter(Boolean);
 		const before = await listCommits();
 		// One index filter: drop the files from every commit and the memory's line from the derived index (no checkout).
@@ -379,9 +380,12 @@ async function purge(
 		]);
 		if (filtered.code !== 0)
 			throw new Error(`the history rewrite failed: ${filtered.stderr.trim().split("\n").slice(-2).join(" ")}`);
+		store.refreshLock();
 		const refs = await store.run(["for-each-ref", "--format=%(refname)", "refs/original/"]);
 		for (const name of refs.stdout.split("\n").filter(Boolean)) await store.run(["update-ref", "-d", name]);
+		store.refreshLock();
 		await store.run(["reflog", "expire", "--expire=now", "--all"]);
+		store.refreshLock();
 		await store.run(["gc", "-q", "--prune=now", "--aggressive"]);
 		const sha = (await store.head()) ?? "";
 		store.writeRecord(sha);

@@ -11,6 +11,8 @@ export interface ProtectedDirs {
 	readOnlyDirs?: readonly string[];
 	/** Absolute directories nothing may read or write (the `secret` level). */
 	secretDirs?: readonly string[];
+	/** Session directories outside the default one: read-only like `readOnlyDirs`, with the session-history reason text. */
+	sessionDirs?: readonly string[];
 }
 
 const registered = new Set<ProtectedDirs>();
@@ -20,6 +22,7 @@ export function registerProtectedDirs(dirs: ProtectedDirs): () => void {
 	const entry: ProtectedDirs = {
 		readOnlyDirs: [...(dirs.readOnlyDirs ?? [])],
 		secretDirs: [...(dirs.secretDirs ?? [])],
+		sessionDirs: [...(dirs.sessionDirs ?? [])],
 	};
 	registered.add(entry);
 	return () => {
@@ -33,9 +36,17 @@ export function registeredProtectedDirs(): { readOnlyDirs: string[]; secretDirs:
 	const secretDirs = new Set<string>();
 	for (const entry of registered) {
 		for (const dir of entry.readOnlyDirs ?? []) readOnlyDirs.add(dir);
+		for (const dir of entry.sessionDirs ?? []) readOnlyDirs.add(dir);
 		for (const dir of entry.secretDirs ?? []) secretDirs.add(dir);
 	}
 	return { readOnlyDirs: [...readOnlyDirs], secretDirs: [...secretDirs] };
+}
+
+/** The registered session directories (a custom `sessionDir` setting or `--session-dir`). */
+export function registeredSessionDirs(): string[] {
+	const dirs = new Set<string>();
+	for (const entry of registered) for (const dir of entry.sessionDirs ?? []) dirs.add(dir);
+	return [...dirs];
 }
 
 /**
@@ -56,7 +67,9 @@ export function memoryStoreDirs(agentDir: string): { readOnlyDirs: string[]; sec
 export const sessionsDirOf = (agentDir: string): string => join(agentDir, "sessions");
 
 // Whether protect is loaded and on in this process. The memory extension reads it: without protect nothing stops the
-// model writing the store with the file tools, so memory is read-only then (spec 02 section 12).
+// model writing the store with the file tools, so memory is read-only then (spec 02 section 12). The flag is
+// process-wide: an SDK host that runs several sessions in one process shares it, and the last session to start or end
+// decides (the tool-call checks themselves are per session and live).
 let protectEnforcing = false;
 
 /** Set by protect when a session starts (true) or ends (false) and by `/protect on` and `/protect off`. */

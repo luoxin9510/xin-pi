@@ -5,7 +5,7 @@
 import { type Static, Type } from "typebox";
 import { getAgentDir } from "../../config.ts";
 import type { ExtensionAPI, ExtensionContext } from "../../core/extensions/types.ts";
-import { isProtectEnforcing, registerProtectedDirs, sessionsDirOf } from "../protect/dirs.ts";
+import { isProtectEnforcing } from "../protect/dirs.ts";
 import { registerCommands } from "./commands.ts";
 import { saidEntries } from "./evidence.ts";
 import { GateError, removeMemory, saveMemory, validateOwnerText } from "./gate.ts";
@@ -238,8 +238,6 @@ async function startSession(pi: ExtensionAPI, rt: Runtime, ctx: ExtensionContext
 	rt.store = undefined;
 	rt.accepted = undefined;
 	rt.warnedProtect = false;
-	rt.withdrawSessions?.();
-	rt.withdrawSessions = undefined;
 	if (!rt.settings.enabled || pi.getFlag("no-memory") === true) return;
 	if (!(await gitAvailable())) {
 		say(ctx, "git is not installed; memory is off", "warning");
@@ -249,10 +247,6 @@ async function startSession(pi: ExtensionAPI, rt: Runtime, ctx: ExtensionContext
 	rt.store = new MemoryStore(getAgentDir(), key);
 	rt.active = true;
 	rt.writable = isPersisted(ctx);
-	// The default sessions directory is protect's own; a session directory elsewhere is registered here.
-	const sessionDir = ctx.sessionManager.getSessionDir?.();
-	if (typeof sessionDir === "string" && sessionDir !== "" && sessionDir !== sessionsDirOf(getAgentDir()))
-		rt.withdrawSessions = registerProtectedDirs({ readOnlyDirs: [sessionDir] });
 	if (rt.writable) registerTools(pi, rt);
 	const projectOff = (pi.getSettings().extensions ?? []).some((entry) => /^[-!]builtin:memory$/.test(entry));
 	const userOff = (pi.getGlobalSettings().extensions ?? []).some((entry) => /^[-!]builtin:memory$/.test(entry));
@@ -312,11 +306,6 @@ export default function memoryExtension(pi: ExtensionAPI) {
 
 	pi.on("session_start", async (_event, ctx) => {
 		await startSession(pi, rt, ctx);
-	});
-
-	pi.on("session_shutdown", () => {
-		rt.withdrawSessions?.();
-		rt.withdrawSessions = undefined;
 	});
 
 	pi.on("before_agent_start", async (event, ctx) => {
