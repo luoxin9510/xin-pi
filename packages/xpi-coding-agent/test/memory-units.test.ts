@@ -107,6 +107,13 @@ describe("secrets", () => {
 		["hex key", "the api key is 0123456789abcdef0123456789abcdef"],
 		["hex key", "the secret is 0123456789abcdef0123456789abcdef0123456789abcdef"],
 		["hex key", "the api_key 0123456789abcdef0123456789abcdef"],
+		[
+			"assignment of a password, token or key",
+			"api secret: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		],
+		["assignment of a password, token or key", "token=a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2"],
+		["hex key", "the token is a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2"],
+		["hex key", "密钥是 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"],
 		["GitLab token", `glpat-${"a1B2".repeat(5)}`],
 		["password stated in words", "the password is hunter2"],
 		["password stated in words", "密码是 abc12345"],
@@ -135,6 +142,7 @@ describe("secrets", () => {
 		"commit key change landed in a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2",
 		"token budget keyed by session uuid 550e8400e29b41d4a716446655440000",
 		"the secret digest 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		"the key rotation commit a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2 landed",
 	];
 	for (const text of nearMisses) {
 		it(`passes ${text}`, () => {
