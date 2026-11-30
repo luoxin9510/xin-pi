@@ -7,7 +7,7 @@ import { getSessionsDir } from "../../config.ts";
 import type { ExtensionAPI, ExtensionCommandContext } from "../../core/extensions/types.ts";
 import { archiveRel, readArchive, recentlyArchived, restoreArchived } from "./archive.ts";
 import { parseMemory, renderIndex, renderMemory, type Stored } from "./format.ts";
-import { type GateEnv, GateError, parseRef, todayLocal, validateOwnerText } from "./gate.ts";
+import { type GateEnv, GateError, parseRef, refreshAnchors, todayLocal, validateOwnerText } from "./gate.ts";
 import { subjectOf } from "./git.ts";
 import {
 	announce,
@@ -242,6 +242,7 @@ async function edit(
 	const today = todayLocal();
 	const memory: Stored = { ...parsed.memory, layer: found.layer, updated: today, confirmed: today };
 	delete memory.suspect;
+	await refreshAnchors(env, memory);
 	if (parsed.memory.reviewAfter === found.reviewAfter) {
 		const next = reviewAfterFor(memory, today, rt.settings.review ?? defaultReview());
 		if (next === undefined) delete memory.reviewAfter;

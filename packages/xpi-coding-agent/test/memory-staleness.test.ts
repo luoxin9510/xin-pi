@@ -16,7 +16,13 @@ import {
 } from "../src/extensions/memory/archive.ts";
 import type { SaidEntry } from "../src/extensions/memory/evidence.ts";
 import { parseMemory, type Stored } from "../src/extensions/memory/format.ts";
-import { type GateEnv, removeMemory, type SaveInput, saveMemory } from "../src/extensions/memory/gate.ts";
+import {
+	type GateEnv,
+	refreshAnchors,
+	removeMemory,
+	type SaveInput,
+	saveMemory,
+} from "../src/extensions/memory/gate.ts";
 import {
 	afterCompaction,
 	ageText,
@@ -159,21 +165,67 @@ describe("anchors: extraction", () => {
 	});
 
 	it("keeps only paths that exist, relative to the project root for a project memory", () => {
-		const { repo } = setup();
-		const out = extractAnchors("see src/core/side-call.ts, src/gone.ts and README.md", {
+		const { repo } = setup({ files: ["src/core/side-call.ts", "docs/guide.md"] });
+		const out = extractAnchors("see src/core/side-call.ts, src/gone.ts and docs/guide.md", {
 			layer: "project",
 			root: repo,
 		});
-		expect(out).toEqual(["src/core/side-call.ts", "README.md"]);
+		expect(out).toEqual(["src/core/side-call.ts", "docs/guide.md"]);
+	});
+
+	it("directories, /tmp, home dotfiles and common file names are not anchors (decision 51)", () => {
+		const { repo } = setup({
+			files: [
+				"src/core/side-call.ts",
+				"README.md",
+				"package.json",
+				"packages/a/package-lock.json",
+				"docs/CHANGELOG.md",
+				"docs/guide.md",
+			],
+		});
+		mkdirSync(join(repo, "src", "deep"), { recursive: true });
+		const home = temp("memory-stale-home-");
+		writeFileSync(join(home, ".zshrc"), "x");
+		writeFileSync(join(home, "notes.md"), "x");
+		mkdirSync(join(home, "work"), { recursive: true });
+		const text = [
+			"src/core/side-call.ts",
+			"src/core/ src/deep src/deep/",
+			"README.md package.json packages/a/package-lock.json docs/CHANGELOG.md LICENSE .gitignore Makefile",
+			"/tmp/scratch/run.ts /tmp ../../tmp/x.ts",
+			"~/.zshrc ~/notes.md ~/work",
+		].join("\n");
+		expect(extractAnchors(text, { layer: "project", root: repo, home })).toEqual([
+			"src/core/side-call.ts",
+			"~/notes.md",
+		]);
+		// the rule is on the path as written and as resolved, and does not need the file to exist
+		const exists = () => true;
+		expect(
+			extractAnchors("/tmp/a/b.ts /private/tmp/c.ts /srv/app/main.ts", { layer: "global", root: undefined, exists }),
+		).toEqual(["/srv/app/main.ts"]);
+		expect(
+			extractAnchors("tsconfig.json Cargo.toml go.mod pyproject.toml Dockerfile README.rst src/x/main.go", {
+				layer: "project",
+				root: "/r",
+				exists,
+			}),
+		).toEqual(["src/x/main.go"]);
 	});
 
 	it("drops relative paths of a global memory and keeps absolute and ~/ ones, with ~ collapsed", () => {
-		const { repo } = setup();
+		setup();
 		const home = temp("memory-stale-home-");
 		writeFileSync(join(home, "a.md"), "x");
-		const text = `src/core/side-call.ts ${join(repo, "README.md")} ~/a.md`;
-		const out = extractAnchors(text, { layer: "global", root: undefined, home });
-		expect(out).toEqual([join(repo, "README.md"), "~/a.md"]);
+		const text = "src/core/side-call.ts /srv/app/main.ts ~/a.md";
+		const out = extractAnchors(text, {
+			layer: "global",
+			root: undefined,
+			home,
+			exists: (path) => path === "/srv/app/main.ts" || path === join(home, "a.md"),
+		});
+		expect(out).toEqual(["/srv/app/main.ts", "~/a.md"]);
 	});
 
 	it("caps at eight anchors, the nearest to the start winning", () => {
@@ -199,12 +251,12 @@ describe("anchors: extraction", () => {
 			{ ...env, projectRoot: linked },
 			observed({
 				name: "only-main",
-				description: "see only-main.ts and README.md",
-				body: "only-main.ts, README.md\n",
+				description: "see only-main.ts and src/core/side-call.ts",
+				body: "only-main.ts, src/core/side-call.ts\n",
 			}),
 		);
 		expect(second.notes).toContain("anchors: 1");
-		expect(second.memory.anchors).toEqual(["README.md"]);
+		expect(second.memory.anchors).toEqual(["src/core/side-call.ts"]);
 	});
 });
 
@@ -560,6 +612,65 @@ describe("flag and confirm", () => {
 		const saved = await saveMemory(env, observed());
 		await applyConfirm({ ...env, now: at("2026-02-01") }, saved.memory, { origin: "owner" });
 		expect(git(store.root, "log", "-1", "--format=%B")).toContain("Origin: owner");
+	});
+});
+
+describe("anchors after a verdict", () => {
+	async function goneAnchor() {
+		const ctx = setup({ files: ["src/core/side-call.ts", "src/core/other.ts"] });
+		await saveMemory(
+			ctx.env,
+			observed({
+				description: "side calls live in src/core/side-call.ts and src/core/other.ts",
+				body: "In `src/core/side-call.ts` and `src/core/other.ts`.\n",
+			}),
+		);
+		expect((await ctx.store.readLayer("project")).memories[0]?.anchors).toEqual([
+			"src/core/side-call.ts",
+			"src/core/other.ts",
+		]);
+		rmSync(join(ctx.repo, "src", "core", "side-call.ts"));
+		const marks = async () =>
+			staleReport({
+				memories: (await ctx.store.readLayer("project")).memories,
+				root: ctx.repo,
+				today: "2026-01-11",
+				review,
+				usage: readUsage(ctx.store.root),
+			}).marks["project/side-call-note"];
+		expect(await marks()).toContain("(unverified: src/core/side-call.ts not found)");
+		return { ...ctx, marks };
+	}
+
+	it("the owner's confirm re-extracts anchors: the gone path is dropped and the mark goes", async () => {
+		const { env, store, marks } = await goneAnchor();
+		const target = (await store.readLayer("project")).memories[0] as Stored;
+		const done = await applyConfirm(env, target, { origin: "owner" });
+		expect(done.memory.anchors).toEqual(["src/core/other.ts"]);
+		expect(await marks()).toBeUndefined();
+	});
+
+	it("the model's confirm re-extracts anchors too; a memory left with none has no anchors line", async () => {
+		const { env, store, repo, marks } = await goneAnchor();
+		rmSync(join(repo, "src", "core", "other.ts"));
+		await confirmMemory(env, { name: "side-call-note", how: "read the files, the helper moved" });
+		expect((await store.readLayer("project")).memories[0]?.anchors).toBeUndefined();
+		expect(readFileSync(join(store.root, "projects", KEY, "side-call-note.md"), "utf8")).not.toContain("anchors:");
+		expect(await marks()).toBeUndefined();
+	});
+
+	it("refreshAnchors (the owner's edit) takes the anchors from the edited words", async () => {
+		const { env } = setup({ files: ["src/core/side-call.ts", "src/core/new.ts"] });
+		const memory = stored({
+			description: "d",
+			body: "now in src/core/new.ts, not src/core/side-call.ts\n",
+			anchors: ["src/gone.ts"],
+		});
+		await refreshAnchors(env, memory);
+		expect(memory.anchors).toEqual(["src/core/new.ts", "src/core/side-call.ts"]);
+		memory.body = "nothing to see\n";
+		await refreshAnchors(env, memory);
+		expect(memory.anchors).toBeUndefined();
 	});
 });
 

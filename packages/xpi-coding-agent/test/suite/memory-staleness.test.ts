@@ -18,6 +18,7 @@ import {
 import type { ExtensionAPI } from "../../src/core/extensions/types.ts";
 import { SessionManager } from "../../src/core/session-manager.ts";
 import { createCodemodeExtension } from "../../src/extensions/codemode/index.ts";
+import { parseMemory, renderMemory } from "../../src/extensions/memory/format.ts";
 import { saveMemory } from "../../src/extensions/memory/gate.ts";
 import memoryExtension from "../../src/extensions/memory/index.ts";
 import { MemoryStore } from "../../src/extensions/memory/store.ts";
@@ -143,6 +144,16 @@ async function seedStale(agentDir: string): Promise<{ anchor: string }> {
 			evidence: "the gone file holds it",
 		},
 	);
+	// /tmp paths are no anchors when a memory is saved (decision 51): store the anchor the way an older save would have.
+	const file = "global/all-three.md";
+	const saved = parseMemory(readFileSync(join(agentDir, "memory", file), "utf8"));
+	if ("error" in saved) throw new Error(saved.error);
+	await store.transact([file], async () => ({
+		changes: [{ path: file, content: renderMemory({ ...saved.memory, anchors: [anchor] }) }],
+		subject: "seed anchors",
+		trailers: { Origin: "owner", Session: "seed" },
+		result: undefined,
+	}));
 	rmSync(anchor);
 	return { anchor };
 }

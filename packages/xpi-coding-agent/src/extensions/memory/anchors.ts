@@ -4,7 +4,7 @@
 
 import { statSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Layer } from "./paths.ts";
 
 export const MAX_ANCHORS = 8;
@@ -25,6 +25,38 @@ export interface ExtractOptions {
 	home?: string;
 	/** Whether a path exists (a `stat` that does not throw). */
 	exists?: (path: string) => boolean;
+	/** Whether an existing path is a regular file; a directory is no anchor. Defaults to a `stat` (and to yes when `exists` is injected). */
+	isFile?: (path: string) => boolean;
+}
+
+/** File names every repository has: they exist whatever the memory says, so they prove nothing (decision 51). */
+const COMMON_NAMES = new Set(
+	"package.json package-lock.json .gitignore tsconfig.json Cargo.toml go.mod pyproject.toml Makefile Dockerfile".split(
+		" ",
+	),
+);
+const COMMON_PREFIXES = ["readme", "license", "changelog"];
+const TMP_ROOTS = ["/tmp", "/private/tmp"];
+
+const underTmp = (path: string): boolean => TMP_ROOTS.some((root) => path === root || path.startsWith(`${root}/`));
+
+/** Whether `absolute` (written as `token`) is too common or too loose to anchor a memory (decision 51). */
+export function weakAnchor(token: string, absolute: string, home: string): boolean {
+	if (token.endsWith("/")) return true;
+	if (underTmp(token) || underTmp(absolute)) return true;
+	if (dirname(absolute) === home && basename(absolute).startsWith(".")) return true;
+	const name = basename(absolute);
+	if (COMMON_NAMES.has(name)) return true;
+	const lower = name.toLowerCase();
+	return COMMON_PREFIXES.some((prefix) => lower.startsWith(prefix));
+}
+
+function isRegularFile(path: string): boolean {
+	try {
+		return statSync(path).isFile();
+	} catch {
+		return false;
+	}
 }
 
 export function pathExists(path: string): boolean {
@@ -61,9 +93,13 @@ function collapseHome(path: string, home: string): string {
 	return path === home ? "~" : path.startsWith(home + sep) ? `~/${path.slice(home.length + 1)}` : path;
 }
 
-/** The anchors to store for a memory: candidates that exist now, at most {@link MAX_ANCHORS}. */
+/**
+ * The anchors to store for a memory: specific source files that exist now, at most {@link MAX_ANCHORS}. Directories, `/tmp`,
+ * dotfiles in the home directory and common names (`package.json`, `README*`, ...) are not anchors (decision 51).
+ */
 export function extractAnchors(text: string, options: ExtractOptions): string[] {
 	const exists = options.exists ?? pathExists;
+	const isFile = options.isFile ?? (options.exists ? () => true : isRegularFile);
 	const home = options.home ?? homedir();
 	const out: string[] = [];
 	for (const token of candidatePaths(text)) {
@@ -72,7 +108,8 @@ export function extractAnchors(text: string, options: ExtractOptions): string[] 
 		if (token.startsWith("~/")) absolute = join(home, token.slice(2));
 		else if (isAbsolute(token)) absolute = token;
 		else if (options.layer === "project" && options.root !== undefined) absolute = resolve(options.root, token);
-		if (absolute === undefined || !exists(absolute)) continue;
+		if (absolute === undefined || weakAnchor(token, absolute, home) || !exists(absolute) || !isFile(absolute))
+			continue;
 		let stored: string;
 		if (options.layer === "project" && options.root !== undefined) {
 			const rel = relative(options.root, absolute);

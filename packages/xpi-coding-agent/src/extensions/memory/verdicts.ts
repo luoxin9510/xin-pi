@@ -3,7 +3,7 @@
 // every write; the owner's "still true" in `/memory review` shares the confirm code.
 
 import { renderMemory, type Stored } from "./format.ts";
-import { type GateEnv, GateError, locateMemory, todayLocal } from "./gate.ts";
+import { type GateEnv, GateError, locateMemory, refreshAnchors, todayLocal } from "./gate.ts";
 import { subjectOf } from "./git.ts";
 import { textProblem } from "./neutralise.ts";
 import { memoryRel } from "./paths.ts";
@@ -71,6 +71,8 @@ export async function applyConfirm(
 		const reviewAfter = reviewAfterFor(next, today, env.settings.review ?? defaultReview());
 		if (reviewAfter === undefined) delete next.reviewAfter;
 		else next.reviewAfter = reviewAfter;
+		// Confirming says the memory holds as written: what it names is looked at again, so a gone path stops being marked.
+		await refreshAnchors(env, next);
 		return {
 			changes: [{ path: file, content: renderMemory(next) }],
 			subject: subjectOf("confirm", `${target.layer}/${target.name}`, by.how ?? "still true"),

@@ -315,16 +315,30 @@ function stageReview(c: SaveContext): void {
 	c.reviewAfter = reviewAfterFor(candidate(c), c.today, c.env.settings.review ?? defaultReview());
 }
 
+/** The paths `text` names that exist now (spec 04 section 2), for a memory of `layer`. Never throws. */
+export async function anchorsFor(env: GateEnv, layer: Layer, text: string): Promise<string[]> {
+	try {
+		const root = layer === "project" && env.projectRoot ? await gitToplevel(env.projectRoot) : undefined;
+		return extractAnchors(text, { layer, root });
+	} catch {
+		return [];
+	}
+}
+
+/** Sets or clears `anchors` on a memory from its current words: owner edit and confirm re-check what the memory names. */
+export async function refreshAnchors(env: GateEnv, memory: Stored): Promise<void> {
+	const anchors = await anchorsFor(env, memory.layer, `${memory.description}\n${memory.body}`);
+	if (anchors.length > 0) memory.anchors = anchors;
+	else delete memory.anchors;
+}
+
 /** Paths the memory names that exist now (spec 04 section 2). Never fails a save. */
 async function stageAnchors(c: SaveContext): Promise<void> {
 	c.anchors = undefined;
-	try {
-		const root = c.layer === "project" && c.env.projectRoot ? await gitToplevel(c.env.projectRoot) : undefined;
-		const anchors = extractAnchors(`${c.input.description}\n${c.input.body}`, { layer: c.layer, root });
-		if (anchors.length === 0) return;
-		c.anchors = anchors;
-		c.notes.push(`anchors: ${anchors.length}`);
-	} catch {}
+	const anchors = await anchorsFor(c.env, c.layer, `${c.input.description}\n${c.input.body}`);
+	if (anchors.length === 0) return;
+	c.anchors = anchors;
+	c.notes.push(`anchors: ${anchors.length}`);
 }
 
 function estimateWith(env: GateEnv, global: readonly Stored[], project: readonly Stored[]): number {
