@@ -26,3 +26,6 @@ export function readMemorySettings(pi: ExtensionAPI): MemorySettings {
 		overridden: JSON.stringify(merged ?? null) !== JSON.stringify(user ?? null),
 	};
 }
+
+/** The defaults, for before `session_start` (the settings cannot be read while the extension loads). */
+export const defaultMemorySettings = (): MemorySettings => ({ ...SETTINGS_DEFAULTS.memory, overridden: false });

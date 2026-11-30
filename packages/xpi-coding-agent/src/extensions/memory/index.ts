@@ -24,7 +24,7 @@ import { projectKey } from "./paths.ts";
 import { listPending } from "./pending.ts";
 import { afterWrite, gateEnv, isPersisted, newRuntime, projectNameOf, type Runtime, say } from "./runtime.ts";
 import { registerSaid } from "./said.ts";
-import { readMemorySettings } from "./settings.ts";
+import { defaultMemorySettings, readMemorySettings } from "./settings.ts";
 import { startCheck } from "./startcheck.ts";
 import { GuardError, MemoryStore } from "./store.ts";
 import { registerTaint } from "./taint.ts";
@@ -271,7 +271,7 @@ export default function memoryExtension(pi: ExtensionAPI) {
 	// Subagent children and forks neither see nor write the main memory (decision 12).
 	if (process.env.XPI_SUBAGENT_DEPTH) return;
 	pi.registerFlag("no-memory", { type: "boolean", description: "Turn long-term memory off for this run" });
-	const rt = newRuntime(pi, readMemorySettings(pi));
+	const rt = newRuntime(pi, defaultMemorySettings());
 
 	pi.registerMessageRenderer(INDEX_TYPE, renderIndexMessage);
 	pi.registerMessageRenderer(CHANGES_TYPE, renderChangesMessage);
