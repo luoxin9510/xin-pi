@@ -1274,6 +1274,62 @@
           "type": "number",
           "description": "Share (0 to 1) of a sentence's 4-grams that an instruction file must already hold for the save to be refused (default 0.85).",
           "default": 0.85
+        },
+        "review": {
+          "type": "object",
+          "properties": {
+            "project": {
+              "type": "string",
+              "description": "Review period of a project memory: \"<n>d\", \"<n>w\", \"<n>m\", \"<n>y\" or \"never\" (default \"6m\").",
+              "default": "6m"
+            },
+            "reference": {
+              "type": "string",
+              "description": "Review period of a reference memory (default \"6m\").",
+              "default": "6m"
+            },
+            "state": {
+              "type": "string",
+              "description": "Review period of a project or reference memory whose text has state words such as \"in progress\" or \"PR open\" (default \"1m\").",
+              "default": "1m"
+            },
+            "observed": {
+              "type": "string",
+              "description": "Review period of every observed memory, also the time before it is archived if nobody confirms it (default \"3m\"); \"never\" turns the archive off.",
+              "default": "3m"
+            },
+            "user": {
+              "type": "string",
+              "description": "Review period of a user memory (default \"never\").",
+              "default": "never"
+            },
+            "feedback": {
+              "type": "string",
+              "description": "Review period of a feedback memory (default \"never\").",
+              "default": "never"
+            },
+            "unusedSessions": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991,
+              "description": "Sessions without a read after which /memory review lists a memory as \"never read\" (default 20).",
+              "default": 20
+            }
+          },
+          "additionalProperties": true,
+          "description": "When a memory comes due for review (spec 04)."
+        },
+        "tidy": {
+          "type": "object",
+          "properties": {
+            "model": {
+              "type": "string",
+              "description": "Model of /memory tidy: an alias, \"provider/id\" or a pattern (default \"haiku\").",
+              "default": "haiku"
+            }
+          },
+          "additionalProperties": true,
+          "description": "/memory tidy."
         }
       },
       "additionalProperties": true,

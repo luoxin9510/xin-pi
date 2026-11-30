@@ -41,6 +41,17 @@ export const SETTINGS_DEFAULTS = {
 		// Spec 03: the duplicate check (a side model call, then word overlap) and the instruction-file check.
 		dedup: { enabled: true, model: "haiku", timeoutMs: 8000, overlap: 0.6 },
 		instructionOverlap: 0.85,
+		// Spec 04: review periods ("<n>d", "<n>w", "<n>m", "<n>y" or "never"), the unused-memory window, and the tidy model.
+		review: {
+			project: "6m",
+			reference: "6m",
+			state: "1m",
+			observed: "3m",
+			user: "never",
+			feedback: "never",
+			unusedSessions: 20,
+		},
+		tidy: { model: "haiku" },
 	},
 	checks: {
 		timeoutMs: 60000,

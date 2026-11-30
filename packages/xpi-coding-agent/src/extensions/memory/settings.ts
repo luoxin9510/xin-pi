@@ -4,11 +4,15 @@
 import type { ExtensionAPI } from "../../core/extensions/types.ts";
 import { SETTINGS_DEFAULTS } from "../../core/settings-defaults.ts";
 import type { GateSettings } from "./gate.ts";
+import { DEFAULT_REVIEW_TEXT, defaultReview, type Period, parsePeriod, type ReviewSettings } from "./review.ts";
 
 export interface MemorySettings extends GateSettings {
 	enabled: boolean;
 	/** The merged settings hold a `memory` block that differs from the user's: a project or CLI override that is ignored. */
 	overridden: boolean;
+	review: ReviewSettings;
+	/** The model of `/memory tidy`. */
+	tidyModel: string;
 }
 
 const fraction = (value: unknown, fallback: number): number =>
@@ -22,7 +26,17 @@ export function readMemorySettings(pi: ExtensionAPI): MemorySettings {
 	const defaults = SETTINGS_DEFAULTS.memory;
 	const merged = pi.getSettings().memory;
 	const dedup = user?.dedup;
+	const userReview = user?.review as Record<string, unknown> | undefined;
+	const review = defaultReview();
+	for (const key of Object.keys(DEFAULT_REVIEW_TEXT) as Array<keyof typeof DEFAULT_REVIEW_TEXT>) {
+		const period: Period | undefined = parsePeriod(userReview?.[key]);
+		if (period !== undefined) review[key] = period;
+	}
+	review.unusedSessions = positive(userReview?.unusedSessions, review.unusedSessions);
+	const tidy = user?.tidy?.model;
 	return {
+		review,
+		tidyModel: typeof tidy === "string" && tidy.trim() !== "" ? tidy : defaults.tidy.model,
 		enabled: user?.enabled !== false,
 		maxIndexTokens: positive(user?.maxIndexTokens, defaults.maxIndexTokens),
 		maxLineChars: positive(user?.maxLineChars, defaults.maxLineChars),
@@ -39,4 +53,9 @@ export function readMemorySettings(pi: ExtensionAPI): MemorySettings {
 }
 
 /** The defaults, for before `session_start` (the settings cannot be read while the extension loads). */
-export const defaultMemorySettings = (): MemorySettings => ({ ...SETTINGS_DEFAULTS.memory, overridden: false });
+export const defaultMemorySettings = (): MemorySettings => ({
+	...SETTINGS_DEFAULTS.memory,
+	overridden: false,
+	review: defaultReview(),
+	tidyModel: SETTINGS_DEFAULTS.memory.tidy.model,
+});

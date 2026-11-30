@@ -575,6 +575,72 @@ const MemorySettingsSchema = Type.Object(
 				default: SETTINGS_DEFAULTS.memory.instructionOverlap,
 			}),
 		),
+		review: Type.Optional(
+			Type.Object(
+				{
+					project: Type.Optional(
+						Type.String({
+							description:
+								'Review period of a project memory: "<n>d", "<n>w", "<n>m", "<n>y" or "never" (default "6m").',
+							default: SETTINGS_DEFAULTS.memory.review.project,
+						}),
+					),
+					reference: Type.Optional(
+						Type.String({
+							description: 'Review period of a reference memory (default "6m").',
+							default: SETTINGS_DEFAULTS.memory.review.reference,
+						}),
+					),
+					state: Type.Optional(
+						Type.String({
+							description:
+								'Review period of a project or reference memory whose text has state words such as "in progress" or "PR open" (default "1m").',
+							default: SETTINGS_DEFAULTS.memory.review.state,
+						}),
+					),
+					observed: Type.Optional(
+						Type.String({
+							description:
+								'Review period of every observed memory, also the time before it is archived if nobody confirms it (default "3m"); "never" turns the archive off.',
+							default: SETTINGS_DEFAULTS.memory.review.observed,
+						}),
+					),
+					user: Type.Optional(
+						Type.String({
+							description: 'Review period of a user memory (default "never").',
+							default: SETTINGS_DEFAULTS.memory.review.user,
+						}),
+					),
+					feedback: Type.Optional(
+						Type.String({
+							description: 'Review period of a feedback memory (default "never").',
+							default: SETTINGS_DEFAULTS.memory.review.feedback,
+						}),
+					),
+					unusedSessions: Type.Optional(
+						nonNegativeSafeInteger({
+							description:
+								'Sessions without a read after which /memory review lists a memory as "never read" (default 20).',
+							default: SETTINGS_DEFAULTS.memory.review.unusedSessions,
+						}),
+					),
+				},
+				{ additionalProperties: true, description: "When a memory comes due for review (spec 04)." },
+			),
+		),
+		tidy: Type.Optional(
+			Type.Object(
+				{
+					model: Type.Optional(
+						Type.String({
+							description: 'Model of /memory tidy: an alias, "provider/id" or a pattern (default "haiku").',
+							default: SETTINGS_DEFAULTS.memory.tidy.model,
+						}),
+					),
+				},
+				{ additionalProperties: true, description: "/memory tidy." },
+			),
+		),
 	},
 	{
 		additionalProperties: true,
