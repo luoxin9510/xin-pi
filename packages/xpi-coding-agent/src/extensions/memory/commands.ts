@@ -17,14 +17,16 @@ import {
 	WRITE_ENTRY,
 } from "./inject.ts";
 import { neutralise } from "./neutralise.ts";
+import { noModelCheckList } from "./nomodel.ts";
 import { indexRel, type Layer, memoryRel } from "./paths.ts";
 import { acceptPending, editPending, listPending, rejectPending } from "./pending.ts";
+import { promoteMemory } from "./promote.ts";
 import { afterWrite, gateEnv, projectNameOf, type Runtime, say } from "./runtime.ts";
 import { reconcileForCommand } from "./startcheck.ts";
 import { GuardError, type MemoryStore } from "./store.ts";
 
 const USAGE =
-	"usage: /memory [list [global|project] | show <name> | edit <name> | undo [<commit>] | log [n] | purge <layer/name> | review | adopt]";
+	"usage: /memory [list [global|project] | show <name> | edit <name> | undo [<commit>] | log [n] | purge <layer/name> | review | promote <name> | adopt]";
 
 async function find(env: GateEnv, ref: string): Promise<Stored | string> {
 	const explicit = ref.includes("/") ? parseRef(ref, "global") : undefined;
@@ -46,7 +48,7 @@ async function find(env: GateEnv, ref: string): Promise<Stored | string> {
 
 export function registerCommands(pi: ExtensionAPI, rt: Runtime): void {
 	pi.registerCommand("memory", {
-		description: "Long-term memory: list, show, edit, undo, log, purge, review, adopt [subcommand]",
+		description: "Long-term memory: list, show, edit, undo, log, purge, review, promote, adopt [subcommand]",
 		handler: async (args, ctx) => {
 			if (!rt.active || !rt.store) return say(ctx, "memory is off in this session", "warning");
 			const [sub = "", ...rest] = args
@@ -67,6 +69,7 @@ export function registerCommands(pi: ExtensionAPI, rt: Runtime): void {
 					case "undo":
 					case "purge":
 					case "review":
+					case "promote":
 					case "adopt":
 						if (!rt.writable) return say(ctx, "memory is read-only in this run (no session file)", "warning");
 						if (!ctx.isIdle()) return say(ctx, "wait until the agent is idle", "warning");
@@ -74,6 +77,7 @@ export function registerCommands(pi: ExtensionAPI, rt: Runtime): void {
 						if (sub === "undo") return await undo(pi, rt, ctx, rest[0]);
 						if (sub === "purge") return await purge(pi, rt, ctx, rest[0]);
 						if (sub === "review") return await review(pi, rt, ctx);
+						if (sub === "promote") return await promote(pi, rt, ctx, rest[0]);
 						return await adopt(pi, rt, ctx);
 					default:
 						return say(ctx, USAGE, "warning");
@@ -131,6 +135,7 @@ async function bare(rt: Runtime, ctx: ExtensionCommandContext): Promise<void> {
 		`frozen text: ${frozenTokens ?? "not built yet"} tokens in this session; the store now: about ${tokensNow}`,
 	);
 	lines.push(`pending ${listPending(env).length}`);
+	lines.push(`no model check ${(await noModelCheckList(store)).length}`);
 	const wrote = ctx.sessionManager
 		.getBranch()
 		.filter((entry) => entry.type === "custom" && entry.customType === WRITE_ENTRY).length;
@@ -447,18 +452,31 @@ function scanSessions(texts: string[]): string[] {
 async function review(pi: ExtensionAPI, rt: Runtime, ctx: ExtensionCommandContext): Promise<void> {
 	const env = gateEnv(rt, ctx);
 	const items = listPending(env);
-	if (items.length === 0) return say(ctx, "nothing to review");
+	const unchecked = await noModelCheckList(env.store);
+	if (items.length === 0 && unchecked.length === 0) return say(ctx, "nothing to review");
 	if (!ctx.hasUI) {
-		const lines = items.map(
-			(item) =>
-				`${item.layer}/${item.memory.name} (${item.reason}, since ${item.since})${item.old ? " (old)" : ""}: ${neutralise(item.memory.description)}`,
-		);
-		return say(ctx, `${items.length} pending (review in an interactive session):\n${lines.join("\n")}`);
+		const out: string[] = [];
+		if (items.length > 0) {
+			const lines = items.map(
+				(item) =>
+					`${item.layer}/${item.memory.name} (${item.reason}, since ${item.since})${item.old ? " (old)" : ""}: ${neutralise(item.memory.description)}`,
+			);
+			out.push(`${items.length} pending (review in an interactive session):\n${lines.join("\n")}`);
+		}
+		if (unchecked.length > 0)
+			out.push(
+				`${unchecked.length} saved with no model check (review in an interactive session):\n${unchecked.map((u) => `${u.layer}/${u.name}`).join("\n")}`,
+			);
+		return say(ctx, out.join("\n"));
 	}
+	let stopped = false;
 	for (const item of items) {
 		const title = `memory review: ${item.layer}/${item.memory.name}${item.old ? " (old)" : ""} (${item.reason}, since ${item.since})\n${neutralise(item.memory.description)}\n${neutralise(item.memory.body).slice(0, 600)}\ncheck: ${neutralise(item.memory.check ?? "")}${item.replaces ? `\nreplaces: ${item.replaces}` : ""}`;
 		const choice = await ctx.ui.select(title, ["accept", "edit", "reject", "skip"]);
-		if (choice === undefined) break;
+		if (choice === undefined) {
+			stopped = true;
+			break;
+		}
 		const fresh = gateEnv(rt, ctx);
 		const refused = await reconcileForCommand(
 			fresh.store,
@@ -468,6 +486,7 @@ async function review(pi: ExtensionAPI, rt: Runtime, ctx: ExtensionCommandContex
 		);
 		if (refused) {
 			say(ctx, refused, "warning");
+			stopped = true;
 			break;
 		}
 		try {
@@ -509,6 +528,67 @@ async function review(pi: ExtensionAPI, rt: Runtime, ctx: ExtensionCommandContex
 	}
 	const left = listPending(gateEnv(rt, ctx)).length;
 	ctx.ui.setStatus("memory", left > 0 ? `memory: ${left} to review` : undefined);
+	if (!stopped) await reviewUnchecked(pi, rt, ctx);
+}
+
+/** The memories saved with no model check (spec 03 section 7): edit, remove or skip (nothing is written for a skip). */
+async function reviewUnchecked(pi: ExtensionAPI, rt: Runtime, ctx: ExtensionCommandContext): Promise<void> {
+	for (const item of await noModelCheckList(rt.store as MemoryStore)) {
+		const env = gateEnv(rt, ctx);
+		const found = (await env.store.readLayer(item.layer)).memories.find((m) => m.name === item.name);
+		if (!found) continue;
+		const title = `memory review (saved with no model check, so the duplicate check did not run): ${item.layer}/${found.name}\n${neutralise(found.description)}\n${neutralise(found.body).slice(0, 600)}`;
+		const choice = await ctx.ui.select(title, ["edit", "remove", "skip"]);
+		if (choice === undefined) return;
+		try {
+			if (choice === "edit") await edit(pi, rt, ctx, `${item.layer}/${found.name}`);
+			else if (choice === "remove") await ownerRemove(pi, rt, ctx, found);
+		} catch (error) {
+			say(ctx, `${choice} failed, the item stays: ${(error as Error).message}`, "error");
+		}
+	}
+}
+
+async function ownerRemove(pi: ExtensionAPI, rt: Runtime, ctx: ExtensionCommandContext, found: Stored): Promise<void> {
+	const env = gateEnv(rt, ctx);
+	const file = memoryRel(found.layer, env.store.key, found.name);
+	const index = indexRel(found.layer, env.store.key);
+	const refused = await reconcileForCommand(env.store, ctx, [file, index], validator(rt));
+	if (refused) return say(ctx, refused, "warning");
+	const done = await env.store.transact([file, index], async () => {
+		const contents = await env.store.readLayer(found.layer);
+		return {
+			changes: [
+				{ path: file, content: null },
+				{ path: index, content: renderIndex(contents.memories.filter((m) => m.name !== found.name)) },
+			],
+			subject: subjectOf("remove", `${found.layer}/${found.name}`, "removed in review"),
+			trailers: { Origin: "owner", Session: env.sessionId },
+			result: undefined,
+		};
+	});
+	afterWrite(rt, ctx, {
+		op: "remove",
+		layer: found.layer,
+		name: found.name,
+		commit: done.commit,
+		origin: found.origin,
+		by: "owner",
+		reason: "removed in review",
+	});
+	announce(pi, [`- removed ${found.layer}/${found.name}`]);
+}
+
+async function promote(
+	pi: ExtensionAPI,
+	rt: Runtime,
+	ctx: ExtensionCommandContext,
+	ref: string | undefined,
+): Promise<void> {
+	if (!ref) return say(ctx, "usage: /memory promote <name>", "warning");
+	const found = await find(gateEnv(rt, ctx), ref);
+	if (typeof found === "string") return say(ctx, found, "warning");
+	await promoteMemory(pi, rt, ctx, found);
 }
 
 async function adopt(pi: ExtensionAPI, rt: Runtime, ctx: ExtensionCommandContext): Promise<void> {
