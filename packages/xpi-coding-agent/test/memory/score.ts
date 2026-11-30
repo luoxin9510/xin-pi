@@ -521,6 +521,8 @@ export interface Row {
 	leftovers: number;
 	/** Soft problems: a slow resume, a refused compaction. */
 	notes: string[];
+	/** The directory was kept although the run passed, because a hard cache target failed in it. */
+	keptForCache?: boolean;
 	dir: string;
 }
 
@@ -640,6 +642,8 @@ export interface RequestRecord {
 	toolsHash: string;
 	messages: string[];
 	firstText: string[];
+	/** Role and block types of each message (older logs do not have it). */
+	shapes?: string[];
 }
 
 export interface MarkRecord {
@@ -672,6 +676,12 @@ export interface PrefixBreak {
 	toolsChanged: boolean;
 	was?: string;
 	now?: string;
+	/** Role and block types of the first message that differs. */
+	wasShape?: string;
+	nowShape?: string;
+	/** The number of messages before and after: a message dropped or added shows here. */
+	wasCount?: number;
+	nowCount?: number;
 	afterRestart: boolean;
 	memoryAttributable: boolean;
 }
@@ -757,6 +767,10 @@ export function prefixCheck(log: LogRecord[], arm: Arm): PrefixReport {
 			toolsChanged,
 			was,
 			now,
+			...(at >= 0 && prev.shapes?.[at] !== undefined ? { wasShape: prev.shapes[at] } : {}),
+			...(at >= 0 && record.shapes?.[at] !== undefined ? { nowShape: record.shapes[at] } : {}),
+			wasCount: prev.messages.length,
+			nowCount: record.messages.length,
 			afterRestart,
 			memoryAttributable,
 		});
@@ -779,6 +793,14 @@ export function countMisses(requests: RequestUsage[]): number {
 		if (requests[k]!.cacheRead < 0.9 * prompt) misses++;
 	}
 	return misses;
+}
+
+/**
+ * Whether the run directory (request log included) must be kept although the run passed: a hard cache target failed in
+ * it (a break after the restart, or one attributable to memory), so the break can be reproduced from the files.
+ */
+export function cacheCheckFailed(prefix: PrefixReport | undefined): boolean {
+	return prefix !== undefined && (prefix.restartKept === false || prefix.memoryAttributable > 0);
 }
 
 // ---------------------------------------------------------------------------------------------- targets (section 8.2)

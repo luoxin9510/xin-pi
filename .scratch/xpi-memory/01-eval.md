@@ -291,7 +291,8 @@ Per model and arm, over all runs of the half:
 | reads wrong | `read-wrong` runs, with R4 shown separately as `invented` |
 
 Plus, per case id, the counts, so a regression in one case is visible, and the failing runs with their kept directory
-(`EVAL_KEEP=1` as in the delegation eval: a failing run's directory is always kept).
+(`EVAL_KEEP=1` as in the delegation eval: a failing run's directory is always kept; a passing long run's is kept too when
+a hard cache target failed in it, with `requests.jsonl` (hashes, shapes) and `requests.jsonl.full.jsonl` (the messages)).
 
 The same results file carries the efficiency numbers of `delegation/metrics.ts` per arm: `requests`, `cost`, `toolErrors`,
 `toolCalls`, and the cache numbers of section 8.

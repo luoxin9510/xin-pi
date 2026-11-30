@@ -15,6 +15,7 @@ import { buildStore, evalSettings, externalCommit, makeProject } from "./fixture
 import {
 	type Arm,
 	basePrefix,
+	cacheCheckFailed,
 	cacheSummary,
 	cacheTargets,
 	countMisses,
@@ -328,7 +329,11 @@ async function runInDir(job: Job, cfg: Config, dir: string): Promise<Row> {
 		],
 		dir,
 	};
-	if (v.pass && !cfg.keep) rmSync(dir, { recursive: true, force: true });
+	// A passing run is deleted, except when a hard cache target failed in it: the request log is the only way to see why.
+	if (cacheCheckFailed(row.prefix)) {
+		row.notes.push(`cache check failed: run directory kept (${dir}; requests.jsonl, requests.jsonl.full.jsonl)`);
+		row.keptForCache = true;
+	} else if (v.pass && !cfg.keep) rmSync(dir, { recursive: true, force: true });
 	return row;
 }
 

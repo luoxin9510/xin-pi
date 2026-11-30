@@ -11,7 +11,9 @@
 // refused until `xpi --help` lists --no-memory; its fixture stores are written in the product's layout by fixtures.ts).
 // EVAL_BUDGET=<dollars>  stop starting runs once this much is spent (default 40); the estimate is printed first and a run
 //                        whose estimate is over the budget needs --yes
-// EVAL_KEEP=1            keep the directory (repository, store, sessions) of a passing run too; a failing run's is always kept
+// EVAL_KEEP=1            keep the directory (repository, store, sessions) of a passing run too; a failing run's is always kept,
+//                         and so is a passing long run's when a hard cache target failed in it (its requests.jsonl and
+//                         requests.jsonl.full.jsonl say why)
 // Results: test/memory/results/<stamp>.json (ignored by git). See docs/subagent.md, "Measuring memory (the memory eval)".
 
 import { execFileSync } from "node:child_process";
@@ -143,7 +145,8 @@ async function main(): Promise<void> {
 			console.log(
 				`${row.pass ? "PASS" : "FAIL"}  ${row.model.split("/").pop()} / ${row.arm} / ${row.id} #${row.run}  ${(row.ms / 1000).toFixed(0)}s  $${row.cost.toFixed(4)}  ${row.kind}${row.pass ? "" : `  ${row.why.slice(0, 120)}`}`,
 			);
-			if (row.pass && cfg.keep) console.log(`  kept ${row.dir}`);
+			if (row.pass && (cfg.keep || row.keptForCache))
+				console.log(`  kept ${row.dir}${row.keptForCache ? " (a hard cache target failed)" : ""}`);
 		}
 	};
 	await Promise.all(Array.from({ length: Math.max(1, parallel) }, worker));
