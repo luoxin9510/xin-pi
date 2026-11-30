@@ -1,6 +1,10 @@
 // The gate (spec 02 section 5, decisions 2, 5, 10, 18, 22, 23, 26): a pipeline of stages that a save passes before one
 // atomic write and one commit. Cheap string stages first. Later specs insert stages at the marked seam with `insertAfter`.
 
+import type { CompleteOptions, CompleteResult } from "../../core/side-call.ts";
+import { stageAudience } from "./audience.ts";
+import { stageDuplicate } from "./dedup.ts";
+import { GateError } from "./errors.ts";
 import { evidenceProblem, type SaidEntry } from "./evidence.ts";
 import {
 	indexLine,
@@ -18,17 +22,23 @@ import {
 } from "./format.ts";
 import { subjectOf } from "./git.ts";
 import { buildFrozenText, estimateTextTokens } from "./inject.ts";
+import { type ContextFile, coveredBy, refusalText } from "./instruction-files.ts";
+import { lint } from "./lint.ts";
 import { textProblem } from "./neutralise.ts";
 import { indexRel, type Layer, memoryRel, nameProblem, pendingRel } from "./paths.ts";
 import { secretProblem } from "./secrets.ts";
 import type { MemoryStore, Plan } from "./store.ts";
 
-export class GateError extends Error {}
+export { GateError };
 
 export interface GateSettings {
 	maxIndexTokens: number;
 	maxLineChars: number;
 	maxBodyBytes: number;
+	/** The duplicate check (spec 03); defaults apply when absent. */
+	dedup?: { enabled: boolean; model: string; timeoutMs: number; overlap: number };
+	/** Share of a sentence's 4-grams an instruction file must hold to refuse a save (spec 03 section 4). */
+	instructionOverlap?: number;
 }
 
 export interface GateEnv {
@@ -43,6 +53,12 @@ export interface GateEnv {
 	now?: Date;
 	/** Absolute store path for the frozen text estimate. */
 	projectName?: string;
+	/** `ctx.complete`: the side model call of the duplicate check. Absent: word overlap only. */
+	complete?: <T = unknown>(options: CompleteOptions) => Promise<CompleteResult<T>>;
+	/** The instruction files the session loaded (cached from `before_agent_start`). */
+	contextFiles?: readonly ContextFile[];
+	/** The session's working directory, where the project's instruction file lives. */
+	projectRoot?: string;
 }
 
 export interface SaveInput {
@@ -55,6 +71,10 @@ export interface SaveInput {
 	check?: string;
 	layer?: Layer;
 	replaces?: string;
+	/** Required for a project memory: whose it is (spec 03, decision 29). */
+	audience?: "owner" | "everyone";
+	/** One sentence: why this is not the duplicate the check found. */
+	distinct?: string;
 }
 
 export interface RemoveInput {
@@ -76,11 +96,13 @@ export interface SaveOutcome {
 	op: "remember" | "update" | "hold";
 }
 
-interface SaveContext {
+export interface SaveContext {
 	env: GateEnv;
 	input: SaveInput;
 	layer: Layer;
 	notes: string[];
+	/** Extra commit trailers set by stages (`Distinct-From`). */
+	trailers: Record<string, string>;
 	today: string;
 	/** Set by the taint stage: the reason the memory is held in `pending/`. */
 	hold?: string;
@@ -258,6 +280,18 @@ function replaceRules(
 	if (c.target && !c.existing && c.target.layer === c.layer && c.target.name === input.name) c.existing = c.target;
 }
 
+function stageLint(c: SaveContext): void {
+	const problems = lint(c.input);
+	if (problems.length > 0) throw new GateError(problems.join("\n"));
+}
+
+function stageInstructionFiles(c: SaveContext): void {
+	const files = c.env.contextFiles;
+	if (files === undefined || files.length === 0) return;
+	const hit = coveredBy(`${c.input.description}\n${c.input.body}`, files, c.env.settings.instructionOverlap ?? 0.85);
+	if (hit) throw new GateError(refusalText(hit));
+}
+
 function stageTaint(c: SaveContext): void {
 	if (c.skipTaint) return;
 	if (c.env.taint !== undefined && c.input.origin === "observed") c.hold = `tainted: ${c.env.taint}`;
@@ -324,7 +358,11 @@ export const SAVE_STAGES: GateStage[] = [
 			replaceRules(c, own.memories, otherLayer?.memories, ref?.layer);
 		},
 	},
-	// seam A: lint, audience, instruction-file check, duplicate check and quote judgement (spec 03)
+	// spec 03: lint, audience, instruction-file check, duplicate check and quote judgement
+	{ name: "lint", run: stageLint },
+	{ name: "audience", run: stageAudience },
+	{ name: "instruction-files", run: stageInstructionFiles },
+	{ name: "duplicate", run: stageDuplicate },
 	{ name: "taint", run: stageTaint },
 	{
 		name: "cap",
@@ -358,7 +396,14 @@ export interface SaveOptions {
 
 export async function saveMemory(env: GateEnv, input: SaveInput, options: SaveOptions = {}): Promise<SaveOutcome> {
 	const now = env.now ?? new Date();
-	const c: SaveContext = { env, input: { ...input }, layer: "global", notes: [], today: todayLocal(now) };
+	const c: SaveContext = {
+		env,
+		input: { ...input },
+		layer: "global",
+		notes: [],
+		trailers: {},
+		today: todayLocal(now),
+	};
 	if (options.skipTaint) c.skipTaint = true;
 	for (const stage of SAVE_STAGES) await stage.run(c);
 	const memory = candidate(c);
@@ -374,7 +419,12 @@ export async function saveMemory(env: GateEnv, input: SaveInput, options: SaveOp
 		if (input.replaces !== undefined) setExtra(pending, "replaces", JSON.stringify(input.replaces));
 		const rel = touched[0] as string;
 		const subject = subjectOf("hold", `${c.layer}/${memory.name}`, c.hold);
-		const trailers = { Origin: "observed", Session: env.sessionId, Stages: c.notes.join("; ") || undefined };
+		const trailers = {
+			Origin: "observed",
+			Session: env.sessionId,
+			Stages: c.notes.join("; ") || undefined,
+			...c.trailers,
+		};
 		const done = await env.store.transact(touched, async () => {
 			// Never overwrite an item that waits for the owner: a second save under its name would replace what they are about to read.
 			if (env.store.readFile(rel) !== null)
@@ -442,6 +492,7 @@ export async function saveMemory(env: GateEnv, input: SaveInput, options: SaveOp
 				Origin: options.origin ?? final.origin,
 				Session: env.sessionId,
 				Stages: fresh.notes.join("; ") || undefined,
+				...c.trailers,
 				...(options.confirmedBy ? { "Confirmed-By": options.confirmedBy } : {}),
 			},
 			result: final,

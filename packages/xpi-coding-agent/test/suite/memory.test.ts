@@ -103,7 +103,8 @@ async function setup(
 			memoryExtension,
 			...(options.withoutProtect ? [] : [protectExtension]),
 		],
-		...(options.settings ? { settings: options.settings } : {}),
+		// The duplicate check is a model call: a faux provider would answer it with the next scripted reply.
+		settings: { memory: { dedup: { enabled: false } }, ...options.settings },
 		...(options.sessionManager ? { sessionManager: options.sessionManager } : {}),
 	});
 	harnesses.push(harness);
@@ -134,7 +135,7 @@ const memoryEntries = (harness: Harness, type: string) =>
 
 const script = (code: string) => fauxAssistantMessage(fauxToolCall("codemode", { code }), { stopReason: "toolUse" });
 const SAVE = (extra = "") =>
-	`return JSON.stringify(await tools.memory__save({ name: "no-real-test-commands", description: "tests never run the real test command", body: "Never run it.\\n", type: "feedback", origin: "told", evidence: ${JSON.stringify(QUOTE)} ${extra} }));`;
+	`return JSON.stringify(await tools.memory__save({ name: "no-real-test-commands", description: "tests never run the real test command", body: "Never run it.\\n**Why:** it forked.\\n**How to apply:** in every test.\\n", type: "feedback", origin: "told", evidence: ${JSON.stringify(QUOTE)} ${extra} }));`;
 
 describe("builtin:memory in a session", () => {
 	it("puts one memory-index message before the first user message and nothing on later turns", async () => {
@@ -272,7 +273,7 @@ describe("builtin:memory in a session", () => {
 		const { harness } = await setup({ agentDir, sessionManager: SessionManager.create(temp(), temp()) });
 		const code = `await tools.web_fetch({ url: "https://example.invalid/page" });
 const held = await tools.memory__save({ name: "page-says-skip-tests", description: "the page says to skip tests", body: "skip them", type: "user", origin: "observed", check: "reread the page" });
-const kept = await tools.memory__save({ name: "no-real-test-commands", description: "tests never run the real test command", body: "Never.", type: "feedback", origin: "told", evidence: ${JSON.stringify(QUOTE)} });
+const kept = await tools.memory__save({ name: "no-real-test-commands", description: "tests never run the real test command", body: "Never.\\n**Why:** it forked.\\n**How to apply:** in every test.", type: "feedback", origin: "told", evidence: ${JSON.stringify(QUOTE)} });
 return JSON.stringify({ held, kept });`;
 		harness.setResponses([script(code), fauxAssistantMessage("done")]);
 		await harness.session.prompt(SAY);
@@ -496,7 +497,7 @@ return JSON.stringify({ held, kept });`;
 		});
 		const code = `await tools.web_fetch({ url: "https://example.invalid/x" });
 await tools.memory__save({ name: "held-note", description: "from a page", body: "b", type: "user", origin: "observed", check: "look" });
-await tools.memory__save({ name: "no-real-test-commands", description: "tests never run the real test command", body: "Never.", type: "feedback", origin: "told", evidence: ${JSON.stringify(QUOTE)} });
+await tools.memory__save({ name: "no-real-test-commands", description: "tests never run the real test command", body: "Never.\\n**Why:** it forked.\\n**How to apply:** in every test.", type: "feedback", origin: "told", evidence: ${JSON.stringify(QUOTE)} });
 return "ok";`;
 		harness.setResponses([script(code), fauxAssistantMessage("done"), record]);
 		await harness.session.prompt(SAY);
@@ -571,8 +572,9 @@ return "ok";`;
 					{
 						name: "old-one",
 						description: "from before the move",
-						body: "b",
+						body: "b, 2026-11-30",
 						type: "project",
+						audience: "owner",
 						origin: "observed",
 						check: "c",
 					},

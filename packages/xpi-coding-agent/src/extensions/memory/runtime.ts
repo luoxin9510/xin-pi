@@ -5,6 +5,7 @@ import type { ExtensionAPI, ExtensionContext } from "../../core/extensions/types
 import { saidEntries } from "./evidence.ts";
 import type { GateEnv } from "./gate.ts";
 import { WRITE_ENTRY } from "./inject.ts";
+import type { ContextFile } from "./instruction-files.ts";
 import type { MemorySettings } from "./settings.ts";
 import type { Accepted } from "./startcheck.ts";
 import type { MemoryStore } from "./store.ts";
@@ -32,7 +33,7 @@ export interface Runtime {
 	settings: MemorySettings;
 	store: MemoryStore | undefined;
 	accepted: Accepted | undefined;
-	contextFiles: unknown;
+	contextFiles: ContextFile[] | undefined;
 	warnedOverride: boolean;
 	/** The read-only notice (protect off or absent) was shown in this session. */
 	warnedProtect: boolean;
@@ -77,6 +78,9 @@ export function gateEnv(rt: Runtime, ctx: ExtensionContext): GateEnv {
 		trusted: ctx.isProjectTrusted(),
 		said: saidEntries(branch),
 		taint: taintedBy(branch),
+		complete: (options) => ctx.complete(options),
+		...(rt.contextFiles !== undefined ? { contextFiles: rt.contextFiles } : {}),
+		projectRoot: ctx.cwd,
 		...(store.key !== undefined ? { projectName: projectNameOf(store.key) } : {}),
 	};
 }

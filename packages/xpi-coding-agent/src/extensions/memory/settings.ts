@@ -11,6 +11,9 @@ export interface MemorySettings extends GateSettings {
 	overridden: boolean;
 }
 
+const fraction = (value: unknown, fallback: number): number =>
+	typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1 ? value : fallback;
+
 const positive = (value: unknown, fallback: number): number =>
 	typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : fallback;
 
@@ -18,11 +21,19 @@ export function readMemorySettings(pi: ExtensionAPI): MemorySettings {
 	const user = pi.getGlobalSettings().memory;
 	const defaults = SETTINGS_DEFAULTS.memory;
 	const merged = pi.getSettings().memory;
+	const dedup = user?.dedup;
 	return {
 		enabled: user?.enabled !== false,
 		maxIndexTokens: positive(user?.maxIndexTokens, defaults.maxIndexTokens),
 		maxLineChars: positive(user?.maxLineChars, defaults.maxLineChars),
 		maxBodyBytes: positive(user?.maxBodyBytes, defaults.maxBodyBytes),
+		dedup: {
+			enabled: dedup?.enabled !== false,
+			model: typeof dedup?.model === "string" && dedup.model.trim() !== "" ? dedup.model : defaults.dedup.model,
+			timeoutMs: positive(dedup?.timeoutMs, defaults.dedup.timeoutMs),
+			overlap: fraction(dedup?.overlap, defaults.dedup.overlap),
+		},
+		instructionOverlap: fraction(user?.instructionOverlap, defaults.instructionOverlap),
 		overridden: JSON.stringify(merged ?? null) !== JSON.stringify(user ?? null),
 	};
 }
