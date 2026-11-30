@@ -46,6 +46,9 @@ import {
 	type CodemodeScriptInfo,
 	codemodeScripts,
 } from "./scripts.ts";
+import { selectTemplates } from "./template-select.ts";
+import { skillNamespace } from "./template-session.ts";
+import { type CodemodeTemplate, renderTemplateBlock, templateDottedName } from "./templates.ts";
 import {
 	buildIndexEntries,
 	CODEMODE_DOCS_PATH,
@@ -59,6 +62,7 @@ import {
 	DEFAULT_CODEMODE_CORE_TOOLS,
 	DEFAULT_CODEMODE_DESCRIBE_BUDGET,
 	getCodemodeCallableTools,
+	MY_TEMPLATES,
 	renderIndexLine,
 	renderToolListLine,
 	toCodemodeDeclaration,
@@ -628,7 +632,13 @@ async function runCodemode(
 		modelUsageByModel = mergeModelUsage(modelUsageByModel, [{ provider, model, usage }]);
 	};
 
-	const snapshot = (): CodemodeToolDetails => ({ calls: calls.map((call) => ({ ...call })) });
+	// The templates compiled for this script: decided from its words before it runs.
+	const selection = selectTemplates(source, options.getTemplates?.() ?? []);
+	const templateNames = selection.compiled.map(templateDottedName);
+	const snapshot = (): CodemodeToolDetails => ({
+		calls: calls.map((call) => ({ ...call })),
+		...(templateNames.length > 0 ? { templates: templateNames } : {}),
+	});
 	// Once the script has ended its result is final: calls it left running change nothing in it.
 	let over = false;
 	const publish = () => {
@@ -791,7 +801,11 @@ async function runCodemode(
 			},
 		});
 		const store = ctx ? readCodemodeStore(ctx.sessionManager.getBranch()) : {};
-		result = await sandbox.execute(code, { signal, store });
+		result = await sandbox.execute(code, {
+			signal,
+			store,
+			...(selection.enabled ? { templates: selection.table } : {}),
+		});
 	} finally {
 		await sandbox?.close();
 		if (reserved) {
@@ -967,6 +981,9 @@ export async function executeCodemode(
 	};
 }
 
+/** Declarations `loadSkill()` returns for one skill. */
+const MAX_SKILL_TOOLS = 20;
+
 /** Names an unknown-name answer lists. */
 const MAX_UNKNOWN_NAMES = 20;
 
@@ -1032,7 +1049,42 @@ function createDiscoveryGlobals(
 			tools.filter((tool) => !core.has(tool.name)),
 			(name) => options.getToolNamespace?.(name),
 			options.getPendingNamespaces?.() ?? [],
+			options.getTemplates?.() ?? [],
 		);
+	};
+	const allTemplates = () => options.getTemplates?.() ?? [];
+	/** The templates of a namespace, by the identifiers it goes by (its name and its aliases). */
+	const templatesOf = (ids: readonly string[]) =>
+		allTemplates().filter((template) => ids.includes(template.namespace ?? MY_TEMPLATES));
+	/** One block per group, since the call path follows the directory name the templates were found under. */
+	const renderTemplates = (members: readonly CodemodeTemplate[]): string =>
+		[...new Set(members.map((template) => template.namespace))]
+			.map((group) =>
+				renderTemplateBlock(
+					members.filter((template) => template.namespace === group),
+					group === undefined ? "templates" : `templates.${group}`,
+				),
+			)
+			.join("\n\n");
+	const templateJson = (members: readonly CodemodeTemplate[]) =>
+		members.map((template) => ({
+			name: template.name,
+			call: `templates.${templateDottedName(template)}`,
+			summary: template.summary,
+			signature: template.signature,
+			params: template.params,
+			source: template.origin,
+			path: template.path,
+		}));
+	const templateOnlyLookup = (query: string) => {
+		const id = toCodemodeIdentifier(query);
+		const members = templatesOf([id]);
+		if (members.length === 0) return undefined;
+		const head = `Namespace ${id} (0 tools, ${members.length} template${members.length === 1 ? "" : "s"})`;
+		return {
+			text: `${head}\n\n${renderTemplates(members)}`,
+			json: { name: id, tools: [], declarations: "", templates: templateJson(members) },
+		};
 	};
 	const unknownNamespaceText = (query: string) => {
 		const names = indexEntries().map((candidate) => candidate.name);
@@ -1056,13 +1108,18 @@ function createDiscoveryGlobals(
 			const tool = tools.find(
 				(candidate) => candidate.name === query || toCodemodeIdentifier(candidate.name) === query,
 			);
-			if (!tool) return undefined;
+			if (!tool) return templateOnlyLookup(query);
 			members = [tool];
 		}
 		const name = toCodemodeIdentifier(namespace ? namespace.name : members[0].name);
+		// Templates attach by the namespace's name or one of its aliases; they are always listed, whatever the budget.
+		const attached = templatesOf(
+			namespace ? [name, ...(namespace.aliases ?? []).map(toCodemodeIdentifier)] : [name],
+		).filter((template) => template.namespace !== undefined);
 		const sentence =
 			buildIndexEntries(members, (toolName) => options.getToolNamespace?.(toolName))[0]?.sentence ?? "";
-		const head = `Namespace ${name} (${members.length} tool${members.length === 1 ? "" : "s"})${sentence ? `: ${sentence}` : ""}`;
+		const counts = `${members.length} tool${members.length === 1 ? "" : "s"}${attached.length > 0 ? `, ${attached.length} template${attached.length === 1 ? "" : "s"}` : ""}`;
+		const head = `Namespace ${name} (${counts})${sentence ? `: ${sentence}` : ""}`;
 		const declarations = members.map((tool) => samples.get(tool.name) ?? "").join("\n\n");
 		// Signatures all at once while they fit the budget; past it, one line per tool and a pointer to `describeTool`.
 		const fits =
@@ -1075,6 +1132,7 @@ function createDiscoveryGlobals(
 			head,
 			...(namespace?.instructions ? [`Instructions:\n${namespace.instructions}`] : []),
 			toolsPart,
+			...(attached.length > 0 ? [renderTemplates(attached)] : []),
 		].join("\n\n");
 		return {
 			text,
@@ -1084,6 +1142,7 @@ function createDiscoveryGlobals(
 				...(namespace?.instructions ? { instructions: namespace.instructions } : {}),
 				tools: members.map((tool) => toCodemodeIdentifier(tool.name)),
 				declarations,
+				...(attached.length > 0 ? { templates: templateJson(attached) } : {}),
 			},
 		};
 	};
@@ -1159,10 +1218,80 @@ function createDiscoveryGlobals(
 						name: entry.name,
 						summary: entry.sentence,
 						tools: entry.tools,
-						templates: 0,
+						templates: entry.templates,
 					}));
 				}
 				return entries.map(renderIndexLine).join("\n");
+			},
+		},
+		{
+			name: "templateSource",
+			spread: true,
+			execute: (args) => {
+				const [query] = args as [unknown];
+				if (typeof query !== "string")
+					throw new Error('templateSource() expects a template name such as "mcp__tickets.triage"');
+				const templates = allTemplates();
+				const found = templates.find(
+					(template) =>
+						templateDottedName(template) === query ||
+						(template.namespace === undefined
+							? template.rawName === query
+							: `${template.namespace}.${template.rawName}` === query),
+				);
+				if (found) return found.source;
+				const names = templates.map(templateDottedName);
+				const close = closeNames(query, names);
+				const shown = [...close, ...names.filter((name) => !close.includes(name))].slice(0, MAX_UNKNOWN_NAMES);
+				return `No template "${query}".${shown.length > 0 ? ` Templates: ${shown.join(", ")}.` : " There are no templates."}`;
+			},
+		},
+		{
+			name: "loadSkill",
+			spread: true,
+			execute: (args) => {
+				const [name, loadOptions] = args as [unknown, { json?: unknown } | undefined];
+				if (typeof name !== "string") throw new Error("loadSkill() expects a skill name");
+				const loader = options.getSkillLoader?.();
+				const skill = loader?.load(name);
+				if (!loader || !skill) {
+					const names = loader?.names() ?? [];
+					return `No skill "${name}". Skills: ${names.length > 0 ? names.join(", ") : "none"}.`;
+				}
+				if ("refused" in skill) return skill.refused;
+				// The skill's own templates, and the ones the user keeps for each namespace it declares.
+				const ids = [skillNamespace(skill.name), ...skill.namespaces.map(toCodemodeIdentifier)];
+				const attached = ids.flatMap((id) => templatesOf([id]));
+				const callable = skill.tools.filter((tool) => samples.has(tool));
+				const missing = [...skill.missing, ...skill.tools.filter((tool) => !samples.has(tool))];
+				const shown = callable.slice(0, MAX_SKILL_TOOLS);
+				const more = callable.length - shown.length;
+				if (loadOptions?.json === true) {
+					return {
+						name: skill.name,
+						baseDir: skill.baseDir,
+						body: skill.body,
+						templates: templateJson(attached),
+						tools: shown.map((tool) => ({
+							name: toCodemodeIdentifier(tool),
+							declaration: samples.get(tool) ?? "",
+						})),
+						missing,
+					};
+				}
+				const parts = [
+					`Skill ${skill.name} (${skill.baseDir})`,
+					"Resolve relative paths against that directory.",
+					skill.body,
+					...(attached.length > 0 ? [renderTemplates(attached)] : []),
+					...(shown.length > 0
+						? [
+								`Tools this skill uses:\n${shown.map((tool) => samples.get(tool) ?? "").join("\n\n")}${more > 0 ? `\n... and ${more} more: await describeNamespace("<namespace>")` : ""}`,
+							]
+						: []),
+					...(missing.length > 0 ? [`Not available in this session: ${missing.join(", ")}.`] : []),
+				];
+				return parts.join("\n\n");
 			},
 		},
 	];

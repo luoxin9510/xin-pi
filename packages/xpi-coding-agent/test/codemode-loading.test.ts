@@ -442,6 +442,10 @@ describe("late registration", () => {
 				},
 				getAllTools: () => [],
 				getSettings: () => ({}),
+				getCommands: () => [],
+				getCodemodeTemplateDirs: () => [],
+				onCodemodeTemplateDirsChanged: () => () => {},
+				registerCommand: () => {},
 				appendEntry: () => {},
 				sendMessage: (message: unknown) => sent.push(message),
 			};
@@ -449,7 +453,15 @@ describe("late registration", () => {
 			const emit = (name: string, data: unknown) => {
 				for (const handler of events.get(name) ?? []) handler(data);
 			};
-			handlers.get("session_start")?.[0]({}, { sessionManager: { getSessionId: () => "s1", getBranch: () => [] } });
+			handlers.get("session_start")?.[0](
+				{},
+				{
+					cwd: "/",
+					hasUI: false,
+					isProjectTrusted: () => false,
+					sessionManager: { getSessionId: () => "s1", getBranch: () => [] },
+				},
+			);
 			emit("mcp:pending-namespaces", [{ name: "mcp__my.server" }]);
 			definition.prepareLoadout(loadout({ tools: [read], beforeRequest: true }));
 			// Connected without tools: the host names it as the server is called, not as a codemode identifier.

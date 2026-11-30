@@ -15,6 +15,9 @@ What xin-pi adds to pi:
   reaches the tools through scripts: the codemode description declares `read`, `edit`,
   `write` and `bash` and gives every other namespace one line, and it does not change during the session
   ([details](docs/codemode.md#the-description-is-frozen)).
+- **Codemode templates**: a script that worked is saved with `/codemode-template save` and called later as
+  `templates.<namespace>.<name>(params)`; templates come from user, project, skill and extension directories, and
+  `loadSkill()` returns a skill with its templates and tools ([details](docs/codemode-templates.md)).
 - **Built-in subagents**: a Claude Code-compatible `Agent` tool for codemode scripts, a panel and a full-screen view of
   running subagents, `/subagents`, background scripts (a script that starts a subagent moves to the background and main
   keeps going), worktree isolation and agent memory.

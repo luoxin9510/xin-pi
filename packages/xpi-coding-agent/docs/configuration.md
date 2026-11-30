@@ -22,6 +22,7 @@ The agent directory is shown as `<agent-dir>` below. Set its location with the `
 | `<agent-dir>/skills/` | User [skills](skills.md) and supporting files. |
 | `<agent-dir>/prompts/` | User [prompt templates](prompt-templates.md) exposed as slash commands. |
 | `<agent-dir>/themes/` | User [theme](themes.md) files. |
+| `<agent-dir>/codemode-templates/` | User [codemode templates](codemode-templates.md): saved scripts that codemode scripts call, with an optional namespace subdirectory each (`mcp__<server>/`). |
 
 ## Project `.pi` directory
 
@@ -35,6 +36,7 @@ The agent directory is shown as `<agent-dir>` below. Set its location with the `
 | `.pi/skills/` | Project skills and supporting files. |
 | `.pi/prompts/` | Project prompt templates exposed as slash commands. |
 | `.pi/themes/` | Project theme files. |
+| `.pi/codemode-templates/` | Project [codemode templates](codemode-templates.md). Read only after project trust is granted; a project that has only this directory still triggers the trust question. |
 
 For `SYSTEM.md` and `APPEND_SYSTEM.md`, the trusted project file takes precedence over the corresponding agent-directory file. Files with the same name are not combined.
 

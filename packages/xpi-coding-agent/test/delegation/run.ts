@@ -5,6 +5,8 @@
 // --long runs the long tasks (long-tasks.ts: features of this repository built again from their spec, and the
 // multi-agent tasks) in place of the small ones; it is the same as --suite long. --suite tools runs the "find the tool"
 // tasks (tool-tasks.ts): a fake MCP server with 41 similar tools (tool-fixture.ts) is attached to every run.
+// --templates (tools suite) writes three codemode templates for the fake server into each run's agent directory
+// (tool-templates.ts); off by default so earlier results stay comparable.
 // --no-codemode runs without the codemode tool (`--tools -codemode`); the tools suite's MCP tools are then declared
 // directly (exposure `direct`) unless --mcp-exposure says otherwise. See docs/subagent.md, "Measuring codemode".
 // --cli runs another build, such as a checkout of an older commit (`<checkout>/packages/xpi-coding-agent/dist/bundle/
@@ -47,9 +49,10 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getModel } from "xpi-ai/compat";
+import { parseTemplate } from "../../src/extensions/codemode/templates.ts";
 import { copyUserAuth } from "../subagent/user-auth.ts";
 import { longTasks, SOLUTION_PATH } from "./long-tasks.ts";
 import {
@@ -58,6 +61,7 @@ import {
 	compareResults,
 	compareWarnings,
 	DISCOVERY_GLOBALS_SOURCE,
+	describeResultFile,
 	formatComparison,
 	meanMetrics,
 	noStats,
@@ -79,6 +83,7 @@ import {
 	TOOL_SERVER,
 	toolTasks,
 } from "./tool-tasks.ts";
+import { TEMPLATE_NAMESPACE, TEMPLATES, writeTemplates } from "./tool-templates.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, "..", "..");
@@ -114,6 +119,7 @@ const SUITE = flag("--suite") ?? (process.argv.includes("--long") ? "long" : "sm
 if (!SUITES[SUITE]) throw new Error(`--suite ${SUITE}: expected one of ${Object.keys(SUITES).join(", ")}`);
 const tasks = SUITES[SUITE]!;
 const CODEMODE = !process.argv.includes("--no-codemode");
+const TEMPLATES_ON = process.argv.includes("--templates");
 // Where the tools suite's MCP tools are: behind codemode by default, declared to the model without codemode.
 const MCP_EXPOSURE = flag("--mcp-exposure") ?? (CODEMODE ? "codemode" : "direct");
 
@@ -172,6 +178,9 @@ interface Row {
 	errorsTotal: number;
 	/** Scripts the model wrote (direct `codemode` calls); not in `toolCalls`. */
 	codemodeScripts: number;
+	/** Template use in the scripts: `templates.<...>(` / `templates[` calls and `templateSource(` calls. */
+	templateCalls: number;
+	templateSourceCalls: number;
 	/** Calls by tool name in the main session: nested calls of scripts included, the `codemode` wrapper not. */
 	toolCalls: Record<string, number>;
 	/** Largest prompt of a main-model request in the main session. */
@@ -358,6 +367,7 @@ async function runOne(task: Task, arm: Arm, run: number): Promise<Row> {
 			quietStartup: true,
 		}),
 	);
+	if (TEMPLATES_ON && task.mcp) writeTemplates(agentDir);
 	task.setup(repo);
 	const git = (...args: string[]) =>
 		execFileSync("git", ["-c", "user.name=eval", "-c", "user.email=eval@example.invalid", ...args], {
@@ -496,6 +506,8 @@ async function runOne(task: Task, arm: Arm, run: number): Promise<Row> {
 		scriptFailures: stats.scriptFailures,
 		errorsTotal: stats.errorsTotal,
 		codemodeScripts: stats.codemodeScripts,
+		templateCalls: stats.templateCalls,
+		templateSourceCalls: stats.templateSourceCalls,
 		toolCalls: stats.toolCalls,
 		peakContext,
 		workerPeak: workerStats.peak,
@@ -537,7 +549,39 @@ function selftest(): void {
 		if (why === undefined) process.exitCode = 1;
 	}
 	selftestTools(expectEqual, failure);
+	selftestTemplates(expectEqual);
 	selftestMetrics(expectEqual);
+}
+
+/** `--templates`: the files land where xpi reads user templates, and every one parses (never run here). */
+function selftestTemplates(expectEqual: (name: string, got: unknown, want: unknown) => void): void {
+	const agentDir = mkdtempSync(join(tmpdir(), "delegation-selftest-templates-"));
+	try {
+		const paths = writeTemplates(agentDir);
+		const expected = Object.keys(TEMPLATES).map((name) =>
+			join(agentDir, "codemode-templates", TEMPLATE_NAMESPACE, name),
+		);
+		expectEqual("templates: written under codemode-templates/mcp__fixture/", paths, expected);
+		const parsed = paths.map((path) => {
+			const result = parseTemplate({
+				text: readFileSync(path, "utf8"),
+				path,
+				namespace: TEMPLATE_NAMESPACE,
+				fileName: basename(path, ".js"),
+				origin: "user",
+			});
+			return result.template
+				? `${result.template.namespace}.${result.template.name}`
+				: result.diagnostics.join("; ");
+		});
+		expectEqual("templates: every file parses", parsed, [
+			"mcp__fixture.restock_low_stock",
+			"mcp__fixture.convert_many",
+			"mcp__fixture.process_tickets",
+		]);
+	} finally {
+		rmSync(agentDir, { recursive: true, force: true });
+	}
 }
 
 /** The tools suite whatever the selected suite: the fixture server over stdio, and each task's check against the
@@ -800,18 +844,33 @@ function selftestMetrics(expectEqual: (name: string, got: unknown, want: unknown
 		result("c4", "codemode", [{ name: "read", status: "ok" }]),
 		assistant(call("c5", "codemode", "throw new Error('x')")),
 		result("c5", "codemode", [], true, "Script failed\nOutput:\nError: x"),
+		// Template use: two calls (one namespaced, one not) and an index, and one templateSource.
+		assistant(
+			call(
+				"c6",
+				"codemode",
+				'const a = await templates.mcp__fixture.stock_check({ sku: "a" }); const b = await templates.shout({}); const c = templates[name]; return await templateSource("mcp__fixture.stock_check");',
+			),
+		),
+		result("c6", "codemode", []),
+		// A mention of the word without a call does not count.
+		assistant(call("c7", "codemode", 'return "templates are nice"; // templates.x is not called here')),
+		result("c7", "codemode", []),
 		"not json",
 	];
 	const stats = sessionStats(lines.map((line) => (typeof line === "string" ? line : JSON.stringify(line))).join("\n"));
 	// c3: one failed nested call and a script that failed because of it (counted once in the total); c5: a script that
 	// failed on its own. The `codemode` calls are in codemodeScripts, not in toolCalls.
 	expectEqual("session stats", stats, {
-		lookupOnlyTurns: 2,
+		lookupOnlyTurns: 3,
 		lookupMixedTurns: 1,
 		toolErrors: 1,
 		scriptFailures: 2,
 		errorsTotal: 2,
-		codemodeScripts: 4,
+		codemodeScripts: 6,
+		// c6: stock_check(, shout(, templates[; c7: the comment's `templates.x` is not followed by `(`.
+		templateCalls: 3,
+		templateSourceCalls: 1,
 		toolCalls: { tool_search: 1, mcp__fixture__x: 1, mcp__fixture__y: 1, read: 1 },
 	});
 	expectEqual(
@@ -840,6 +899,8 @@ function selftestMetrics(expectEqual: (name: string, got: unknown, want: unknown
 		scriptFailures: 0,
 		errorsTotal: errors,
 		codemodeScripts: 1,
+		templateCalls: 2,
+		templateSourceCalls: 1,
 		peakContext: 1000,
 		toolCalls: { read: 2 },
 		main: { m: { input: 100, cacheRead: 100, cacheWrite: 0, output: 5 } },
@@ -867,6 +928,29 @@ function selftestMetrics(expectEqual: (name: string, got: unknown, want: unknown
 		"only in b (n/a, not in the total): z / solo",
 	]);
 	expectEqual("compare: no warnings for the same cells", compareWarnings(left, left), []);
+	// Whether `--templates` was on is recorded and shown, and a difference is warned about.
+	const withTemplates: ResultFile = { ...left, templates: true };
+	const withoutTemplates: ResultFile = { ...left, templates: false };
+	expectEqual(
+		"compare: header shows templates on",
+		describeResultFile("a", withTemplates).includes("templates on"),
+		true,
+	);
+	expectEqual(
+		"compare: header shows templates off",
+		describeResultFile("b", withoutTemplates).includes("templates off"),
+		true,
+	);
+	expectEqual("compare: header of an old file", describeResultFile("a", left).includes("templates ?"), true);
+	expectEqual("compare: templates differ", compareWarnings(withTemplates, withoutTemplates), [
+		"templates differ: a on, b off",
+	]);
+	expectEqual("compare: template counts", meanMetrics([row(1, 1, 0), row(1, 1, 0)] as never).templateCalls, 2);
+	expectEqual(
+		"compare: table has the template columns",
+		formatComparison(compareResults({ rows: [row(1, 1, 0)] }, { rows: [row(1, 1, 0)] })).includes("template calls"),
+		true,
+	);
 	// A file from before the new metrics: n/a, not 0.
 	const old = { task: "t", arm: "solo", pass: true, ms: 1000, cost: 1, scriptFailures: 0 };
 	const aged = compareResults({ rows: [old] }, { rows: [row(1, 5, 0)] }).find((c) => c.label === "total")!;
@@ -879,8 +963,9 @@ function selftestMetrics(expectEqual: (name: string, got: unknown, want: unknown
 			aged.a.calls,
 			aged.a.errorsTotal,
 			aged.a.scriptFailures,
+			aged.a.templateCalls,
 		],
-		[undefined, undefined, undefined, undefined, undefined, 0],
+		[undefined, undefined, undefined, undefined, undefined, 0, undefined],
 	);
 	// Cache hit: the mean of the runs differs from the pooled ratio.
 	const heavy = {
@@ -914,7 +999,7 @@ function report(rows: Row[]): void {
 		return sum;
 	};
 	console.log(
-		`\nmain model ${MAIN}; subagents and the relay worker on ${HAIKU}; ${runs} run(s) per cell${force ? "; delegation forced by the prompt" : ""}; suite ${SUITE}; codemode ${CODEMODE ? "on" : "off"}; build ${PI}`,
+		`\nmain model ${MAIN}; subagents and the relay worker on ${HAIKU}; ${runs} run(s) per cell${force ? "; delegation forced by the prompt" : ""}; suite ${SUITE}; codemode ${CODEMODE ? "on" : "off"}; templates ${TEMPLATES_ON ? "on" : "off"}; build ${PI}`,
 	);
 	console.log(
 		"main: tokens of the main model in the main session (fresh input + cache write / cache read / output)\n",
@@ -993,7 +1078,7 @@ function report(rows: Row[]): void {
 	print(table);
 	// The second table: how the main model worked with its tools (definitions in docs/subagent.md, "Measuring codemode").
 	console.log(
-		"\nrequests: main model requests in the main session; lookup only / mixed: turns that looked tools up (searchTools, describeTool, describeNamespace, listNamespaces, ALL_TOOLS, tool_search) without / with calling tools; errors: failed nested calls + failed scripts (a script that only repeats a failed nested call counts once in the total); cache hit: cacheRead / (input + cacheRead + cacheWrite), per run, then the mean of the runs and, pooled, all tokens of the cell together; tool calls: nested calls and direct calls except codemode; scripts: codemode calls",
+		"\nrequests: main model requests in the main session; lookup only / mixed: turns that looked tools up (searchTools, describeTool, describeNamespace, listNamespaces, ALL_TOOLS, tool_search) without / with calling tools; errors: failed nested calls + failed scripts (a script that only repeats a failed nested call counts once in the total); cache hit: cacheRead / (input + cacheRead + cacheWrite), per run, then the mean of the runs and, pooled, all tokens of the cell together; tool calls: nested calls and direct calls except codemode; scripts: codemode calls; template calls: templates.<...>( and templates[ in the scripts; templateSource: templateSource( calls in the scripts",
 	);
 	const metricTable: string[][] = [
 		[
@@ -1009,6 +1094,8 @@ function report(rows: Row[]): void {
 			"cache hit (pooled)",
 			"tool calls",
 			"scripts",
+			"template calls",
+			"templateSource",
 		],
 	];
 	for (const task of tasks) {
@@ -1028,6 +1115,8 @@ function report(rows: Row[]): void {
 				`${(cacheHitRate(pooled(cell)) * 100).toFixed(1)}%`,
 				avg(cell.map((row) => Object.values(row.toolCalls).reduce((a, b) => a + b, 0))).toFixed(1),
 				avg(cell.map((row) => row.codemodeScripts)).toFixed(1),
+				avg(cell.map((row) => row.templateCalls)).toFixed(1),
+				avg(cell.map((row) => row.templateSourceCalls)).toFixed(1),
 			]);
 		}
 	}
@@ -1080,10 +1169,8 @@ function compare(): void {
 	if (!a || !b) throw new Error("--compare needs two result files: --compare <a.json> <b.json>");
 	const load = (path: string) => JSON.parse(readFileSync(resolve(path), "utf8")) as ResultFile;
 	const [first, second] = [load(a), load(b)];
-	const describe = (name: string, file: ResultFile) =>
-		`${name}: suite ${file.suite ?? "?"}, codemode ${file.codemode === undefined ? "?" : file.codemode ? "on" : "off"}, settings ${JSON.stringify(file.settings ?? {})}, sha ${file.gitSha ?? "?"}, cli ${file.cli ?? "?"}`;
-	console.log(describe("a", first));
-	console.log(describe("b", second));
+	console.log(describeResultFile("a", first));
+	console.log(describeResultFile("b", second));
 	for (const warning of compareWarnings(first, second)) console.log(`WARNING: ${warning}`);
 	console.log(
 		"delta = b - a; delta % is relative to a; every number is the mean over the runs of the cell (cache hit pooled: all tokens together); n/a: not in a file or not counted in it; total: cells in both files",
@@ -1131,6 +1218,7 @@ async function main(): Promise<void> {
 		gitSha: gitSha(),
 		suite: SUITE,
 		codemode: CODEMODE,
+		templates: TEMPLATES_ON,
 		mcpExposure: tasks.some((task) => task.mcp) ? MCP_EXPOSURE : undefined,
 		settings: EXTRA_SETTINGS,
 		runs,

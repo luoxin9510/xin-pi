@@ -84,6 +84,7 @@ This is a test skill.
 			baseDir: "/fake/path",
 			sourceInfo: createSyntheticSourceInfo("/fake/path/SKILL.md", { source: "sdk" }),
 			disableModelInvocation: false,
+			allowedTools: [],
 		};
 
 		const resourceLoader: ResourceLoader = {

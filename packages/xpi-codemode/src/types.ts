@@ -207,6 +207,21 @@ export interface CodemodeDeclaredTool {
 	signature?: string;
 }
 
+/**
+ * A template a script may call as `templates.<namespace>.<name>(params)` or `templates.<name>(params)`. `source` is
+ * a function expression `(tools, console) => template`, which the VM evaluates itself; without `source` the name
+ * exists but is not loaded, and a call throws `reason`. The template runs in the script's VM, so its limits, its
+ * deadline and its `tools` are the script's.
+ */
+export interface CodemodeTemplate {
+	/** Identifiers: `[namespace, name]` or `[name]`. */
+	path: readonly string[];
+	/** The name as written, when it is not an identifier; also callable. */
+	rawName?: string;
+	source?: string;
+	reason?: string;
+}
+
 /** A global as a {@link CodemodeSandboxBase.start} run's script sees it; the same names as `globals` allow. */
 export interface CodemodeDeclaredGlobal {
 	name: string;
@@ -234,6 +249,8 @@ export interface CodemodeRunOptions {
 	seed: number;
 	tools?: CodemodeDeclaredTool[];
 	globals?: CodemodeDeclaredGlobal[];
+	/** The `templates` global of the script. Part of the VM's fingerprint. */
+	templates?: CodemodeTemplate[];
 	store?: Readonly<Record<string, unknown>>;
 	signal?: AbortSignal;
 	/** Deadline of this run in ms. Default: none (not the sandbox's default). */
@@ -275,4 +292,6 @@ export interface CodemodeExecuteOptions {
 	 * `store()` calls come back as `result.storeWrites`; persisting them is up to the caller.
 	 */
 	store?: Readonly<Record<string, unknown>>;
+	/** The `templates` global of the script; without it the script has none. */
+	templates?: readonly CodemodeTemplate[];
 }

@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { mcpNamespace } from "xpi-mcp";
 import { getAgentDir } from "../../config.ts";
+import { mapClaudeToolName } from "../../core/claude-tool-names.ts";
 import { findGitPaths } from "../../core/footer-data-provider.ts";
 import type { McpServerConfig } from "../../core/mcp-servers.ts";
 import { loadMcpConfig } from "../mcp/config.ts";
@@ -89,19 +90,6 @@ export const STRUCTURED_OUTPUT_TOOL = "StructuredOutput";
 // In the tail: it belongs to this call, and the head must stay the same with and without a schema.
 const STRUCTURED_OUTPUT_PROMPT = `Finish by calling the \`${STRUCTURED_OUTPUT_TOOL}\` tool with your result; do not write the result as text.`;
 
-const BUILTIN_TOOL_MAP: Record<string, string> = {
-	Read: "read",
-	Write: "write",
-	Edit: "edit",
-	Bash: "bash",
-	Grep: "grep",
-	Glob: "find",
-	LS: "ls",
-	// builtin:web (spec 01, section 8). When that extension is off the tools do not exist and the child runs without them.
-	WebSearch: "web_search",
-	WebFetch: "web_fetch",
-};
-
 // permissionMode "plan": the tools an agent may have (intersected with its `tools` list). With an explicit --tools list
 // no other tool registers, extension tools included, so a codemode script cannot reach them either. The child also
 // runs with --no-mcp (no server starts, no MCP or resource tool); the exclusions are a second guard.
@@ -121,14 +109,6 @@ function resolveModel(input: CallInput, def: AgentDefinition, config: Config, pa
 		return parent.model;
 	}
 	return config.models[choice] ?? choice;
-}
-
-// Map Claude Code tool names to pi names. undefined = no pi equivalent (or nesting).
-function mapTool(name: string, toolMap: Record<string, string>): string | undefined {
-	if (toolMap[name]) return toolMap[name];
-	if (name.startsWith("mcp__")) return name;
-	if (/^[a-z][a-z0-9_]*$/.test(name)) return name; // already a pi name
-	return undefined;
 }
 
 // Claude Code's three memory directories; created here. `name` becomes a path segment.
@@ -226,7 +206,6 @@ function resolveTools(
 	warnings: string[];
 	memoryReadOnly: MemoryReadOnly;
 } {
-	const toolMap = { ...BUILTIN_TOOL_MAP, ...config.toolMap };
 	const warnings: string[] = [];
 
 	const map = (names: string[]) => {
@@ -234,7 +213,7 @@ function resolveTools(
 		for (const name of names) {
 			if (NESTING_TOOLS.includes(name)) continue;
 			if (team && TEAM_TOOL_NAMES.includes(name)) continue; // always there: neither listed nor denied by the file
-			const mapped = mapTool(name, toolMap);
+			const mapped = mapClaudeToolName(name, config.toolMap);
 			if (mapped === undefined) warnings.push(`tool "${name}" has no pi equivalent`);
 			else if (!out.includes(mapped)) out.push(mapped);
 		}

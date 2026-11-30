@@ -13,6 +13,7 @@ import { mcpNamespace } from "xpi-mcp";
 import type { KeyId } from "xpi-tui";
 import { CONFIG_DIR_NAME, getAgentDir, isBunBinary, isBundledNode } from "../../config.ts";
 import { canonicalizePath, pathsEqual, resolvePath } from "../../utils/paths.ts";
+import { CodemodeTemplateDirRegistry } from "../codemode-template-dirs.ts";
 import { createEventBus, type EventBus } from "../event-bus.ts";
 import type { ExecOptions } from "../exec.ts";
 import { execCommand } from "../exec.ts";
@@ -194,6 +195,7 @@ export function createExtensionRuntime(): ExtensionRuntime {
 		pendingProviderRegistrations: [],
 		pendingNativeProviderRegistrations: [],
 		mcpServers: new McpServerRegistry(),
+		codemodeTemplateDirs: new CodemodeTemplateDirRegistry(),
 		schemes: new SchemeRegistry(),
 		pendingVirtualModelRegistrations: [],
 		createContext: notInitialized,
@@ -515,6 +517,41 @@ function createExtensionAPI(
 			applyRuntimeChange(() => runtime.mcpServers.register(server));
 		},
 
+		registerCodemodeTemplates(dir: string) {
+			assertActive();
+			if (typeof dir !== "string" || dir.trim() === "") {
+				throw new Error(`Extension "${extension.path}" must pass a directory to registerCodemodeTemplates().`);
+			}
+			const baseDir = extension.sourceInfo.baseDir;
+			if (!path.isAbsolute(dir) && baseDir === undefined) {
+				throw new Error(
+					`Extension "${extension.path}" has no directory of its own: pass an absolute path to registerCodemodeTemplates().`,
+				);
+			}
+			const absolute = path.isAbsolute(dir) ? path.normalize(dir) : path.resolve(baseDir ?? "", dir);
+			const entry = { extensionName: extensionDisplayName(extension.path, extension.resolvedPath), dir: absolute };
+			let remove: (() => void) | undefined;
+			let disposed = false;
+			applyRuntimeChange(() => {
+				if (!disposed) remove = runtime.codemodeTemplateDirs.add(entry);
+			});
+			return () => {
+				disposed = true;
+				remove?.();
+				remove = undefined;
+			};
+		},
+
+		getCodemodeTemplateDirs() {
+			assertActive();
+			return runtime.codemodeTemplateDirs.list().map(({ extensionName, dir }) => ({ name: extensionName, dir }));
+		},
+
+		onCodemodeTemplateDirsChanged(listener: () => void) {
+			assertActive();
+			return runtime.codemodeTemplateDirs.onChange(listener);
+		},
+
 		registerScheme(name: string, handler: SchemeHandler) {
 			assertActive();
 			const problem = validateScheme(name, handler);
@@ -643,6 +680,16 @@ async function loadExtensionModule(extensionPath: string, cacheToken?: Extension
 		extensionCache.set(extensionPath, factory);
 	}
 	return factory;
+}
+
+/** The name that diagnostics use for an extension: `builtin:mcp` is `mcp`, `a/b/index.ts` is `b`, `a/b.ts` is `b`. */
+function extensionDisplayName(extensionPath: string, resolvedPath: string): string {
+	if (isSyntheticPath(extensionPath)) {
+		const inner = extensionPath.startsWith("<") ? extensionPath.slice(1, -1) : extensionPath;
+		return inner.split(":").slice(1).join(":") || inner;
+	}
+	const parsed = path.parse(resolvedPath);
+	return parsed.name === "index" ? path.basename(parsed.dir) : parsed.name;
 }
 
 /**

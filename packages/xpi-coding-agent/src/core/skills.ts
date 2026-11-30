@@ -4,7 +4,9 @@ import { basename, dirname, join, relative, resolve, sep } from "path";
 import { CONFIG_DIR_NAME, getAgentDir } from "../config.ts";
 import { parseFrontmatter } from "../utils/frontmatter.ts";
 import { isPathWithin, resolvePath } from "../utils/paths.ts";
+import { mapClaudeToolName } from "./claude-tool-names.ts";
 import type { ResourceDiagnostic } from "./diagnostics.ts";
+import { createToolNameMatcher } from "./mcp-servers.ts";
 import { createSyntheticSourceInfo, getResourcePathKey, type SourceInfo } from "./source-info.ts";
 
 /** Max name length per spec */
@@ -68,6 +70,8 @@ export interface SkillFrontmatter {
 	name?: string;
 	description?: string;
 	"disable-model-invocation"?: boolean;
+	/** Tools the skill uses (Claude Code spelling): a string split on whitespace and commas, or a list. */
+	"allowed-tools"?: string | string[];
 	[key: string]: unknown;
 }
 
@@ -78,6 +82,8 @@ export interface Skill {
 	baseDir: string;
 	sourceInfo: SourceInfo;
 	disableModelInvocation: boolean;
+	/** Entries of the `allowed-tools` field (trimmed, unique); empty without the field. */
+	allowedTools: string[];
 }
 
 export interface LoadSkillsResult {
@@ -274,6 +280,105 @@ function loadSkillsFromDirInternal(
 	return { skills, diagnostics };
 }
 
+/** Split on whitespace and commas that are outside parentheses, so `Bash(git commit:*)` stays one entry. */
+function splitAllowedTools(text: string): string[] {
+	const entries: string[] = [];
+	let current = "";
+	let depth = 0;
+	for (const char of text) {
+		if (char === "(") depth++;
+		else if (char === ")" && depth > 0) depth--;
+		if (depth === 0 && (char === "," || /\s/.test(char))) {
+			entries.push(current);
+			current = "";
+		} else {
+			current += char;
+		}
+	}
+	entries.push(current);
+	return entries;
+}
+
+function parseAllowedTools(value: unknown, filePath: string, diagnostics: ResourceDiagnostic[]): string[] {
+	if (value === undefined || value === null) return [];
+	let raw: string[];
+	if (typeof value === "string") {
+		raw = splitAllowedTools(value);
+	} else if (Array.isArray(value)) {
+		raw = [];
+		for (const entry of value) {
+			if (typeof entry === "string") raw.push(entry);
+			else
+				diagnostics.push({
+					type: "warning",
+					message: `allowed-tools entry is not a string: ${JSON.stringify(entry)}`,
+					path: filePath,
+				});
+		}
+	} else {
+		diagnostics.push({
+			type: "warning",
+			message: "allowed-tools must be a string or a list of strings",
+			path: filePath,
+		});
+		return [];
+	}
+	return [...new Set(raw.map((entry) => entry.trim()).filter((entry) => entry !== ""))];
+}
+
+export interface SkillToolsContext {
+	/** The user's `subagent.toolMap` setting. */
+	toolMap?: Record<string, string>;
+	/** Names of the tools registered in this session. */
+	registered: readonly string[];
+	/** Names of the tool namespaces (`mcp__tickets`); a tool belongs to the namespace named by its `<namespace>__` prefix. */
+	namespaces: readonly string[];
+}
+
+export interface SkillTools {
+	tools: string[];
+	namespaces: string[];
+	missing: string[];
+}
+
+/**
+ * Which tools a skill's `allowed-tools` entries stand for in this session. A qualifier (`Bash(git:*)`) is dropped;
+ * names map through Claude's names (and `toolMap`); an entry may be a namespace or a pattern with `*`. Entries that
+ * match nothing registered are `missing`.
+ */
+export function resolveSkillTools(allowedTools: string[], context: SkillToolsContext): SkillTools {
+	const tools: string[] = [];
+	const namespaces: string[] = [];
+	const missing: string[] = [];
+	const addTool = (name: string) => {
+		if (!tools.includes(name)) tools.push(name);
+	};
+	const addNamespace = (name: string) => {
+		if (!namespaces.includes(name)) namespaces.push(name);
+		for (const tool of context.registered) if (tool.startsWith(`${name}__`)) addTool(tool);
+	};
+	for (const entry of allowedTools) {
+		const name = entry.replace(/\(.*\)$/, "").trim();
+		if (name === "") continue;
+		const mapped = name.includes("*") ? name : mapClaudeToolName(name, context.toolMap);
+		if (mapped === undefined) {
+			if (!missing.includes(entry)) missing.push(entry);
+		} else if (context.namespaces.includes(mapped)) {
+			addNamespace(mapped);
+		} else if (mapped.includes("*")) {
+			const matches = createToolNameMatcher([mapped]);
+			const found = context.registered.filter((tool) => matches(tool));
+			for (const tool of found) addTool(tool);
+			if (found.length === 0 && !missing.includes(entry)) missing.push(entry);
+		} else if (context.registered.includes(mapped)) {
+			addTool(mapped);
+		} else if (!missing.includes(entry)) {
+			missing.push(entry);
+		}
+	}
+	return { tools, namespaces, missing };
+}
+
 function loadSkillFromFile(
 	filePath: string,
 	source: string,
@@ -331,6 +436,8 @@ function loadSkillFromFile(
 		return { skill: null, diagnostics };
 	}
 
+	const allowedTools = parseAllowedTools(frontmatter["allowed-tools"], filePath, diagnostics);
+
 	return {
 		skill: {
 			name,
@@ -339,6 +446,7 @@ function loadSkillFromFile(
 			baseDir: skillDir,
 			sourceInfo: createSkillSourceInfo(filePath, skillDir, source),
 			disableModelInvocation: frontmatter["disable-model-invocation"] === true,
+			allowedTools,
 		},
 		diagnostics,
 	};
@@ -353,9 +461,12 @@ function loadSkillFromFile(
  * (they can only be invoked explicitly via /skill:name commands).
  *
  * `fileReadTool` names the tool that loads skill files; `indirect` names none, for a reader that
- * is reachable only through another tool.
+ * is reachable only through another tool; `codemode` points at `loadSkill()` in a codemode script.
  */
-export function formatSkillsForPrompt(skills: Skill[], fileReadTool: "read" | "bash" | "indirect" = "read"): string {
+export function formatSkillsForPrompt(
+	skills: Skill[],
+	fileReadTool: "read" | "bash" | "indirect" | "codemode" = "read",
+): string {
 	const visibleSkills = skills.filter((s) => !s.disableModelInvocation);
 
 	if (visibleSkills.length === 0) {
@@ -368,7 +479,9 @@ export function formatSkillsForPrompt(skills: Skill[], fileReadTool: "read" | "b
 			? "Use the read tool to load a skill's file when the task matches its description."
 			: fileReadTool === "bash"
 				? "Use bash to load a skill's file when the task matches its description."
-				: "Load a skill's file when the task matches its description: in a codemode script, `await tools.read({ path })`.",
+				: fileReadTool === "codemode"
+					? "Load a skill with `await loadSkill(name)` in a codemode script: it returns the skill, its templates and the signatures of the tools it uses. Resolve relative paths against the skill's directory."
+					: "Load a skill's file when the task matches its description: in a codemode script, `await tools.read({ path })`.",
 		"Resolve relative paths against the skill's directory (parent of SKILL.md). Use absolute paths in tool calls.",
 		"",
 		"<available_skills>",

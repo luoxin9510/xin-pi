@@ -15,6 +15,7 @@ What differs from pi: the command is `xpi`, packages are named `xpi-*` (only the
 to npm), environment variables are `XPI_*`, and these built-in extensions are added:
 
 - [codemode](packages/xpi-coding-agent/docs/codemode.md) on by default (or off, with direct tools): the description declares the core tools and gives every other namespace one line, frozen for the session, with late servers announced by a message.
+- [codemode templates](packages/xpi-coding-agent/docs/codemode-templates.md): saved scripts that codemode scripts call as `templates.<namespace>.<name>(params)`, from user, project, skill and extension directories, saved with `/codemode-template save`; `loadSkill()` loads a skill with its templates and tools.
 - [subagent](packages/xpi-coding-agent/docs/subagent.md): Claude Code-compatible agents called from codemode scripts
   (`Agent`, with structured output, worktree isolation, memory and names), a `fork` that starts with the whole
   conversation (`/subtask`), `SendMessage` to steer or continue one,

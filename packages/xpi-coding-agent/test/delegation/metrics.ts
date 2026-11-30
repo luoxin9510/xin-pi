@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
  * Script globals that look tools up. The same pattern as `DISCOVERY_GLOBALS` in src/extensions/codemode/tool.ts (the
  * selftest checks that the two have not drifted apart); that module is not imported because it is not exported.
  */
-export const DISCOVERY_GLOBALS_SOURCE = String.raw`\b(searchTools|describeNamespace|listNamespaces|describeTool|ALL_TOOLS)\b`;
+export const DISCOVERY_GLOBALS_SOURCE = String.raw`\b(searchTools|describeNamespace|listNamespaces|describeTool|templateSource|loadSkill|ALL_TOOLS)\b`;
 const DISCOVERY_GLOBALS = new RegExp(DISCOVERY_GLOBALS_SOURCE);
 
 /** The direct tool that looks tools up. A turn that calls it counts as a lookup turn. */
@@ -15,6 +15,14 @@ const TOOL_SEARCH = "tool_search";
 
 /** The wrapper tool of scripts: counted in `codemodeScripts`, not in `toolCalls`. */
 const CODEMODE = "codemode";
+
+/**
+ * Template use in a script's code: a call `templates.<name>(` or `templates.<namespace>.<name>(`, an index
+ * `templates[`, and a `templateSource(` call. Counted per occurrence in the code of every codemode call; like the
+ * lookup pattern, a name in a comment or a string counts too.
+ */
+const TEMPLATE_CALL = /\btemplates\s*(?:\.\s*[\w$]+\s*){1,2}\(|\btemplates\s*\[/g;
+const TEMPLATE_SOURCE_CALL = /\btemplateSource\s*\(/g;
 
 export interface SessionStats {
 	/** Assistant turns that looked tools up and called no tool otherwise (no nested call, no other direct call). */
@@ -33,6 +41,10 @@ export interface SessionStats {
 	errorsTotal: number;
 	/** Direct `codemode` calls: the scripts the model wrote. Not in `toolCalls`, so that runs with and without codemode compare. */
 	codemodeScripts: number;
+	/** `templates.<...>(` and `templates[` in the code of codemode scripts (see TEMPLATE_CALL). */
+	templateCalls: number;
+	/** `templateSource(` calls in the code of codemode scripts. */
+	templateSourceCalls: number;
 	/** Calls by tool name: every direct call except `codemode`, and every nested call of a script. */
 	toolCalls: Record<string, number>;
 }
@@ -44,6 +56,8 @@ export const noStats = (): SessionStats => ({
 	scriptFailures: 0,
 	errorsTotal: 0,
 	codemodeScripts: 0,
+	templateCalls: 0,
+	templateSourceCalls: 0,
 	toolCalls: {},
 });
 
@@ -54,6 +68,8 @@ export function addStats(into: SessionStats, from: SessionStats): void {
 	into.scriptFailures += from.scriptFailures;
 	into.errorsTotal += from.errorsTotal;
 	into.codemodeScripts += from.codemodeScripts;
+	into.templateCalls += from.templateCalls;
+	into.templateSourceCalls += from.templateSourceCalls;
 	for (const [name, count] of Object.entries(from.toolCalls))
 		into.toolCalls[name] = (into.toolCalls[name] ?? 0) + count;
 }
@@ -122,8 +138,13 @@ export function sessionStats(text: string): SessionStats {
 				if (part.type !== "toolCall" || !part.name) continue;
 				const code = part.arguments?.code;
 				calls.push({ id: part.id ?? "", name: part.name, code: typeof code === "string" ? code : undefined });
-				if (part.name === CODEMODE) stats.codemodeScripts++;
-				else stats.toolCalls[part.name] = (stats.toolCalls[part.name] ?? 0) + 1;
+				if (part.name === CODEMODE) {
+					stats.codemodeScripts++;
+					if (typeof code === "string") {
+						stats.templateCalls += code.match(TEMPLATE_CALL)?.length ?? 0;
+						stats.templateSourceCalls += code.match(TEMPLATE_SOURCE_CALL)?.length ?? 0;
+					}
+				} else stats.toolCalls[part.name] = (stats.toolCalls[part.name] ?? 0) + 1;
 			}
 			if (calls.length > 0) turns.push(calls);
 		} else if (message.role === "toolResult" && message.toolCallId) results.set(message.toolCallId, message);
@@ -207,6 +228,8 @@ export interface ResultRow {
 	scriptFailures?: number;
 	errorsTotal?: number;
 	codemodeScripts?: number;
+	templateCalls?: number;
+	templateSourceCalls?: number;
 	peakContext?: number;
 	toolCalls?: Record<string, number>;
 	main?: Record<string, { input: number; cacheRead: number; cacheWrite: number; output: number }>;
@@ -218,6 +241,8 @@ export interface ResultFile {
 	cli?: string;
 	settings?: unknown;
 	codemode?: boolean;
+	/** Whether the run had `--templates` on (the fixture's templates were written). Absent in files from before. */
+	templates?: boolean;
 	main?: string;
 	rows: ResultRow[];
 }
@@ -236,6 +261,8 @@ export const COMPARED = [
 	["cacheHitPooled", "cache hit (pooled)"],
 	["calls", "tool calls"],
 	["codemodeScripts", "codemode scripts"],
+	["templateCalls", "template calls"],
+	["templateSourceCalls", "templateSource calls"],
 	["peakContext", "peak ctx"],
 ] as const;
 export type Metric = (typeof COMPARED)[number][0];
@@ -288,6 +315,8 @@ export function meanMetrics(rows: ResultRow[], model?: string): Metrics {
 				: undefined,
 		),
 		codemodeScripts: of((row) => row.codemodeScripts),
+		templateCalls: of((row) => row.templateCalls),
+		templateSourceCalls: of((row) => row.templateSourceCalls),
 		peakContext: of((row) => row.peakContext),
 	};
 }
@@ -305,12 +334,22 @@ export interface Comparison {
 	percent: Metrics;
 }
 
+/** `on`, `off`, or `?` for a file from before the switch was recorded. */
+export const templatesLabel = (file: ResultFile) =>
+	file.templates === undefined ? "?" : file.templates ? "on" : "off";
+
+/** The a/b line of `--compare`: what each file measured. */
+export const describeResultFile = (name: string, file: ResultFile) =>
+	`${name}: suite ${file.suite ?? "?"}, codemode ${file.codemode === undefined ? "?" : file.codemode ? "on" : "off"}, templates ${templatesLabel(file)}, settings ${JSON.stringify(file.settings ?? {})}, sha ${file.gitSha ?? "?"}, cli ${file.cli ?? "?"}`;
+
 const cellKey = (row: ResultRow) => `${row.task} / ${row.arm}`;
 
 /** What makes two result files not comparable: another suite, or cells that only one of them has. */
 export function compareWarnings(a: ResultFile, b: ResultFile): string[] {
 	const warnings: string[] = [];
 	if (a.suite !== b.suite) warnings.push(`the suites differ: a ${a.suite ?? "?"}, b ${b.suite ?? "?"}`);
+	if (templatesLabel(a) !== templatesLabel(b))
+		warnings.push(`templates differ: a ${templatesLabel(a)}, b ${templatesLabel(b)}`);
 	const inA = new Set(a.rows.map(cellKey));
 	const inB = new Set(b.rows.map(cellKey));
 	const onlyA = [...inA].filter((key) => !inB.has(key));

@@ -61,6 +61,7 @@ export type {
 	CodemodeSandboxBaseOptions,
 	CodemodeSandboxOptions,
 	CodemodeStoreWrites,
+	CodemodeTemplate,
 	CodemodeTool,
 	CodemodeToolContext,
 } from "./types.ts";

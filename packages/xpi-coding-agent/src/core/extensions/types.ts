@@ -64,6 +64,7 @@ import type {
 import type { Theme } from "../../modes/interactive/theme/theme.ts";
 import type { BashResult } from "../bash-executor.ts";
 import type { CacheWarmingDecisionEvent, CacheWarmingDecisionEventResult } from "../cache-warmer.ts";
+import type { CodemodeTemplateDirRegistry } from "../codemode-template-dirs.ts";
 import type { CompactionPreparation, CompactionResult } from "../compaction/index.ts";
 import type { EventBus } from "../event-bus.ts";
 import type { ExecOptions, ExecResult } from "../exec.ts";
@@ -2158,6 +2159,28 @@ export interface ExtensionAPI {
 	getMcpServers(): RegisteredMcpServer[];
 
 	/**
+	 * Add a directory of codemode templates (same layout as `~/.pi/agent/codemode-templates/`). `dir` is absolute or
+	 * relative to this extension's own directory. Call it while the extension loads; calling it later rescans. Returns a
+	 * function that removes the directory. The registration is not saved; register again on every load.
+	 *
+	 * @example
+	 * pi.registerCodemodeTemplates("./templates");
+	 */
+	registerCodemodeTemplates(dir: string): () => void;
+
+	/**
+	 * The directories extensions registered with `registerCodemodeTemplates()`, with the name of the registering
+	 * extension. Internal: for the built-in codemode extension, which scans them.
+	 */
+	getCodemodeTemplateDirs(): { name: string; dir: string }[];
+
+	/**
+	 * Call `listener` when a directory is registered or removed. Internal: for the built-in codemode extension.
+	 * Returns a function that stops the listener.
+	 */
+	onCodemodeTemplateDirsChanged(listener: () => void): () => void;
+
+	/**
 	 * Own the `name://...` paths in the built-in `read`, `write`, `edit`, `ls`, `grep` and `find` tools, so the
 	 * model reaches a resource (a pull request, a skill, a note) with the file tools it already knows. A
 	 * handler is either virtual (`resolve` returns content, `write` may accept changes) or file-backed
@@ -2501,6 +2524,8 @@ export interface ExtensionRuntimeState {
 	unregisterProvider: (name: string, extensionPath?: string) => void;
 	/** Servers registered with `pi.registerMcpServer()`. */
 	mcpServers: McpServerRegistry;
+	/** Directories registered with `pi.registerCodemodeTemplates()`. */
+	codemodeTemplateDirs: CodemodeTemplateDirRegistry;
 	/** Schemes registered with `pi.registerScheme()`, read by the file tools. */
 	schemes: SchemeRegistry;
 	registerVirtualModel: (definition: VirtualModelDefinition, extensionPath?: string) => void;

@@ -40,8 +40,11 @@ A background script is listed in the panel and has a script screen (Enter on its
 | `ALL_TOOLS` | Every callable tool as `{ name, description }`, including tools the description only lists in one line but not [unlisted](#unlisted-tools) ones. |
 | `searchTools(query, { limit?, namespace? })` | Rank callable tools by relevance (BM25, default limit 8). Resolves to `{ name, description }[]`. |
 | `describeTool(name \| names)` | Resolves to a tool's description and TypeScript declaration, or `undefined`. An array asks for several: one text, the declarations separated by `---`, and `No tool "x".` for a name that does not exist. After a long `describeNamespace()` result, use it to get the signatures of the few tools you need. |
-| `describeNamespace(name \| names, { json? })` | Resolves to text with everything about a namespace such as an MCP server, in one result: its instructions, then every tool with its description, signature and return shape. A bare tool name works too (a namespace of one tool), and an array asks for several, separated by `---`. An unknown name resolves to a text that lists the closest namespaces (names within two edits of a misspelling come first). While the signatures of one namespace fit `codemode.describeBudget` (about 4000 estimated tokens) they are all in the result; past it the result has the instructions, then one line per tool (name, top-level parameter names, first sentence; `?` marks an optional parameter, nested types are not expanded, e.g. `inventory_request_restock(warehouse, sku, quantity): Order more of one item`) and a pointer to `describeTool([...])` for object parameters and exact types. Each name of an array is judged by itself. `{ json: true }` always returns every declaration. `{ json: true }` resolves to `{ name, description?, instructions?, tools, declarations }` (an array for an array of names, `undefined` for an unknown name). |
-| `listNamespaces({ json? })` | Resolves to the one-line entries of every namespace and single tool, including those the description left out (see [The description is frozen](#the-description-is-frozen)). `{ json: true }` resolves to `{ name, summary, tools, templates }[]`. |
+| `describeNamespace(name \| names, { json? })` | Resolves to text with everything about a namespace such as an MCP server, in one result: its instructions, then every tool with its description, signature and return shape. A bare tool name works too (a namespace of one tool), and an array asks for several, separated by `---`. An unknown name resolves to a text that lists the closest namespaces (names within two edits of a misspelling come first). While the signatures of one namespace fit `codemode.describeBudget` (about 4000 estimated tokens) they are all in the result; past it the result has the instructions, then one line per tool (name, top-level parameter names, first sentence; `?` marks an optional parameter, nested types are not expanded, e.g. `inventory_request_restock(warehouse, sku, quantity): Order more of one item`) and a pointer to `describeTool([...])` for object parameters and exact types. Each name of an array is judged by itself. `{ json: true }` always returns every declaration. `{ json: true }` resolves to `{ name, description?, instructions?, tools, declarations }` (an array for an array of names, `undefined` for an unknown name), plus `templates` when the namespace has [templates](#templates). After the tools, the text has a `Templates (call as templates.<namespace>.<name>(params)):` block with each template's signature, description, parameters and a `templateSource` pointer; it is always complete, whatever the budget. A name that has only templates (a skill's, or a directory with no server) works as a namespace of 0 tools. `describeNamespace("my_templates")` lists the templates that belong to no group. |
+| `listNamespaces({ json? })` | Resolves to the one-line entries of every namespace and single tool, including those the description left out (see [The description is frozen](#the-description-is-frozen)). `{ json: true }` resolves to `{ name, summary, tools, templates }[]`, where `templates` is the number of templates attached to the namespace. |
+| `templates.<name>(params)` / `templates.<namespace>.<name>(params)` | Call a saved script. See [Templates](#templates). |
+| `templateSource(name)` | Resolves to the text of a template file, header included, for example `templateSource("mcp__tickets.triage")`. |
+| `loadSkill(name, { json? })` | Resolves to a skill's instructions with its templates and the signatures of the tools it uses. See [Load a skill](#load-a-skill). |
 | `models` | List and run non-LLM models. See [Models](#models). |
 
 ## Call tools
@@ -76,15 +79,75 @@ A model sometimes calls a `codemode` or `deferred` tool directly, as `handover(.
 
 ### The description is frozen
 
-The `codemode` description holds the full TypeScript declarations of a short list of core tools, `read`, `edit`, `write` and `bash` by default (`codemode.coreTools` in [settings](settings.md#tools)), and one line for every other namespace and single tool (an MCP server, `grep`, `web_search`, ...): its name, what it is for, and how many tools it has, for example `- mcp__tickets: Issue tracker for the ENG project (14 tools)`. A namespace that has neither a `description` nor `instructions` shows its first tool names instead of one tool's description: `- mcp__inventory: get_stock, low_stock_report, get_item, … (41 tools)`. A server that is still connecting is listed as `- mcp__metrics: (connecting)`. The core declarations share `codemode.inlineBudget` (3000 estimated tokens); the lines share `codemode.indexBudget` (1200; the lead-in and the closing line that says how many were left out are not counted). Lines are ordered by a fixed rule (namespaces with a description, other namespaces, single tools; by name in code-unit order inside a group, so the order does not depend on the locale) and the ones that do not fit are left out, with a closing line that says how many. `await listNamespaces()` lists all of them and `await describeNamespace("<name>")` returns every signature, return shape and instruction of one.
+The `codemode` description holds the full TypeScript declarations of a short list of core tools, `read`, `edit`, `write` and `bash` by default (`codemode.coreTools` in [settings](settings.md#tools)), and one line for every other namespace and single tool (an MCP server, `grep`, `web_search`, ...): its name, what it is for, and how many tools it has, for example `- mcp__tickets: Issue tracker for the ENG project (14 tools)`. A namespace with [templates](#templates) adds their count, `(14 tools, 2 templates)`; a namespace made of templates alone (a skill's, or a directory with no server) shows `(0 tools, 2 templates)`, and the templates that belong to no group share one line, `- my_templates: Your own templates, not tied to a tool or skill (3 templates)`. A namespace that has neither a `description` nor `instructions` shows its first tool names instead of one tool's description: `- mcp__inventory: get_stock, low_stock_report, get_item, … (41 tools)`. A server that is still connecting is listed as `- mcp__metrics: (connecting)`, or `(connecting, 3 templates)` when it has [templates](#templates). The core declarations share `codemode.inlineBudget` (3000 estimated tokens); the lines share `codemode.indexBudget` (1200; the lead-in and the closing line that says how many were left out are not counted). Lines are ordered by a fixed rule (namespaces with a description, other namespaces, single tools; by name in code-unit order inside a group, so the order does not depend on the locale) and the ones that do not fit are left out, with a closing line that says how many. `await listNamespaces()` lists all of them and `await describeNamespace("<name>")` returns every signature, return shape and instruction of one.
 
 The text is computed once and then does not change during the session: it is committed right before the first request, after `session_start` and every `before_agent_start` handler (the first prompt has waited for MCP servers with `direct` tools by then). A session whose transcript already declares a codemode description in this format (`xpi -c`, `--session`, a fork, `/reload`) reuses that text, which is the one the provider has cached; a session recorded in an older format recomputes it once and appends the new text, so the cache of such a session is invalid once on its next request. The older formats include the one the removed `codemode.mode: "on"` wrote (a description with no core block). Such a session is recomputed like that only when the current tool selection (`defaultTools`, `--tools`, `--exclude-tools`, the agent definition) includes `codemode`; when it leaves `codemode` out (for example `defaultTools: ["-codemode"]`), `codemode` is dropped from the restored tool set instead, because an older version may have switched it on by itself, and the session resumes with its direct tools declared. The settings that shape the text (`coreTools`, `inlineBudget`, `indexBudget`) are read at the commit, so a change applies to the next new session.
 
-A namespace that appears later (an MCP server that connects late, a tool an extension registers later) or goes away is announced with a `codemode-namespaces` message appended to the end of the conversation, never by rewriting the description. The message lists the new lines (`- name: sentence (N tools)`) and the names that are no longer available, and shows as one collapsed line, `codemode: 2 new namespaces`. A server registers its tools one by one, so the message goes out 250 ms after the last change (at most 2 s after the first) and says the final tool count. A server that was listed as `(connecting)` and ends without tools (the connection failed, it needs a sign-in, it was disabled) is announced as `Not available (the connection failed or needs a sign-in): <name>.` (a server that connected but offers no tools is announced as `Connected, no tools: <name>.` instead). After a compaction one message repeats everything announced so far. The message is a user-role message at the tail on every provider, so the cached prefix stays intact on models that fold system messages too. A line left out of the index after a resume is a guess (the first N registered names the text does not show); at worst one line is announced twice or not at all.
+A namespace that appears later (an MCP server that connects late, a tool an extension registers later) or goes away is announced with a `codemode-namespaces` message appended to the end of the conversation, never by rewriting the description. The message lists the new lines (`- name: sentence (N tools)`) and the names that are no longer available, and shows as one collapsed line, `codemode: 2 new namespaces`. A [template](#templates) that appears later is announced in the same message, with `details.templates = { added, removed }` (dotted names) and lines such as `- mcp__tickets: 1 new template (triage_open)`; a removed one is listed as `Templates no longer available: ...`. The templates a committed description counts are also written to the session as a `codemode-templates-counted` entry (names only, never sent to the model), and the lines of announced namespaces record theirs in `details.counted`; after a resume this is how a template deleted in between is announced as removed and how a template of an alias directory (`tickets/` for `mcp__tickets`) is known to be counted already. A branch from before this entry falls back to the counts on the description's lines. A server registers its tools one by one, so the message goes out 250 ms after the last change (at most 2 s after the first) and says the final tool count. A server that was listed as `(connecting)` and ends without tools (the connection failed, it needs a sign-in, it was disabled) is announced as `Not available (the connection failed or needs a sign-in): <name>.` (a server that connected but offers no tools is announced as `Connected, no tools: <name>.` instead). After a compaction one message repeats everything announced so far. The message is a user-role message at the tail on every provider, so the cached prefix stays intact on models that fold system messages too. A line left out of the index after a resume is a guess (the first N registered names the text does not show); at worst one line is announced twice or not at all.
 
 While `codemode` is active, the active `direct` tools are hidden from the model and presented through the description (core tools in full, the rest as lines), so the model calls them through scripts. Tool declarations in the `codemode` description, `describeTool()`, and `describeNamespace()` carry the tools' prompt guidelines, since the system prompt rules only cover declared tools.
 
 Codemode is on or off. There is no mode in between that declares the tools directly and also lets scripts call them: a session that sets both up gives the model two ways to do one thing, and measured on a real model it wrote no scripts and spent more requests and tokens than with codemode alone (`.scratch/xpi-codemode/baseline/README.md`). To have the model call the tools directly, turn codemode off (`defaultTools: ["-codemode"]`, or `--tools -codemode` for one run, see [Enable codemode](cli.md#enable-codemode)). Subagent children started with `subagent.childCodemode: "inherit"`, or by an agent definition with `codemode: false`, have it off. The `codemode.mode` setting (`"on"` or `"only"`) is gone; a leftover `mode` key in a settings file is ignored.
+
+## Templates
+
+A template is a saved script: a JavaScript function in a file that a script calls as `templates.<namespace>.<name>(params)` (or `templates.<name>(params)` for one with no namespace). A model, or you, writes a good script once; later sessions call it instead of writing the calls again. The file format, the places templates are read from, naming, trust and limits are in [Codemode templates](codemode-templates.md).
+
+```js
+return await templates.mcp__tickets.triage({ project: "ENG", limit: 3 });
+```
+
+A model finds templates in three steps, each more detailed than the last:
+
+1. The `codemode` description counts them on the line of their namespace, `- mcp__tickets: ... (14 tools, 2 templates)`.
+2. `await describeNamespace("mcp__tickets")` lists each one after the tools: signature, description, parameters, and where the source is.
+
+   ```
+   Templates (call as templates.mcp__tickets.<name>(params)):
+   - triage({ project: string, limit?: number, since?: string }): string
+     Triage the open issues of a project: group them by label and list the oldest of each group.
+     params.project: Project key, for example "ENG".   params.limit (default 5): Oldest issues to show per label.
+     Source: await templateSource("mcp__tickets.triage")
+   ```
+
+3. `await templateSource("mcp__tickets.triage")` returns the file as written, so the model can copy and adapt it in a script of its own. An unknown name resolves to `No template "x". Templates: ...` with the closest names first.
+
+How a template runs:
+
+- The host compiles a template into the script's own sandbox, which keeps the script's memory limit and deadline. It compiles only the templates the script names: a script without the word `templates` gets none, and one that spells `templates.mcp__tickets.triage` gets that template. A script that indexes `templates` dynamically (`templates[name]`) gets templates up to 256 KiB of source; a template past that throws `templates.X is not loaded` when called, and an unknown name says `templates.X does not exist` with the close matches, as `tools` does.
+- A template calls `tools.*` (and `text`, `console`, `store`, `load`, `models`) like the script around it. It has no extra rights: its tool calls show as nested calls of the `codemode` call, run the `tool_call` hooks, argument validation, [protect](protect.md) and permissions, and count against the script's output limit and `timeout_ms`.
+- A template cannot call another template.
+- An error thrown in a template rejects the call; the top stack frame is named `codemode-template:<namespace>.<name>`.
+- An MCP server that only a template calls is still awaited before the script runs (the words of the compiled templates count when the host decides which servers a script needs). A script that uses only `templateSource`, `loadSkill` or the lookup functions waits for every server.
+- The result's `details.templates` lists the dotted names of the templates compiled for the script (`["mcp__tickets.triage"]`). It means "referenced by the script", not "called". The eval harness counts them.
+
+Template directories are read-only for the model by default, so a model cannot rewrite a template; you save one with `/codemode-template save` ([Slash commands](slash-commands.md)).
+
+### Load a skill
+
+`await loadSkill(name)` resolves to a skill the way `/skill:name` would present it, plus what a script can use from it. A skill's own templates have the namespace `skill__<name>` (see [Skills](skills.md#ship-codemode-templates)).
+
+```
+Skill code-review (~/.pi/agent/skills/code-review)
+Resolve relative paths against that directory.
+
+<the body of SKILL.md, without its frontmatter>
+
+Templates (call as templates.skill__code_review.<name>(params)):
+- check_diff({ base: string }): string
+  ...
+
+Tools this skill uses:
+<the signature of each tool>
+
+Not available in this session: mcp__metrics, Task.
+```
+
+- The tools come from the skill's `allowed-tools` field, mapped to pi's tool names ([Skills](skills.md#allowed-tools)). At most 20 tools are shown, then `... and N more: await describeNamespace("<namespace>")`. If an entry is a namespace, the templates kept for that namespace are listed too. Entries that map to nothing registered are listed after `Not available in this session:`.
+- `{ json: true }` resolves to `{ name, baseDir, body, templates, tools: [{ name, declaration }], missing }`.
+- The body is read when you call the function, so an edit shows without a reload.
+- A skill with `disable-model-invocation: true` is refused (`Skill "x" is for the user to invoke (/skill:x).`); an unknown name lists the skills that can be loaded.
+- When `codemode` is selected and neither `read` nor `bash` is declared to the model, the skills section of the system prompt tells the model to load a skill with `loadSkill`.
 
 ## Store values
 
@@ -277,4 +340,4 @@ for (const block of result.output) {
 
 ## Measuring
 
-`npm run eval:delegation` counts, per run, the requests, the turns spent on `searchTools()`/`describeTool()`/`tool_search`, the failed tool calls and scripts, and the cache hit rate, and runs a suite with 41 MCP tools to find; see [Measuring codemode](subagent.md#measuring-codemode-the-delegation-eval).
+`npm run eval:delegation` counts, per run, the requests, the turns spent on `searchTools()`/`describeTool()`/`tool_search`, the failed tool calls and scripts, and the cache hit rate, and runs a suite with 41 MCP tools to find (`--templates` adds [templates](codemode-templates.md) for them); see [Measuring codemode](subagent.md#measuring-codemode-the-delegation-eval).

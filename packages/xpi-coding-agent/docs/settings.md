@@ -65,6 +65,10 @@ This replaces `bash` with `powershell` and enables `grep`: `["-bash", "+powershe
 
 CLI tool options override this setting for one invocation. `--tools` with only `+name` and `-name` entries changes the resolved `defaultTools` selection instead, for example `pi --tools -codemode`. On `/reload`, these entries apply to the reloaded setting too, so a tool removed with `-name` stays removed. See [Command Line](cli.md#tools).
 
+### Codemode templates
+
+[Codemode templates](codemode-templates.md) have no settings of their own. Pi reads `<agent-dir>/codemode-templates/` (`~/.pi/agent/codemode-templates/` by default) and `.pi/codemode-templates/`; the project directory is read only when the project is [trusted](security.md#understand-project-trust). The `protect.readOnly` default lists `codemode-templates/`, so the model cannot write there ([Protect](#protect)).
+
 ### Edit and write safety
 
 `edit` and `write` over an existing file compare the file on disk with what the session last saw. The session records the content of every text file `read` returns (a paged read with `offset`/`limit` counts as a read of the whole file; an image read records nothing) and of every file `edit` or `write` leaves behind. The call fails, and the file is not touched, when:
@@ -189,7 +193,7 @@ The built-in `subagent` extension reads its settings from a `subagent` block (`m
 `maxConcurrent`, `maxAgentsPerScript`, `childCodemode`, `backgroundScripts`, `fork`, `staggerStart`,
 `shutdownGraceMs`, `panelLingerMs`, `stallMs`, `piCommand`). They are listed with their defaults in
 [Subagents: Config](subagent.md#config). The settings schema describes the block, so editors complete and check it;
-the extension itself validates it at session start and names the wrong key.
+the extension itself validates it at session start and names the wrong key. `subagent.toolMap` also decides how a skill's `allowed-tools` names map to pi tools ([Skills](skills.md#allowed-tools)).
 
 ## Agent teams
 
@@ -241,7 +245,7 @@ trusted.
 | Setting | Type | Default | Description |
 |---|---|---|---|
 | `protect.secret` | string[] | `.env`, `.env.*`, `!.env.example`, `!.env.sample`, `*.pem`, `*.key`, `id_rsa*`, `id_ed25519*`, `!*.pub` | Patterns of paths that can be neither read nor written. Your entries come after the defaults. |
-| `protect.readOnly` | string[] | `.git/`, `node_modules/` | Patterns of paths that can be read but not written. |
+| `protect.readOnly` | string[] | `.git/`, `node_modules/`, `codemode-templates/` | Patterns of paths that can be read but not written. |
 
 ## Web search and fetch
 

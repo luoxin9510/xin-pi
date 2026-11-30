@@ -75,7 +75,7 @@ The Agent Skills specification defines these fields:
 | `license` | License name or bundled license file |
 | `compatibility` | Environment requirements |
 | `metadata` | Additional key-value metadata |
-| `allowed-tools` | Experimental pre-approved tool list |
+| `allowed-tools` | Experimental tool list. Pi reads it for `loadSkill` only, see [allowed-tools](#allowed-tools) |
 | `disable-model-invocation` | Hide the skill from automatic model selection |
 
 Names use lowercase letters, numbers, and hyphens, with no leading, trailing, or consecutive hyphens. They can contain at most 64 characters; descriptions can contain at most 1024.
@@ -83,6 +83,43 @@ Names use lowercase letters, numbers, and hyphens, with no leading, trailing, or
 Pi neither requires nor warns when the declared name differs from the parent directory. Other Agent Skills implementations may enforce that requirement, so matching names remain the portable choice.
 
 Malformed `SKILL.md` files and declared skills without descriptions are not loaded. Name collisions keep the first discovered skill and produce a warning.
+
+<a id="allowed-tools"></a>
+
+## Declare the tools a skill uses
+
+Pi reads `allowed-tools` to tell a codemode script which tools a skill uses. `await loadSkill(name)` in a [codemode](codemode.md#load-a-skill) script returns the skill's instructions with the signatures of those tools, so the model does not have to look them up. The field is written in Claude Code's spelling, a string split on whitespace and commas, or a YAML list:
+
+```yaml
+---
+name: ticket-triage
+description: Triage open tickets and report. Use when asked for a ticket summary.
+allowed-tools: Read Bash(git:*) mcp__tickets__*
+---
+```
+
+- Names map to pi's tools: `Read` to `read`, `Write` to `write`, `Edit` to `edit`, `Bash` to `bash`, `Grep` to `grep`, `Glob` to `find`, `LS` to `ls`, `WebSearch` to `web_search`, `WebFetch` to `web_fetch`. A name that starts with `mcp__` or is already a pi tool name is kept. The `subagent.toolMap` [setting](settings.md#subagents) is merged over the built-in map.
+- An entry can also be a namespace (`mcp__tickets`, all its tools) or a pattern with `*` (`mcp__tickets__*`).
+- A qualifier in parentheses (`Bash(git:*)`) is dropped: pi has no per-command rules, so the whole tool's signature is shown.
+- An entry that maps to nothing registered in the session (`Task`, `TodoWrite`, a server that is not connected) is listed as not available. It is not an error.
+- **The field grants and restricts nothing.** Claude Code treats it as a pre-approval. In pi it only decides which signatures `loadSkill` returns. The tools a script may call, [protect](protect.md), permissions and `--tools` are the same with or without it, and `/skill:name` and reading `SKILL.md` are unaffected.
+
+<a id="ship-codemode-templates"></a>
+
+## Ship codemode templates
+
+A `codemode-templates/` directory next to `SKILL.md` holds [codemode templates](codemode-templates.md) that belong to the skill. Only a skill in its own directory (`<dir>/SKILL.md`) has one: a root-level `foo.md` skill shares its directory with other skills, so a `codemode-templates/` next to it is not read for it.
+
+```text
+ticket-triage/
+├── SKILL.md
+└── codemode-templates/
+    ├── summarize.js            # templates.skill__ticket_triage.summarize
+    └── mcp__tickets/
+        └── triage.js           # attaches to the mcp__tickets server
+```
+
+Files directly in it are in the namespace `skill__<skill name as identifier>`. A subdirectory attaches to the namespace of that name, as in the other template directories. `loadSkill` lists the skill's templates, and the templates kept for each namespace the skill declares. Templates of a skill with `disable-model-invocation: true` are not loaded. Skills of an untrusted project are not loaded, so neither are their templates.
 
 ## Validate and share a skill
 

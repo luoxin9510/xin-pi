@@ -9,8 +9,10 @@
  */
 
 import { toCodemodeIdentifier } from "xpi-codemode/declarations";
-import type { ExtensionAPI, ExtensionFactory } from "../../core/extensions/types.ts";
+import type { ExtensionAPI, ExtensionContext, ExtensionFactory } from "../../core/extensions/types.ts";
 import { CODEMODE_NAMESPACES_MESSAGE_TYPE, createAnnouncer, renderNamespacesEntry } from "./announce.ts";
+import { registerTemplateCommand } from "./template-command.ts";
+import { createTemplateSession } from "./template-session.ts";
 import {
 	createCodemodeToolDefinition,
 	DEFAULT_CODEMODE_CORE_TOOLS,
@@ -63,25 +65,83 @@ export function createCodemodeExtension(options: CodemodeExtensionOptions = {}):
 		let pending: readonly PendingNamespace[] = [];
 		let connected: ReadonlySet<string> = new Set();
 		let checkPending: PendingCheck | undefined;
+		// A directory named `mcp__x` holds templates for a server that has tools (or is still connecting) in this session.
+		const hasNamespace = (identifier: string): boolean =>
+			pending.some((namespace) => toCodemodeIdentifier(namespace.name) === identifier) ||
+			pi.getAllTools().some((tool) => tool.namespace && toCodemodeIdentifier(tool.namespace.name) === identifier);
+		const templateSession = createTemplateSession(pi, hasNamespace);
+		let lastContext: ExtensionContext | undefined;
+		const warn = (ctx: ExtensionContext, diagnostics: readonly string[]): void => {
+			if (diagnostics.length === 0) return;
+			const text = `codemode templates:\n${diagnostics.map((line) => `- ${line}`).join("\n")}`;
+			if (ctx.hasUI) ctx.ui.notify(text, "warning");
+			else process.stderr.write(`${text}\n`);
+		};
+		const scanTemplates = (ctx: ExtensionContext): void => {
+			lastContext = ctx;
+			templateSession.scan(ctx);
+			warn(ctx, templateSession.diagnostics());
+		};
+		// A directory `mcp__x/` is hidden while server x has no tools and is not connecting. It is reported once, and only
+		// for a server that is not configured at all: one that was ever pending, connected or registered tools is not.
+		// Not before the first request: the MCP extension loads after this one, so at `session_start` it has said nothing.
+		const everSeen = new Set<string>();
+		const warnedHidden = new Set<string>();
+		let hiddenCheckArmed = false;
+		const warnHidden = (): void => {
+			for (const namespace of pending) everSeen.add(toCodemodeIdentifier(namespace.name));
+			for (const name of connected) everSeen.add(name);
+			for (const tool of pi.getAllTools())
+				if (tool.namespace) everSeen.add(toCodemodeIdentifier(tool.namespace.name));
+			if (!hiddenCheckArmed || !lastContext) return;
+			const groups = templateSession
+				.hiddenGroups()
+				.filter((group) => !everSeen.has(group.namespace) && !warnedHidden.has(group.namespace));
+			for (const group of groups) warnedHidden.add(group.namespace);
+			warn(
+				lastContext,
+				groups.map(
+					(group) =>
+						`no tools for ${group.namespace} (server not configured); hidden templates: ${group.names.join(", ")}`,
+				),
+			);
+		};
 		pi.on("session_start", (_event, ctx) => {
 			sessionId = ctx.sessionManager.getSessionId();
 			announcer.load(ctx.sessionManager.getBranch());
+			everSeen.clear();
+			warnedHidden.clear();
+			hiddenCheckArmed = false;
+			scanTemplates(ctx);
 		});
+		pi.on("before_agent_start", (_event, ctx) => {
+			lastContext = ctx;
+			hiddenCheckArmed = true;
+			warnHidden();
+		});
+		// A directory an extension registered later: scan again, the next request announces what is new.
+		const stopDirs = pi.onCodemodeTemplateDirsChanged(() => {
+			if (lastContext) templateSession.scan(lastContext);
+		});
+		registerTemplateCommand(pi, { session: templateSession, rescan: scanTemplates });
 		pi.on("session_compact", () => announcer.repeat());
 		pi.on("session_shutdown", () => {
 			// Nothing may call the announcer after it is disposed: end the watch and its waiting timers first.
 			checkPending?.cancel();
 			checkPending = undefined;
 			announcer.dispose();
+			stopDirs();
 		});
 		pi.registerMessageRenderer(CODEMODE_NAMESPACES_MESSAGE_TYPE, renderNamespacesEntry);
 		// Published before the pending list in the same turn, so the check sees it.
 		pi.events.on(CODEMODE_CONNECTED_CHANNEL, (data) => {
 			// The wait check works on codemode identifiers: a name such as `mcp__my.server` must match as `mcp__my_server`.
 			connected = new Set((data as string[]).map(toCodemodeIdentifier));
+			warnHidden();
 		});
 		pi.events.on(CODEMODE_PENDING_CHANNEL, (data) => {
 			pending = data as PendingNamespace[];
+			warnHidden();
 			checkPending?.(pending);
 		});
 		pi.registerTool({
@@ -97,6 +157,13 @@ export function createCodemodeExtension(options: CodemodeExtensionOptions = {}):
 				getCoreTools: () => options.coreTools ?? readCoreTools(pi),
 				getIndexBudget: () => options.indexBudget ?? readIndexBudget(pi),
 				getDescribeBudget: () => options.describeBudget ?? readDescribeBudget(pi),
+				getTemplates: () => templateSession.templates(),
+				getAnnouncedTemplates: () => announcer.templateNames(),
+				getKnownTemplates: () => announcer.knownTemplates(),
+				recordTemplates: (names) => announcer.recordCounted(names),
+				onTemplatesCovered: (names) => announcer.covered(names),
+				onTemplatesChanged: (change) => announcer.notifyTemplates(change),
+				getSkillLoader: () => templateSession.skillLoader(),
 				getPendingNamespaces: () => pending,
 				isConnected: (name) => connected.has(name),
 				watchPending: (check) => {

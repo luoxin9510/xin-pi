@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -198,5 +198,96 @@ describe("protect handler", () => {
 		const { call, notifications } = install({ protect: { secret: "oops" } });
 		expect(call({ path: ".env" })).toMatchObject({ block: true });
 		expect(notifications.filter((text) => text.includes("not an array"))).toHaveLength(1);
+	});
+});
+
+describe("protect and codemode templates", () => {
+	let root: string;
+	let project: string;
+	let home: string;
+
+	beforeEach(() => {
+		root = realpathSync(mkdtempSync(join(tmpdir(), "protect-templates-")));
+		project = join(root, "project");
+		home = join(root, "home");
+		mkdirSync(project);
+		mkdirSync(join(home, ".pi", "agent", "codemode-templates"), { recursive: true });
+	});
+
+	afterEach(() => {
+		rmSync(root, { recursive: true, force: true });
+	});
+
+	function install() {
+		const handlers = new Map<string, (...args: never[]) => unknown>();
+		const commands = new Map<string, { handler: (args: string, ctx: unknown) => Promise<void> }>();
+		const pi = {
+			on: (name: string, handler: (...args: never[]) => unknown) => handlers.set(name, handler),
+			registerCommand: (name: string, options: { handler: (args: string, ctx: unknown) => Promise<void> }) =>
+				commands.set(name, options),
+			getSettings: () => ({}),
+		};
+		protect(pi as never);
+		const ctx = { cwd: project, hasUI: true, ui: { notify: () => {} } };
+		const call = (path: string, effect: "read" | "write") =>
+			(handlers.get("tool_call") as (e: unknown, c: unknown) => unknown)({ effect, input: { path } }, ctx);
+		const command = (args: string) => commands.get("protect")?.handler(args, ctx);
+		return { call, command };
+	}
+
+	const paths = (): Record<string, string> => ({
+		"user directory (absolute, outside the project)": join(home, ".pi", "agent", "codemode-templates", "x.js"),
+		"project .pi directory": ".pi/codemode-templates/x.js",
+		"skill directory": ".pi/skills/foo/codemode-templates/x.js",
+		"another agent directory": join(root, "other-agent", "codemode-templates", "triage.js"),
+	});
+
+	it("is in the default read-only list", () => {
+		expect(SETTINGS_DEFAULTS.protect.readOnly).toContain("codemode-templates/");
+	});
+
+	it("blocks write and edit (the write effect) in every directory form, and allows read", () => {
+		const { call } = install();
+		for (const [label, path] of Object.entries(paths())) {
+			expect(call(path, "write"), label).toMatchObject({ block: true });
+			expect(call(path, "read"), label).toBeUndefined();
+		}
+		expect(call("src/index.ts", "write")).toBeUndefined();
+	});
+
+	it("matches protectLevel in each form", () => {
+		for (const [label, path] of Object.entries(paths())) {
+			expect(protectLevel(DEFAULTS, path, project), label).toBe("readOnly");
+		}
+	});
+
+	it("follows a symlink into a template directory", () => {
+		const real = join(home, ".pi", "agent", "codemode-templates");
+		writeFileSync(join(real, "x.js"), "export default 1\n");
+		symlinkSync(real, join(project, "notes"));
+		symlinkSync(join(real, "x.js"), join(project, "alias.js"));
+		const { call } = install();
+		expect(call("notes/x.js", "write")).toMatchObject({ block: true });
+		expect(call("alias.js", "write")).toMatchObject({ block: true });
+		expect(call("alias.js", "read")).toBeUndefined();
+	});
+
+	it("is lifted by /protect off and restored by /protect on", async () => {
+		const { call, command } = install();
+		const path = join(home, ".pi", "agent", "codemode-templates", "x.js");
+		expect(call(path, "write")).toMatchObject({ block: true });
+		await command("off");
+		expect(call(path, "write")).toBeUndefined();
+		await command("on");
+		expect(call(path, "write")).toMatchObject({ block: true });
+	});
+
+	it("does not see a direct file system write (what the save command does)", () => {
+		const { call } = install();
+		const file = join(home, ".pi", "agent", "codemode-templates", "saved.js");
+		// protect only hears tool_call events; the save command writes with fs and raises none.
+		writeFileSync(file, "export default 1\n");
+		expect(readFileSync(file, "utf8")).toBe("export default 1\n");
+		expect(call(file, "write")).toMatchObject({ block: true });
 	});
 });

@@ -564,6 +564,22 @@ again: the MCP extension never activates `codemode`, it activates `tool_search` 
 a session without it. A transcript recorded under the removed `on` mode has a description without the core marker, so
 it is recomputed once on resume. See `.scratch/xpi-codemode/01-loading.md` and `04-remove-on.md`.
 
+## Core changes: codemode templates
+
+Saved scripts that a codemode script calls as `templates.<namespace>.<name>(params)` (`packages/xpi-coding-agent/docs/codemode-templates.md`).
+Files read from `<agent-dir>/codemode-templates/`, a trusted project's `.pi/codemode-templates/`, a skill's `codemode-templates/`
+and directories an extension registers with `pi.registerCodemodeTemplates(dir)` (`src/core/codemode-template-dirs.ts`,
+`src/core/extensions/types.ts`, `loader.ts`). The host compiles only the templates a script names into the script's own VM
+(`extensions/codemode/template-select.ts`), through the `templates` option of the `xpi-codemode` sandbox (`CodemodeTemplate` in
+`types.ts`, `templatesJson` in `runtime/prelude-source.ts`, `bindTemplate` in `runtime/vm.ts`; the template sources are part of the
+deterministic fingerprint). A template calls the script's own `tools`, so hooks, validation, `protect` and permissions apply.
+Other changes: `core/skills.ts` reads `allowed-tools` (`resolveSkillTools`) and `formatSkillsForPrompt` has a `codemode` hint;
+`core/claude-tool-names.ts` holds the Claude-to-pi tool-name map that the subagent extension used to keep; `codemode-templates` joins
+the project resources in `core/trust-manager.ts`; `protect.readOnly` gains `codemode-templates/` (unanchored, so it also covers the
+user directory outside the project). The codemode extension adds `templateSource`, `loadSkill`, the Templates block of
+`describeNamespace`, `/codemode-template` and `details.templates` on the `codemode-namespaces` message and on the tool result.
+When merging upstream, keep these seams. Tests: `packages/xpi-codemode/test/templates.test.ts`; in coding-agent `test/codemode-templates.test.ts`, `test/codemode-template-command.test.ts`, `test/codemode-template-announce.test.ts`, `test/extensions-codemode-templates.test.ts`.
+
 ## Core changes: extension flag validation
 
 An error thrown by a `session_start` handler is only reported, so an extension could not stop a run whose flag value is
@@ -624,7 +640,7 @@ files, the child's session file), never on model wording, and never start a test
 | `npm run test:subagent:evals -- --runs 3` | `evals/`: 22 cases on haiku, graded on structure | `npm run build`, auth |
 | `npm run test:subagent:stress -- --calls 20 --limit 20` | `stress/`: 20 concurrent children | `npm run build`, auth, about 4 GB of memory |
 | `npm run test:subagent:cache` | `cache/`: what the provider's prompt cache reuses between agent types, a worktree child and a memory edit, siblings at once with `staggerStart` off and on, plus a payload dump | `npm run build`, auth |
-| `npm run eval:delegation -- --suite tools` | `test/delegation/`: the delegation eval; with codemode metrics (requests, lookup turns, tool errors, cache hit rate), `--no-codemode`, `--compare`, and the "find the tool" suite on a fake MCP server; `--selftest` and `--compare` are offline. See `docs/subagent.md`, "Measuring codemode" | `npm run build`, auth (not for `--selftest`, `--compare`) |
+| `npm run eval:delegation -- --suite tools` | `test/delegation/`: the delegation eval; with codemode metrics (requests, lookup turns, tool errors, cache hit rate), `--no-codemode`, `--compare`, and the "find the tool" suite on a fake MCP server (`--templates` adds codemode templates for it); `--selftest` and `--compare` are offline. See `docs/subagent.md`, "Measuring codemode" | `npm run build`, auth (not for `--selftest`, `--compare`) |
 | `npm run test:upstream:real` | `/upstream` on the built xpi in rpc mode, Claude Haiku 5.5 | `npm run build`, auth |
 | `npm run test:web:real` | the web tools on the built xpi in print mode, Claude Haiku 5.5: a search, a fetch, a stored page read in parts, a codemode script that fetches two pages, a loopback URL refused (reads the session file for tool calls) | `npm run build`, auth, network |
 

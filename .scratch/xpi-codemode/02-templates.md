@@ -114,8 +114,11 @@ All four have the same layout and the same file format. Details:
 - **Attaching to an MCP server (decision 10).** A directory named `mcp__<server>` attaches to the namespace of that
   name (`isNamespaceName`: the name, an alias, or the same identifier; so `tickets/` attaches to `mcp__tickets`).
   Nothing is configured. If no registered tool belongs to a namespace named like a directory and the name starts with
-  `mcp__`, the templates are hidden for the session and one diagnostic names them (the server is not configured or not
-  connected: a template for a tool that does not exist would only fail). Any other directory name is a template group
+  `mcp__` and the server is not pending either, the templates are hidden (a template for a tool that does not exist
+  would only fail). Visibility is decided when the templates are used, not at the scan: the MCP extension loads after
+  codemode, so at `session_start` no server has registered anything. A pending server counts its templates on its
+  line, `(connecting, 3 templates)`. One warning names the templates of a server that is not configured at all, after
+  the first request starts. Any other directory name is a template group
   of its own that gets a catalog line (`- git: ... (0 tools, 3 templates)`).
 - **Templates in no group (decision 23).** Files directly in the user or the project template directory are called
   `templates.<name>(...)`. They are counted in one line of the frozen description, as the namespace `my_templates`:
@@ -534,3 +537,70 @@ Review 1 and the owner's answers (Grill 2) applied in full.
 Check the review listed as not done, answered from the code: whether `protect` matching reaches an absolute path outside the
 project: yes (5.4); trust gating of project skills: yes (Sources); message size of remote backends: no limit in the code
 (3.2, Open point 2).
+
+## Changes since the approval (reconciled with main on 2026-11-30)
+
+Facts only; no decision of `decisions.md` changes. The spec was written before PR #174 to #183 were implemented. Read at
+`origin/main` `10f26dfd6`.
+
+- **`on` mode gone (decision 30, #182).** `codemode.mode` and `autoEnableCodemode` do not exist. Every "`on`/`only`"
+  branch is the one case "codemode is on"; a session without codemode has direct tools and no `templates` global.
+  Section 6.3's choice of the `codemode` skills hint is by `codemode` among the selected tools with neither `read` nor `bash`
+  declared (the old `only` rule), as `system-prompt.ts` now does.
+- **Frozen description lines.** A namespace line is `- <name>: <sentence> (<N> tools[, <M> templates])`; a template-only
+  namespace prints `(0 tools, M templates)`; `my_templates` prints `(M templates)` only (no tools count: it is not a tool
+  namespace). Built in `buildIndexEntries` (`tool.ts`), which takes the templates and gives every `CodemodeIndexEntry` a
+  `templates` count. A directory named after an alias of a namespace (`tickets/` for `mcp__tickets`) is counted under that
+  namespace (spec 2, "Attaching"); the call path stays the directory name (`templates.tickets.x`).
+- **`describeNamespace` is text.** (`{ json: true }` still returns objects.) Over `codemode.describeBudget` the tools part
+  is the `- name(a, b?): sentence` list with the `describeTool([...])` hint. The Templates block follows it and is
+  never cut or judged by the budget. For a template-only namespace the head reads `Namespace x (0 tools, M templates)`.
+  `listNamespaces({ json: true })` already had a `templates: 0` placeholder; it carries the real count now.
+- **Announcement.** The message type is `codemode-namespaces` (`announce.ts`), `deliverAs: "steer"`. Templates use a new
+  optional `details.templates = { added: string[], removed: string[] }` (dotted names) with their own lines
+  (`- mcp__tickets: 1 new template (triage_open)`), not `details.added`, so a template never marks a namespace as known.
+  A template whose whole namespace line is announced in the same pass is not announced twice. Spec 9's "removed" is
+  `Templates no longer available: ...`. After a compaction the repeat message includes announced templates. Detection runs in
+  `prepareLoadout` with the namespace detection, so a rescan (the save command, `/reload`, a registered directory) is announced
+  at the next request, not at once.
+- **Resumed sessions.** The recorded text is reused (decision 27); which templates it counted is read back from the
+  `(N templates)` of its lines (the first N by name per namespace), plus what the branch says was announced.
+- **Discovery globals.** `DISCOVERY_GLOBALS` (now exported from `tool.ts`) and the pattern in `test/delegation/metrics.ts`
+  gain `templateSource` and `loadSkill` (the `--selftest` equality check passes). `getScriptReach` adds the body words of the
+  templates the script names.
+- **Sandbox.** `xpi-codemode` has `CodemodeTemplate { path, rawName?, source?, reason? }` and the `templates` option on
+  `execute()` and `start()`, passed as `VmStartData.templates`. The VM evaluates each `source` (a function expression
+  `(tools, console) => template`) with `vm.evalCode` under the file name `codemode-template:<ns>.<name>`, after the prelude
+  and before the script, and the prelude's frozen, guarded `templates` global runs it lazily with the script's own `tools`
+  proxy. `templates` is a reserved global name. No `templates` global exists when the option is absent. The deterministic
+  fingerprint appends `templates <hash>` only when templates are passed, so the existing format is unchanged. A listed
+  template that is not compiled for this script throws a message that says why (not named, or over the 256 KiB cap).
+  The T0 spike was verified instead by tests (see the PR): same VM, memory limit, deadline and abort cover template code.
+- **Not-named templates.** A script that spells `templates.ns.name` compiles exactly that template; `templates[...]` with
+  anything but a string literal compiles every template up to the cap, in the registry's order.
+- **Sources.** `scanTemplateSources` (`template-registry.ts`) walks the directories; `template-session.ts` supplies them:
+  the user directory, the project directory only when `ctx.isProjectTrusted()`, every skill of `pi.getCommands()` (skill
+  commands) without `disable-model-invocation`, and `pi.getCodemodeTemplateDirs()`. `registerCodemodeTemplates` also has two
+  internal companions on `ExtensionAPI`, `getCodemodeTemplateDirs()` and `onCodemodeTemplateDirsChanged()`, for the built-in
+  codemode extension.
+- **`loadSkill`** reads the skill list through the skill commands (the extension API has no other view of skills) and reads
+  `SKILL.md` and its `allowed-tools` at call time; `allowed-tools` is parsed in `core/skills.ts` (`resolveSkillTools`) and
+  with `subagent.toolMap`.
+- **Roost.** `/codemode-template` has a row in `EXTENSION_COMMANDS` (the generated check requires one); it is a `screen`
+  command (the save flow asks in the session).
+- **Evaluation.** Instead of the two eval cases of T11, the tools suite gets a `--templates` switch
+  (`test/delegation/tool-templates.ts`): three templates for the fake server are written to the run's agent directory.
+  Off by default. Real-model runs and the `--compare` table are for the lead (T13, T14).
+
+## Open points added by the implementation
+
+4. **Alias attachment counts, calls do not.** `tickets/` counts under `mcp__tickets` on the line and in `describeNamespace`,
+   but the call path is the directory's name. The registry's `mcp__` hiding rule uses the directory name as written, so a
+   `tickets/` directory is never hidden. Conservative; one rule would need the alias list in the scan.
+5. **Announcement at the next request, not at once** (see above). An immediate send from the save command would need the
+   announcer in the command; the next request is early enough for the cache, which only sees the appended message.
+6. **`details.templates` and the lookup patterns** are not read by the eval harness yet (T11).
+7. **A subagent child has no dedicated test.** It loads the same built-in extension and so runs the same scan; trust is the
+   parent's (`--approve`). T10 is left open for a test with a child spawn helper.
+8. **The skills hint** with `codemode` selected and neither `read` nor `bash` declared now lists skills (before, nothing was
+   listed); read from spec 6.3.

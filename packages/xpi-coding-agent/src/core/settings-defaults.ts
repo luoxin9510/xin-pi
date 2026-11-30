@@ -40,7 +40,7 @@ export const SETTINGS_DEFAULTS = {
 	// front of the user's and the project's lists.
 	protect: {
 		secret: [".env", ".env.*", "!.env.example", "!.env.sample", "*.pem", "*.key", "id_rsa*", "id_ed25519*", "!*.pub"],
-		readOnly: [".git/", "node_modules/"],
+		readOnly: [".git/", "node_modules/", "codemode-templates/"],
 	},
 	hideThinkingBlock: false,
 	staleEditGuard: true,
