@@ -547,6 +547,129 @@ return "ok";`;
 		expect(getMessageText(getToolResult(harness, "codemode"))).toContain("pending/global/after-purge");
 	}, 90000);
 
+	it("lists a save made with no model check in /memory and /memory review, and removes it on request", async () => {
+		const notices: string[] = [];
+		const agentDir = temp("memory-agent-");
+		const { harness, record } = await setup({
+			agentDir,
+			notices,
+			select: () => "remove",
+			sessionManager: SessionManager.create(temp(), join(agentDir, "sessions")),
+		});
+		harness.setResponses([script(SAVE()), fauxAssistantMessage("saved"), record]);
+		await harness.session.prompt(SAY);
+		const store = join(agentDir, "memory");
+		expect(execFileSync("git", ["log", "-1", "--format=%B"], { cwd: store, encoding: "utf8" })).toMatch(
+			/Stages: .*no model check/,
+		);
+		await harness.session.prompt("/memory");
+		expect(notices.join("\n")).toContain("no model check 1");
+		await harness.session.prompt("/memory review");
+		expect(existsSync(join(store, "global", "no-real-test-commands.md"))).toBe(false);
+		notices.length = 0;
+		await harness.session.prompt("/memory");
+		expect(notices.join("\n")).toContain("no model check 0");
+	}, 60000);
+
+	it("promotes a memory into an instruction file, removes it from the store and keeps the owner's words in the history", async () => {
+		const notices: string[] = [];
+		const agentDir = temp("memory-agent-");
+		const { harness, record } = await setup({
+			agentDir,
+			notices,
+			select: (_title, options) => options[0],
+			editor: (_title, prefill) => prefill,
+			sessionManager: SessionManager.create(temp(), join(agentDir, "sessions")),
+		});
+		harness.setResponses([script(SAVE()), fauxAssistantMessage("saved"), record]);
+		await harness.session.prompt(SAY);
+		await harness.session.prompt("/memory promote no-real-test-commands");
+		const rules = readFileSync(join(agentDir, "AGENTS.md"), "utf8");
+		expect(rules).toContain("## Rules from memory");
+		expect(rules).toContain("- tests never run the real test command");
+		expect(rules).toContain("How to apply: in every test.");
+		const store = join(agentDir, "memory");
+		expect(existsSync(join(store, "global", "no-real-test-commands.md"))).toBe(false);
+		const message = execFileSync("git", ["log", "-1", "--format=%B"], { cwd: store, encoding: "utf8" });
+		expect(message).toContain("promote global/no-real-test-commands:");
+		expect(message).toContain(`Promoted-To: ${join(agentDir, "AGENTS.md")}`);
+		expect(message).toContain(`Evidence: "${QUOTE}"`);
+		expect(
+			memoryEntries(harness, "memory-changes")
+				.map((e) => (e.type === "custom_message" ? String(e.content) : ""))
+				.join("\n"),
+		).toContain("promoted to AGENTS.md");
+		// the rule is now in the file: promoting the same text again only offers to remove, and there is nothing left to remove
+		await harness.session.prompt("/memory promote no-real-test-commands");
+		expect(notices.at(-1)).toContain("does not exist");
+	}, 60000);
+
+	it("runs the duplicate check as a side call with its own session id and no cache, leaving the main requests' prefix untouched", async () => {
+		const run = async (dedup: boolean) => {
+			const { harness, seen, record } = await setup({
+				// "inherit": the session's own (faux) model answers the side call; the default "haiku" would need a provider.
+				settings: { memory: { dedup: { enabled: dedup, model: "inherit" } } },
+				sessionManager: SessionManager.create(temp(), temp()),
+			});
+			const side: Array<{ sessionId?: string; cacheRetention?: string; roles: string[]; text: string }> = [];
+			const answer = (context: TranscriptContext, options?: { sessionId?: string; cacheRetention?: string }) => {
+				side.push({
+					...(options ?? {}),
+					roles: context.messages.map((m) => m.role),
+					text: JSON.stringify(context.messages),
+				});
+				return fauxAssistantMessage(JSON.stringify({ verdict: "none", quote: "supports" }));
+			};
+			const withRecord = (message: AssistantMessage) => (context: TranscriptContext) => {
+				record(context);
+				return message;
+			};
+			harness.setResponses([
+				record,
+				withRecord(script(SAVE())),
+				...(dedup ? [answer] : []),
+				withRecord(fauxAssistantMessage("saved")),
+			]);
+			await harness.session.prompt("hello");
+			await harness.session.prompt(SAY);
+			return { harness, seen, side };
+		};
+		const on = await run(true);
+		const off = await run(false);
+		// one side call, its own session id, no caching, and none of the main conversation in it
+		expect(on.side).toHaveLength(1);
+		expect(off.side).toHaveLength(0);
+		const call = on.side[0] as { sessionId?: string; cacheRetention?: string; roles: string[]; text: string };
+		expect(call.cacheRetention).toBe("none");
+		expect(call.sessionId).toBeTruthy();
+		expect(call.sessionId).not.toBe(on.harness.sessionManager.getSessionId());
+		expect(call.roles).toEqual(["system", "user"]);
+		expect(call.text).not.toContain("hello");
+		// a told save calls even with an empty store, and the cost is journalled as ext:memory
+		const usage = on.harness.sessionManager.getEntries().flatMap((e) => (e.type === "usage" ? [e] : []));
+		expect(usage.filter((e) => e.kind === "ext:memory")).toHaveLength(1);
+		// the main requests: system prompt and declarations never change, each request extends the one before it
+		// byte for byte, and nothing the side call said or was asked reaches them
+		expect(on.seen).toHaveLength(3);
+		const [one, two, three] = on.seen as [Seen, Seen, Seen];
+		for (const request of [two, three]) {
+			expect(request.system).toBe(one.system);
+			expect(request.tools).toEqual(one.tools);
+		}
+		expect(two.messages.slice(0, one.messages.length)).toEqual(one.messages);
+		expect(three.messages.slice(0, two.messages.length + 1)).toEqual([
+			...two.messages,
+			three.messages[two.messages.length],
+		]);
+		for (const request of on.seen) {
+			expect(request.messages.join("\n")).not.toContain("EXISTING memories");
+			expect(request.messages.join("\n")).not.toContain("does_not_support");
+		}
+		// the results differ only by the note the check leaves
+		expect(getMessageText(getToolResult(on.harness, "codemode"))).not.toContain("no model check");
+		expect(getMessageText(getToolResult(off.harness, "codemode"))).toContain("no model check: disabled");
+	}, 60000);
+
 	it("offers /memory adopt for an older layer of the same repository name and moves it", async () => {
 		const statuses: Array<string | undefined> = [];
 		const notices: string[] = [];
