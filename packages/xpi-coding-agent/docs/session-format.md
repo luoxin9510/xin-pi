@@ -195,6 +195,16 @@ Fields:
 
 The built-in `codemode` extension appends a `codemode-namespaces` message when a namespace appears or goes away after its description was committed (`details: { added: { name, line }[], removed: string[], templates?: { added: string[], removed: string[] } }`; `content` lists the new lines). `details.templates` is present when a [codemode template](codemode-templates.md) appeared or went away; it holds dotted names (`mcp__tickets.triage`, or `triage` for a template with no namespace), and `content` has lines such as `- mcp__tickets: 1 new template (triage_open)`. The `codemode` tool result's `details.templates` is a different field: the names of the templates compiled for that script. The description itself is not stored anywhere else: the leading system message and later `toolsAdded` declarations of the `codemode` tool hold the text, and a resumed or forked session reuses the last one (see [Codemode](codemode.md#the-description-is-frozen)).
 
+The built-in `memory` extension (see [Long-term memory](memory.md)) writes these custom entries and messages:
+
+- `memory-index` (custom message): the frozen index of the memories, sent once at the first request; `details` is `{ counts, tokens, built, layers, reissued? }`. A resume, fork or `/reload` reuses it; a compaction may append a copy with `reissued: true` (the same bytes).
+- `memory-changes` (custom message): changes the model did not make (`/memory edit`, `undo`, `review`), `details.lines`; after a compaction one consolidated copy.
+- `memory-write` (custom entry): `{ op, layer, name, commit, origin, by }` for each write, read by `/memory undo`.
+- `memory-said` (custom entry): `{ text, source, at, spans }`, the text you typed at each input (never an extension's message) with its pasted spans; it is the only text a `told` quote is matched against. It stores your typed text twice in the session file (as the user message and as this entry).
+- `memory-taint` (custom entry): `{ source, at }`, the first outside-content call of the branch (a web tool, any MCP tool, an open-world tool).
+
+`/memory purge` removes a memory from the store and its history but cannot edit session files: the text of a purged memory remains in the session files that saved or read it (`memory__save` call and result, `memory-write`, `memory-said`, `memory-index`), and the command lists them.
+
 ### Run markers and interrupted runs
 
 Each model run writes two hidden custom entries with `customType` `xpi.run`, which do not reach the model: one when the run starts and one when it ends.

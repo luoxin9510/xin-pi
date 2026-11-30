@@ -1076,6 +1076,10 @@ baseline. Two overlaps are accepted: a subagent that is not isolated changes the
 after its `Agent` turn and may report errors the subagent already saw; and an isolated worktree without `node_modules`
 makes a command fail with output that cannot be parsed, which is in its baseline and is reported only if it changes.
 
+## Memory in subagents
+
+A subagent or workflow child process (`XPI_SUBAGENT_DEPTH` set) loads no memory extension: it neither sees nor writes the main [long-term memory](memory.md). A `fork` starts from a copy of the parent's session, so it inherits the parent's `memory-index` message (read-only) and a call of `tools.memory__save` in it fails with a not-found error. The store itself stays protected in children (see below). The agent file's own `memory:` field is unchanged.
+
 ## Protect in subagents
 
 The [protect](protect.md) extension loads in subagents, workflow agents and roost sessions, with the same settings

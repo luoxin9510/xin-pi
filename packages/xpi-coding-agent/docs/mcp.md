@@ -283,6 +283,10 @@ Every MCP call passes through Pi's tool pipeline. Extension `tool_call` and `too
 
 `pi.getAllTools()` reports the annotations declared by each server: `readOnlyHint`, `destructiveHint`, `idempotentHint`, and `openWorldHint`. Permission extensions can use these hints to decide which calls require confirmation (see [Tool exposure](extensions.md#tool-exposure)). Resource tools are marked read-only.
 
+## Memory
+
+For the built-in [long-term memory](memory.md), a call of any MCP tool (every server counts; there is no `trusted` mark) marks the session as having taken in outside content: from then on its `observed` memories wait in `pending/` for your review instead of being saved. Memories you told it, with a quote of your words, are unaffected.
+
 ## Extensions and SDK
 
 ### Add servers from extensions

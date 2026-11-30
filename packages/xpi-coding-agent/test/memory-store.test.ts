@@ -21,6 +21,7 @@ import { acceptPending, listPending, rejectPending } from "../src/extensions/mem
 import { readMemorySettings } from "../src/extensions/memory/settings.ts";
 import { reconcileForCommand, startCheck } from "../src/extensions/memory/startcheck.ts";
 import { GUARD_TEXT, GuardError, MemoryStore } from "../src/extensions/memory/store.ts";
+import { taintedBy, taintSource } from "../src/extensions/memory/taint.ts";
 import {
 	buildMemoryStore,
 	daysAgo,
@@ -745,5 +746,34 @@ describe("the eval's memory arm fixtures (ticket S15)", () => {
 			"g-one",
 			"no-real-test-commands",
 		]);
+	});
+});
+
+describe("taint", () => {
+	it("counts web tools, any MCP tool and open-world tools, and nothing else", () => {
+		for (const name of ["web_search", "web_fetch", "web_read", "web_check", "mcp__docs__search", "mcp__x"])
+			expect(taintSource(name, false)).toBe(name);
+		expect(taintSource("custom_fetch", true)).toBe("open-world:custom_fetch");
+		for (const name of ["bash", "read", "codemode", "memory__save", "write"])
+			expect(taintSource(name, false)).toBeUndefined();
+	});
+	it("is derived from the branch, so a branch before the entry is clean", () => {
+		const entry = (id: string, extra: Record<string, unknown>): SessionEntry =>
+			({ id, parentId: null, timestamp: "t", ...extra }) as unknown as SessionEntry;
+		const before = [entry("a", { type: "message", message: { role: "user", content: "x" } })];
+		const taint = entry("b", { type: "custom", customType: "memory-taint", data: { source: "mcp__x__y" } });
+		expect(taintedBy(before)).toBeUndefined();
+		expect(taintedBy([...before, taint])).toBe("mcp__x__y");
+	});
+});
+
+describe("pending items", () => {
+	it("are marked old after 90 days", async () => {
+		const { env, store } = setup({ taint: "web_fetch" });
+		await saveMemory(env, observed);
+		const file = join(store.root, "pending", "projects", KEY, `${observed.name}.md`);
+		writeFileSync(file, readFileSync(file, "utf8").replace(/pending_since: .*/, "pending_since: 2020-01-01"));
+		expect(listPending(env)[0]?.old).toBe(true);
+		expect(listPending({ ...env, now: new Date("2020-01-10T00:00:00") })[0]?.old).toBe(false);
 	});
 });

@@ -220,10 +220,12 @@ subagent or workflow child process and when the memory extension is off or not l
 off lifts it. The file tools read the live store (`read`, `grep`, `find`, `ls` of the memories pass); `bash` may read it too,
 and `git -C <store> commit` is a write.
 
+The block texts are the store's own: a write into the store says `` `<path>` is the memory store (read-only): use the `memory` functions (`tools.memory__save`, `tools.memory__remove`) or ask the user to run `/memory edit` ``, and a read or write of `pending/` or `archive/` says the path holds memory waiting for the owner's review (or archived). `/protect` lists `memory store (no write, no bash write, git writes included)` and `memory inbox and archive (secret: no read, no write)`. `protect.bash: false` and `protect.bashExempt` do not lift them. A commit made through a form protect does not read (an alias, `GIT_DIR` set inside a script, `env -S`, `sh x.sh`) can still move the store's `HEAD`; the [HEAD record and the write guard](memory.md#the-store-and-git) of the memory extension catch it at the next start and refuse every later write until you answer the question.
+
 Not covered: a path argument that is a directory *above* a protected one is not blocked, because only the paths a command
 names are tested, so `grep -r KEY ~/.pi/agent` and `ls ~/.pi/agent/memory` can list or match inside `pending/`, and a write
 to an ancestor directory (`rm -rf ~/.pi/agent`) does not hit the store, because the command names no path inside it. A `git` read subcommand into the store (`git -C <store> show`, `log -p`, `grep`) can show the content of
-files in `pending/`; that gap is closed in the second step of the memory work.
+files in `pending/`; that gap stays open (the read subcommands are allowed, and protect does not read command output).
 
 ## How a path is matched
 

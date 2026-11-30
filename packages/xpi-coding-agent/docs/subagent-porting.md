@@ -153,6 +153,10 @@ object, and a resume of it throws naming the path instead of recreating it. Only
 exchange itself is recreated on resume. A foreground call aborted while its worktree was kept throws an error whose
 message ends with the kept path and branch.
 
+### Main memory (`builtin:memory`)
+
+A child returns early from `builtin:memory` (`XPI_SUBAGENT_DEPTH`), so it registers no tools, injects no message and adds no command; a fork finds the parent's `memory-index` message in its copied transcript and cannot write. `protect` still guards the store in the child because protect derives the store directories from the agent directory itself.
+
 ### Agent memory (`memory` in the agent file, `src/extensions/subagent/resolve.ts`)
 
 No pi contract; the host needs Read, Write and Edit tools (mapped through `toolMap`) and the same two `rev-parse`
