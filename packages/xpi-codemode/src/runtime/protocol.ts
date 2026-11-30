@@ -40,6 +40,8 @@ export interface VmStartData {
 		signature?: string;
 	}[];
 	globals: { name: string; spread: boolean }[];
+	/** The `templates` global; absent when the script has none. */
+	templates?: { path: readonly string[]; rawName?: string; source?: string; reason?: string }[];
 	memoryLimitBytes: number | undefined;
 	/** Snapshot for `load()`: key to JSON text. */
 	store: Record<string, string>;

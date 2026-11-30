@@ -16,7 +16,12 @@
  * JSON text passed in as `storeJson`, and the keys the script wrote are reported
  * with a successful "done".
  *
- * Evaluates to a function `(bridge, toolsJson, globalsJson, storeJson) => { settle, run, stalled }`.
+ * Evaluates to a function `(bridge, toolsJson, globalsJson, storeJson, templatesJson) => { settle, run, stalled, bindTemplate }`.
+ * `templatesJson` (optional) lists `{ path, rawName?, source?, reason? }`: a frozen `templates` global holds `templates.<name>` or
+ * `templates.<namespace>.<name>` as async functions. The host evaluates each `source` (a function expression
+ * `(tools, console) => template`) in this VM and hands it over with `bindTemplate(index, fn, error)`; the first call of a template
+ * runs it with the script's own `tools` and `console`, so a template has no other rights than the script. A listed template
+ * without a `source` throws its `reason` when called.
  * `settle(id, ok, payload, propertiesJson, exitAfter)` settles call `id` (with `exitAfter` it ends the script like `exit()`); a rejection's `Error` gets the own properties of the
  * `propertiesJson` object, except `name`, `message`, and `stack`.
  * `toolsJson` lists `{ name, jsName, description, unlisted?, namespace?, signature? }`: `tools[jsName]` and `tools[name]` call the
@@ -45,7 +50,7 @@ export const MAX_OUTPUT_ITEMS = 100_000;
 const IMAGE_HELPER_EXPECTS =
 	'image expects a non-empty image URL string, an object with image_url, or an image block { type: "image", data, mimeType }';
 
-export const PRELUDE_SOURCE: string = `(function (bridge, toolsJson, globalsJson, storeJson) {
+export const PRELUDE_SOURCE: string = `(function (bridge, toolsJson, globalsJson, storeJson, templatesJson) {
 	"use strict";
 
 	// Freeze every object reachable from the built-in globals, plus the intrinsics that are only
@@ -511,6 +516,47 @@ export const PRELUDE_SOURCE: string = `(function (bridge, toolsJson, globalsJson
 	Object.defineProperty(globalThis, "image", { value: image, enumerable: true });
 	Object.defineProperty(globalThis, "exit", { value: exit, enumerable: true });
 
+	// Templates: a frozen \`templates\` global, like \`tools\`, with the same guard for a name that does not exist.
+	const templateEntries = [];
+	if (templatesJson !== undefined) {
+		const top = Object.create(null);
+		const spaces = new Map();
+		const topNames = [];
+		for (const entry of parse(templatesJson)) {
+			const index = templateEntries.length;
+			const state = { wrapper: undefined, error: undefined, reason: entry.reason, fn: undefined };
+			templateEntries.push(state);
+			const label = entry.path.join(".");
+			const member = async (params) => {
+				if (state.error !== undefined) throw new ErrorCtor("templates." + label + " is broken: " + state.error);
+				if (state.wrapper === undefined) {
+					throw new ErrorCtor("templates." + label + " is not loaded: " + (state.reason ?? "no source"));
+				}
+				if (state.fn === undefined) state.fn = state.wrapper(toolsProxy, console);
+				return state.fn(params);
+			};
+			const names = entry.rawName !== undefined && entry.rawName !== entry.path[entry.path.length - 1] ? [entry.path[entry.path.length - 1], entry.rawName] : [entry.path[entry.path.length - 1]];
+			let target = top;
+			if (entry.path.length === 2) {
+				if (!spaces.has(entry.path[0])) spaces.set(entry.path[0], Object.create(null));
+				target = spaces.get(entry.path[0]);
+			}
+			for (const name of names) if (!(name in target)) target[name] = member;
+			if (entry.path.length === 1) topNames.push(entry.path[0]);
+		}
+		const spaceNames = [];
+		for (const [space, members] of spaces) {
+			Object.freeze(members);
+			top[space] = guard(members, "templates." + space, Object.keys(members), "Look the templates of " + space + ' up with: await describeNamespace("' + space + '").');
+			spaceNames.push(space);
+		}
+		Object.freeze(top);
+		Object.defineProperty(globalThis, "templates", {
+			value: guard(top, "templates", [...topNames, ...spaceNames], 'await listNamespaces() and await describeNamespace("<name>") list the templates.'),
+			enumerable: true,
+		});
+	}
+
 	return {
 		settle(id, ok, payload, propertiesJson, exitAfter) {
 			const entry = pending.get(id);
@@ -573,6 +619,12 @@ export const PRELUDE_SOURCE: string = `(function (bridge, toolsJson, globalsJson
 					done(false, describeError(error));
 				},
 			);
+		},
+		bindTemplate(index, wrapper, error) {
+			const state = templateEntries[index];
+			if (!state) return;
+			if (typeof wrapper === "function") state.wrapper = wrapper;
+			else state.error = String(error);
 		},
 		stalled() {
 			if (finished || pending.size > 0) return false;

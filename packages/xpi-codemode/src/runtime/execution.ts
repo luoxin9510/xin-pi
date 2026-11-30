@@ -37,6 +37,7 @@ import type {
 	CodemodeRunOptions,
 	CodemodeSandboxBaseOptions,
 	CodemodeStoreWrites,
+	CodemodeTemplate,
 	CodemodeTool,
 } from "../types.ts";
 import {
@@ -59,6 +60,7 @@ const RESERVED_GLOBALS: ReadonlySet<string> = new Set([
 	"globalThis",
 	"store",
 	"load",
+	"templates",
 ]);
 
 /** Callbacks a launcher uses to report what its VM does. */
@@ -188,6 +190,7 @@ interface ExecutionOptions {
 	code: string;
 	tools: readonly CodemodeDeclaredTool[];
 	globals: readonly CodemodeDeclaredGlobal[];
+	templates?: readonly CodemodeTemplate[];
 	/** Run the script's calls; unused when `control` is set. */
 	executors: { tools: ReadonlyMap<string, CodemodeTool>; globals: ReadonlyMap<string, CodemodeTool> };
 	timeoutMs: number;
@@ -256,6 +259,7 @@ class Execution {
 				...(tool.signature === undefined ? {} : { signature: tool.signature }),
 			})),
 			globals: options.globals.map((global) => ({ name: global.name, spread: global.spread === true })),
+			...(options.templates ? { templates: options.templates.map((template) => ({ ...template })) } : {}),
 			memoryLimitBytes: options.memoryLimitBytes,
 			store: options.store,
 			...(options.deterministic ? { deterministic: options.deterministic } : {}),
@@ -541,6 +545,7 @@ export class CodemodeSandboxBase {
 			code,
 			tools: [...tools.values()],
 			globals: [...this.globalsByName.values()],
+			...(options.templates ? { templates: options.templates } : {}),
 			executors: { tools, globals: this.globalsByName },
 			timeoutMs: options.timeoutMs ?? this.timeoutMs,
 			signal: options.signal,
@@ -582,6 +587,7 @@ export class CodemodeSandboxBase {
 			code,
 			tools,
 			globals,
+			...(options.templates ? { templates: options.templates } : {}),
 			executors: { tools: new Map(), globals: new Map() },
 			timeoutMs: options.timeoutMs ?? Number.POSITIVE_INFINITY,
 			signal: options.signal,

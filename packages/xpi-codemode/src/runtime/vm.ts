@@ -306,18 +306,37 @@ export async function startVm(options: StartVmOptions): Promise<VmSession> {
 					vm.newString(JSON.stringify(data.tools)),
 					vm.newString(JSON.stringify(data.globals)),
 					vm.newString(JSON.stringify(data.store)),
+					data.templates === undefined ? vm.undefined : vm.newString(JSON.stringify(data.templates)),
 				),
 			),
 		);
 		settle = api.getProp("settle");
 		const run = api.getProp("run");
 		stalled = api.getProp("stalled");
+		// The host evaluates each template the way it evaluates the script, in this VM and under its limits. A template
+		// that does not compile is reported when it is called, not here.
+		const templates = data.templates ?? [];
+		if (templates.some((template) => template.source !== undefined)) {
+			const bind = api.getProp("bindTemplate");
+			for (const [index, template] of templates.entries()) {
+				if (template.source === undefined) continue;
+				try {
+					const wrapper = vm.evalCode(template.source, `codemode-template:${template.path.join(".")}`);
+					vm.callFunction(bind, api, vm.newNumber(index), wrapper).dispose();
+					wrapper.dispose();
+				} catch (error) {
+					if (!(error instanceof JSException)) throw error;
+					vm.callFunction(bind, api, vm.newNumber(index), vm.undefined, vm.newString(error.message)).dispose();
+				}
+			}
+			bind.dispose();
+		}
 		if (clock) {
 			const versions = vm.versions;
 			const budget = options.interruptBudget ?? "none";
 			post({
 				type: "started",
-				fingerprint: `quickjs-wasi ${versions["quickjs-wasi"]}, quickjs ${versions.quickjs}, prelude ${PRELUDE_HASH}, deterministic ${DETERMINISTIC_VERSION}, stack ${maxStackSize}, heap ${data.memoryLimitBytes ?? "none"}, budget ${budget}`,
+				fingerprint: `quickjs-wasi ${versions["quickjs-wasi"]}, quickjs ${versions.quickjs}, prelude ${PRELUDE_HASH}, deterministic ${DETERMINISTIC_VERSION}, stack ${maxStackSize}, heap ${data.memoryLimitBytes ?? "none"}, budget ${budget}${data.templates === undefined ? "" : `, templates ${fnv1a(JSON.stringify(data.templates))}`}`,
 			});
 		}
 
