@@ -8,13 +8,14 @@ import type { ToolLoadout, ToolNamespace } from "../src/core/extensions/types.ts
 import { createAnnouncer, renderNamespacesMessage } from "../src/extensions/codemode/announce.ts";
 import {
 	buildIndexEntries,
+	CODEMODE_CORE_MARKER,
 	CODEMODE_INDEX_MARKER,
 	type CodemodeToolOptions,
 	createCodemodeToolDefinition,
+	isIndexedDescription,
 	type NamespaceChange,
 	type PendingCheck,
 	type PendingNamespace,
-	parseDescriptionNames,
 	renderToolListLine,
 } from "../src/extensions/codemode/tool.ts";
 
@@ -120,7 +121,7 @@ describe("frozen codemode description", () => {
 
 	it("keeps a committed text when the settings change", () => {
 		let core: readonly string[] = ["read"];
-		const { prepare } = setup({ getCoreTools: () => core, getMode: () => "only" });
+		const { prepare } = setup({ getCoreTools: () => core });
 		const committed = prepare({ tools: [read, grep], beforeRequest: true });
 		core = ["grep"];
 		expect(prepare({ tools: [read, grep] }).text).toBe(committed.text);
@@ -161,27 +162,24 @@ describe("frozen codemode description", () => {
 		expect(result.text).toContain(CODEMODE_INDEX_MARKER);
 	});
 
-	it("takes the mode of a recorded text for hidden declarations", () => {
-		const onText = setup({ getMode: () => "on" }).prepare({ tools: [read], beforeRequest: true }).text;
-		// The live setting says only; the recorded text was written in on mode.
-		const resumed = setup({ getMode: () => "only" }).prepare({
+	it("recomputes a text recorded under the removed on mode once, and hides declarations again", () => {
+		// The on mode had the index lead-in but no core block.
+		const onText = `Run JavaScript.\n\n${CODEMODE_INDEX_MARKER} name, what it is for, how many tools.\n- grep: Search file contents`;
+		expect(isIndexedDescription(onText)).toBe(false);
+		const resumed = setup().prepare({
 			tools: [read],
 			direct: ["read"],
 			declared: ["read"],
 			recorded: new Map([["codemode", onText]]),
 			beforeRequest: true,
 		});
-		expect(resumed.hidden).toEqual([]);
-		const onlyText = setup({ getMode: () => "only" }).prepare({ tools: [read], beforeRequest: true }).text;
-		expect(parseDescriptionNames(onlyText).mode).toBe("only");
-		const hiddenResult = setup({ getMode: () => "on" }).prepare({
-			tools: [read],
-			direct: ["read"],
-			declared: ["read"],
-			recorded: new Map([["codemode", onlyText]]),
-			beforeRequest: true,
-		});
-		expect(hiddenResult.hidden).toEqual(["read"]);
+		expect(isIndexedDescription(resumed.text)).toBe(true);
+		expect(resumed.text).toContain(CODEMODE_CORE_MARKER);
+		expect(resumed.hidden).toEqual(["read"]);
+		// The new text is committed: a later call keeps it, whatever the registry holds.
+		const later = setup();
+		const committed = later.prepare({ tools: [read], beforeRequest: true });
+		expect(later.prepare({ tools: [read, grep] }).text).toBe(committed.text);
 	});
 });
 
@@ -293,34 +291,18 @@ describe("index entries", () => {
 	});
 });
 
-describe("on mode notes", () => {
-	it("keeps the format markers when every tool is declared natively and the index has no line", () => {
-		const { prepare } = setup({ getMode: () => "on" });
+describe("committed format markers", () => {
+	it("keeps the format markers when the index has no line", () => {
+		const { prepare } = setup();
 		const text = prepare({ tools: [read], direct: ["read"], declared: ["read"], beforeRequest: true }).text;
-		// Without the marker a resume would take the text for an old one and recompute it.
-		expect(text).toContain(CODEMODE_INDEX_MARKER);
+		// Without the markers a resume would take the text for an old one and recompute it.
+		expect(isIndexedDescription(text)).toBe(true);
 		expect(text).toContain("(none)");
-		expect(parseDescriptionNames(text).mode).toBe("on");
 	});
 
-	it("freezes the note only of declared tools a script can call", () => {
-		const modelOnly = tool("Agent", "Start an agent.");
-		const { prepare } = setup({ getMode: () => "on" });
-		const committed = prepare({
-			tools: [read, modelOnly],
-			callable: [read],
-			declared: ["read", "Agent"],
-			beforeRequest: true,
-		});
-		expect(committed.descriptions.read).toContain("Codemode: `tools.read(args)`");
-		// A tool that is declared but not callable keeps whatever description the core gives it.
-		expect(committed.descriptions.Agent).toBeUndefined();
-		const later = prepare({ tools: [read, modelOnly], callable: [read], declared: ["read", "Agent"] });
-		expect(later.descriptions.Agent).toBeUndefined();
-		expect(later.descriptions.read).toBe(committed.descriptions.read);
-		// A tool that stopped being callable loses the note.
-		const stopped = prepare({ tools: [read, modelOnly], callable: [modelOnly], declared: ["read", "Agent"] });
-		expect(stopped.descriptions.read).toBeUndefined();
+	it("keeps them when nothing is callable", () => {
+		const text = setup().prepare({ tools: [], beforeRequest: true }).text;
+		expect(isIndexedDescription(text)).toBe(true);
 	});
 });
 
@@ -463,7 +445,7 @@ describe("late registration", () => {
 				appendEntry: () => {},
 				sendMessage: (message: unknown) => sent.push(message),
 			};
-			createCodemodeExtension({ mode: "on" })(pi);
+			createCodemodeExtension()(pi);
 			const emit = (name: string, data: unknown) => {
 				for (const handler of events.get(name) ?? []) handler(data);
 			};

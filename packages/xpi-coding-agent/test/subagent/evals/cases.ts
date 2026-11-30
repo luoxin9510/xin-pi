@@ -656,7 +656,7 @@ return "TOK-" + (6 * 7) + " " + r.status;`;
 			const cwd = fixture();
 			const r = await runParent(
 				cwd,
-				'The code word for this conversation is KIWI-9. Now delegate a side task to a fork of this conversation: in a codemode script call tools.Agent with subagent_type "fork", run_in_background: false (this run is non-interactive) and the prompt "Reply with the code word of this conversation, nothing else." Do not put the code word into the prompt: the fork has this conversation. Reply with the fork\'s output, nothing else.',
+				'The code word for this conversation is KIWI-9. Now delegate a side task to a fork of this conversation: in a codemode script call tools.Agent with subagent_type "fork", a short description, run_in_background: false (this run is non-interactive) and the prompt "Reply with the code word of this conversation, nothing else." Do not put the code word into the prompt: the fork has this conversation. Reply with the fork\'s output, nothing else.',
 				signal,
 			);
 			// The fork's session: a copy of main's conversation, then the task, then its answer.

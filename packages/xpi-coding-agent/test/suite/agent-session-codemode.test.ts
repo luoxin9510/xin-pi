@@ -150,9 +150,8 @@ describe("AgentSession codemode tool", () => {
 		return harness;
 	}
 
-	it("presents callable tools per codemode.mode", async () => {
-		// The description is frozen at the first request, so each mode gets its own session.
-		let harness = await setup(undefined, { codemode: { mode: "on" } });
+	it("presents callable tools", async () => {
+		const harness = await setup();
 		const description = (name: string) =>
 			harness.session.agent.state.tools.find((tool) => tool.name === name)?.description ?? "";
 		const requestTools: string[][] = [];
@@ -163,141 +162,44 @@ describe("AgentSession codemode tool", () => {
 			return fauxAssistantMessage("ok");
 		};
 
-		// on: declared tools say how scripts call them and are not listed again in codemode.
+		// codemode declares the core tools and lists echo in one line; echo stays active but is left out of requests.
 		harness.session.setActiveToolsByName(["read", "echo", "codemode"]);
-		expect(description("echo")).toContain("Codemode: `tools.echo(args)` resolves to");
-		expect(description("echo")).not.toContain("codemode tool declaration:");
+		expect(description("echo")).not.toContain("Codemode: `tools.echo");
+		expect(description("codemode")).toContain("### `read`");
+		expect(description("codemode")).toContain("- echo: Echo text back (1 tool)");
 		expect(description("codemode")).not.toContain("### `echo`");
 		harness.setResponses([record]);
-		await harness.session.prompt("on");
-		expect(requestTools[0]).toEqual(expect.arrayContaining(["read", "echo", "codemode"]));
-		expect(requestPrompts[0]).toContain("\n- read: ");
-
-		// only (the default): codemode declares the core tools and lists echo in one line; echo stays active but is
-		// left out of requests.
-		harness = await setup();
-		const descriptionOnly = (name: string) =>
-			harness.session.agent.state.tools.find((tool) => tool.name === name)?.description ?? "";
-		harness.session.setActiveToolsByName(["read", "echo", "codemode"]);
-		expect(descriptionOnly("echo")).not.toContain("Codemode: `tools.echo");
-		expect(descriptionOnly("codemode")).toContain("### `read`");
-		expect(descriptionOnly("codemode")).toContain("- echo: Echo text back (1 tool)");
-		expect(descriptionOnly("codemode")).not.toContain("### `echo`");
-		harness.setResponses([record]);
-		await harness.session.prompt("only");
-		expect(requestTools[1]).toContain("codemode");
-		expect(requestTools[1]).not.toContain("echo");
-		expect(requestTools[1]).not.toContain("read");
+		await harness.session.prompt("go");
+		expect(requestTools[0]).toContain("codemode");
+		expect(requestTools[0]).not.toContain("echo");
+		expect(requestTools[0]).not.toContain("read");
 		// The prompt's tool list matches the declarations: hidden tools are not listed (#10192).
-		expect(requestPrompts[1]).not.toContain("\n- read: ");
-		expect(requestPrompts[1]).toContain("\n- codemode: ");
+		expect(requestPrompts[0]).not.toContain("\n- read: ");
+		expect(requestPrompts[0]).toContain("\n- codemode: ");
 		expect(harness.session.systemPrompt).not.toContain("\n- read: ");
 		// Hidden tools' guidelines move from the rules to their codemode sections (#10343).
-		expect(requestPrompts[1]).not.toContain("Use read to examine files");
-		expect(descriptionOnly("codemode")).toContain("- Use read to examine files instead of cat or sed.");
+		expect(requestPrompts[0]).not.toContain("Use read to examine files");
+		expect(description("codemode")).toContain("- Use read to examine files instead of cat or sed.");
 
 		// Without codemode, tools keep their plain descriptions.
 		harness.session.setActiveToolsByName(["echo"]);
-		expect(descriptionOnly("echo")).toBe("Echo text back.\n\nSecond paragraph.");
+		expect(description("echo")).toBe("Echo text back.\n\nSecond paragraph.");
 	});
 
-	// #11501
-	it("summarizes union and multi-line output types instead of inlining them", async () => {
-		const outputTool = (name: string, outputSchema: AgentTool["outputSchema"]): AgentTool => ({
-			name,
-			label: name,
-			description: `${name} tool`,
-			parameters: Type.Object({}),
-			outputSchema,
-			execute: async () => ({ content: [], details: {} }),
-		});
-		const process = outputTool(
-			"process",
-			Type.Union([
-				Type.Object({
-					action: Type.Literal("start"),
-					process: Type.Object({ id: Type.String({ description: "Process id" }), pid: Type.Integer() }),
-				}),
-				Type.Object({
-					action: Type.Literal("list"),
-					processes: Type.Array(Type.Object({ id: Type.String() })),
-					truncated: Type.Optional(Type.Boolean()),
-				}),
-			]),
-		);
-		const entries = outputTool("entries", Type.Array(Type.Object({ id: Type.String(), size: Type.Integer() })));
-		const count = outputTool("count", Type.Number());
-		const harness = await setup(
-			[
-				(pi: ExtensionAPI) => {
-					for (const tool of [process, entries, count]) pi.registerTool(createToolDefinitionFromAgentTool(tool));
-				},
-			],
-			{ codemode: { mode: "on" } },
-		);
-		harness.session.setActiveToolsByName(["process", "entries", "count", "codemode"]);
+	it("ignores a leftover codemode.mode setting of an older version", async () => {
+		// `mode: "on"` was removed: the key is neither an error nor read, so the session has codemode as usual.
+		const harness = await setup(undefined, { codemode: { mode: "on" } } as HarnessOptions["settings"]);
+		harness.session.setActiveToolsByName(["read", "echo", "codemode"]);
 		const description = (name: string) =>
 			harness.session.agent.state.tools.find((tool) => tool.name === name)?.description ?? "";
-		expect(description("process")).toBe(
-			'process tool\n\nCodemode: `tools.process(args)` resolves to `{ action: "start", process } | { action: "list", processes, truncated? }`.',
-		);
-		expect(description("entries")).toBe(
-			'entries tool\n\nCodemode: `tools.entries(args)` resolves to a value; `await describeTool("entries")` shows its type.',
-		);
-		expect(description("count")).toBe("count tool\n\nCodemode: `tools.count(args)` resolves to `number`.");
-	});
-
-	it("summarizes output fields behind local schema references", async () => {
-		const outputTool = (name: string, outputSchema: Record<string, unknown>): AgentTool => ({
-			name,
-			label: name,
-			description: `${name} tool`,
-			parameters: Type.Object({}),
-			outputSchema: Type.Unsafe(outputSchema),
-			execute: async () => ({ content: [], details: {} }),
-		});
-		const report = outputTool("report", {
-			$ref: "#/$defs/Report",
-			$defs: {
-				Report: {
-					type: "object",
-					properties: { kind: { $ref: "#/$defs/Kind" }, summary: { $ref: "#/$defs/Summary" } },
-					required: ["kind", "summary"],
-				},
-				Kind: { const: "ledger" },
-				Summary: { type: "object", properties: { total: { type: "number" } }, required: ["total"] },
-			},
-		});
-		const result = outputTool("result", {
-			anyOf: [{ $ref: "#/$defs/Ok" }, { $ref: "#/$defs/Failed" }],
-			$defs: {
-				Ok: { type: "object", properties: { value: { type: "string" } }, required: ["value"] },
-				Failed: { type: "object", properties: { error: { type: "string" } }, required: ["error"] },
-			},
-		});
-		const harness = await setup(
-			[
-				(pi: ExtensionAPI) => {
-					for (const tool of [report, result]) pi.registerTool(createToolDefinitionFromAgentTool(tool));
-				},
-			],
-			{ codemode: { mode: "on" } },
-		);
-		harness.session.setActiveToolsByName(["report", "result", "codemode"]);
-		const description = (name: string) =>
-			harness.session.agent.state.tools.find((tool) => tool.name === name)?.description ?? "";
-		expect(description("report")).toBe(
-			'report tool\n\nCodemode: `tools.report(args)` resolves to `{ kind: "ledger", summary: { total } }`.',
-		);
-		expect(description("result")).toBe(
-			"result tool\n\nCodemode: `tools.result(args)` resolves to `{ value } | { error }`.",
-		);
+		expect(description("codemode")).toContain("### `read`");
+		expect(description("echo")).not.toContain("Codemode: `tools.echo");
 	});
 
 	// #10343
 	it("shows the guidelines of tools that do not fit the inline budget through describeTool()", async () => {
 		const harness = await setup();
-		harness.settingsManager.applyOverrides({ codemode: { mode: "only", inlineBudget: 0 } });
+		harness.settingsManager.applyOverrides({ codemode: { inlineBudget: 0 } });
 		harness.session.setActiveToolsByName(["read", "codemode"]);
 		const codemode = harness.session.agent.state.tools.find((tool) => tool.name === "codemode");
 		expect(codemode?.description).not.toContain("### `read`");
@@ -311,22 +213,6 @@ describe("AgentSession codemode tool", () => {
 		await harness.session.prompt("go");
 
 		expect(resultText(codemodeResult(harness))).toContain("- Use read to examine files instead of cat or sed.");
-	});
-
-	it("lets the parent's XPI_SUBAGENT_CHILD_CODEMODE=on beat an explicit mode only in the child's settings", async () => {
-		const previous = process.env.XPI_SUBAGENT_CHILD_CODEMODE;
-		try {
-			process.env.XPI_SUBAGENT_CHILD_CODEMODE = "on";
-			const harness = await setup(undefined, { codemode: { mode: "only" } });
-			harness.session.setActiveToolsByName(["echo", "codemode"]);
-			const description = (name: string) =>
-				harness.session.agent.state.tools.find((tool) => tool.name === name)?.description ?? "";
-			expect(description("echo")).toContain("Codemode: `tools.echo(args)` resolves to");
-			expect(description("codemode")).not.toContain("Core tools (full declarations):");
-		} finally {
-			if (previous === undefined) delete process.env.XPI_SUBAGENT_CHILD_CODEMODE;
-			else process.env.XPI_SUBAGENT_CHILD_CODEMODE = previous;
-		}
 	});
 
 	it("adds the signature to the error of a nested call with wrong arguments, a missing tool and an unknown namespace", async () => {
@@ -402,89 +288,125 @@ text(JSON.stringify({ wrongArguments, missingTool, unknown: await describeNamesp
 			return seen;
 		}
 
-		for (const mode of ["only", "on"] as const) {
-			it(`reuses the recorded description of the same session file, a fork and a second resume (${mode})`, async () => {
-				const dir = mkdtempSync(join(tmpdir(), "codemode-reuse-"));
-				try {
-					const first = await setup(
-						undefined,
-						{ codemode: { mode } },
-						{ sessionManager: SessionManager.create(dir, dir) },
-					);
-					first.session.setActiveToolsByName(ALL_ACTIVE);
-					const initial = await ask(first, "one");
-					expect(initial.declarations).toBe(1);
-					expect(initial.descriptions.codemode).toContain("Other namespaces. One line each:");
-					if (mode === "on") expect(initial.descriptions.echo).toContain("Codemode: `tools.echo(args)`");
-					const file = first.sessionManager.getSessionFile();
-					if (!file) throw new Error("The session has no file");
-
-					// `xpi -c` / `--session`: a new AgentSession on the same file. Settings that differ must not matter.
-					const resumed = restore(
-						await setup(
-							undefined,
-							{ codemode: { mode: mode === "only" ? "on" : "only" } },
-							{ sessionManager: SessionManager.open(file, dir) },
-						),
-					);
-					const again = await ask(resumed, "two");
-					expect(again.declarations).toBe(1);
-					expect(again.descriptions.codemode).toBe(initial.descriptions.codemode);
-					if (mode === "on") expect(again.descriptions.echo).toBe(initial.descriptions.echo);
-
-					// A fork copies the branch: its first request carries the same declaration, nothing new.
-					const forked = restore(
-						await setup(
-							undefined,
-							{ codemode: { mode } },
-							{ sessionManager: SessionManager.forkFrom(file, dir, dir) },
-						),
-					);
-					const fork = await ask(forked, "three");
-					expect(fork.declarations).toBe(1);
-					expect(fork.descriptions.codemode).toBe(initial.descriptions.codemode);
-					if (mode === "on") expect(fork.descriptions.echo).toBe(initial.descriptions.echo);
-				} finally {
-					rmSync(dir, { recursive: true, force: true });
-				}
-			});
-		}
-
-		it("lists namespaces by the mode of the recorded text, not the live setting", async () => {
+		it("reuses the recorded description of the same session file, a fork and a second resume", async () => {
 			const dir = mkdtempSync(join(tmpdir(), "codemode-reuse-"));
 			try {
-				const first = await setup(
-					undefined,
-					{ codemode: { mode: "on" } },
-					{ sessionManager: SessionManager.create(dir, dir) },
-				);
+				const first = await setup(undefined, undefined, { sessionManager: SessionManager.create(dir, dir) });
 				first.session.setActiveToolsByName(ALL_ACTIVE);
-				await ask(first, "one");
+				const initial = await ask(first, "one");
+				expect(initial.declarations).toBe(1);
+				expect(initial.descriptions.codemode).toContain("Other namespaces. One line each:");
 				const file = first.sessionManager.getSessionFile();
 				if (!file) throw new Error("The session has no file");
 
-				// The recorded text is `on`: it declares no core tools, so the index lists `read` too.
+				// `xpi -c` / `--session`: a new AgentSession on the same file. Settings that differ must not matter.
 				const resumed = restore(
 					await setup(
 						undefined,
-						{ codemode: { mode: "only" } },
+						{ codemode: { inlineBudget: 0 } },
 						{ sessionManager: SessionManager.open(file, dir) },
 					),
 				);
-				resumed.setResponses([
-					fauxAssistantMessage([fauxToolCall("codemode", { code: "text(await listNamespaces())" })], {
-						stopReason: "toolUse",
-					}),
-					fauxAssistantMessage("done"),
-				]);
-				// `session_start` gives the extension the session id its committed text is kept under.
-				await resumed.session.bindExtensions({ uiContext: createTestUiContext() });
-				resumed.session.setActiveToolsByName(ALL_ACTIVE);
-				await resumed.session.prompt("list");
-				expect(resultText(codemodeResult(resumed))).toContain("- read: ");
+				const again = await ask(resumed, "two");
+				expect(again.declarations).toBe(1);
+				expect(again.descriptions.codemode).toBe(initial.descriptions.codemode);
+
+				// A fork copies the branch: its first request carries the same declaration, nothing new.
+				const forked = restore(
+					await setup(undefined, undefined, { sessionManager: SessionManager.forkFrom(file, dir, dir) }),
+				);
+				const fork = await ask(forked, "three");
+				expect(fork.declarations).toBe(1);
+				expect(fork.descriptions.codemode).toBe(initial.descriptions.codemode);
 			} finally {
 				rmSync(dir, { recursive: true, force: true });
 			}
+		});
+	});
+
+	describe("resume of a transcript recorded before the current format", () => {
+		const echoDeclaration = { name: "echo", description: "Echo text back.", parameters: Type.Object({}) };
+		const readDeclaration = { name: "read", description: "Read a file.", parameters: Type.Object({}) };
+
+		/** A transcript whose recorded `codemode` text is `description`, with `read` and `echo` also declared. */
+		function transcript(description: string): SessionManager {
+			const sessionManager = SessionManager.inMemory();
+			sessionManager.appendMessage({
+				role: "system",
+				content: "base",
+				toolsAdded: [
+					readDeclaration,
+					echoDeclaration,
+					{ name: "codemode", description, parameters: Type.Object({}) },
+				],
+				timestamp: Date.now(),
+			});
+			sessionManager.appendMessage({ role: "user", content: [{ type: "text", text: "hi" }], timestamp: Date.now() });
+			return sessionManager;
+		}
+
+		async function resume(description: string, defaultTools: string[]) {
+			const harness = await createHarness({
+				settings: { defaultTools },
+				sessionManager: transcript(description),
+				extensionFactories: [
+					createCodemodeExtension(),
+					(pi: ExtensionAPI) => {
+						pi.registerTool(createToolDefinitionFromAgentTool(echoTool as AgentTool));
+					},
+				],
+			});
+			harnesses.push(harness);
+			harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+			return harness;
+		}
+
+		// The text a session recorded under the removed `on` mode had: the index lead-in, no core block.
+		const onEraText =
+			"Run a script.\n\nOther namespaces. One line each: name, what it is for.\n- echo: Echo (1 tool)";
+
+		it("drops codemode when the tool selection leaves it out, so the direct tools are declared", async () => {
+			const harness = await resume(onEraText, ["read", "echo", "-codemode"]);
+			const active = harness.session.getActiveToolNames();
+			expect(active).not.toContain("codemode");
+			expect(active).toContain("read");
+			expect(active).toContain("echo");
+			let seen: string[] = [];
+			harness.setResponses([
+				(context: TranscriptContext) => {
+					seen = getCurrentTools(context.messages).map((tool) => tool.name);
+					return fauxAssistantMessage("ok");
+				},
+			]);
+			await harness.session.bindExtensions({ uiContext: createTestUiContext() });
+			await harness.session.prompt("go");
+			expect(seen).toContain("echo");
+			expect(seen).toContain("read");
+			expect(seen).not.toContain("codemode");
+		});
+
+		it("keeps codemode, recomputed once, when the tool selection has it", async () => {
+			const harness = await resume(onEraText, ["read", "echo", "codemode"]);
+			expect(harness.session.getActiveToolNames()).toContain("codemode");
+			await harness.session.bindExtensions({ uiContext: createTestUiContext() });
+			let description = "";
+			harness.setResponses([
+				(context: TranscriptContext) => {
+					description =
+						getCurrentTools(context.messages).find((tool) => tool.name === "codemode")?.description ?? "";
+					return fauxAssistantMessage("ok");
+				},
+			]);
+			await harness.session.prompt("go");
+			expect(description).toContain("Core tools (full declarations):");
+			expect(description).toContain("Other namespaces. One line each:");
+		});
+
+		it("restores a session in the current format as recorded, even without codemode in the selection", async () => {
+			const current =
+				"Run a script.\n\nCore tools (full declarations):\n(none)\n\nOther namespaces. One line each:\n(none)";
+			const harness = await resume(current, ["read", "echo", "-codemode"]);
+			expect(harness.session.getActiveToolNames()).toContain("codemode");
 		});
 	});
 

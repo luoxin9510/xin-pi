@@ -5,6 +5,7 @@ to 28, and the two documentation gaps taken as defaults). Precondition: PR 0 (PR
 (`00-metrics.md`). Code read at `origin/main` `b3ecb1b18a71c86817c275c30aba775603ac1df4` (package version 1.20.1), and
 re-checked for this revision at `97e806efc` (no change in the files this spec touches). `CA` below is
 `packages/xpi-coding-agent`.
+Update 2026-11-30: the `on` mode this spec handles is removed (decision 30); see `04-remove-on.md`.
 
 ## Problem
 

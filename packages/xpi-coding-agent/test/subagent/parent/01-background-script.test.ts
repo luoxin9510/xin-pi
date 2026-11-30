@@ -39,7 +39,8 @@ test("a script that starts an agent returns to main at once, main's turn ends, a
 		// the message carries the return value and the agent, and starts a new turn
 		const message = await p.waitFor("the script's message", isScriptMessage, 60_000);
 		const text = textOfMessage(message.message);
-		assert.match(text, /S1 completed/);
+		// the model may name the script (the optional `description`), and the name shows in the end message
+		assert.match(text, /Background script S1(?: \([^)]*\))? completed/);
 		assert.match(text, /TOK-42 completed/);
 		assert.match(text, /Agents:\n- [a-z0-9]{12} general-purpose completed \$/);
 		const index = p.events.indexOf(message);
@@ -90,19 +91,35 @@ test("a script that ends while main runs another turn is delivered as a steer, a
 				"If it says the script moved to the background, reply 'moved' and stop.",
 			),
 		);
+		const first = await p.waitFor("the first codemode call end", isCodemodeEnd, 60_000);
 		await p.waitFor("main's first turn to settle", (e) => e.type === "agent_settled", 60_000);
 		const from = p.events.length;
-		p.prompt("Call the bash tool directly (not codemode) with the command `sleep 16`, then reply 'slept'.");
+		// Main sees only the codemode tool, so its own slow command runs in a foreground script: a bash call nested
+		// under this codemode call, not under the background script's.
+		p.prompt(
+			runScript(
+				"await tools.bash({command:'sleep 16'}); return 'slept';",
+				"Then reply 'slept'. Do not run the code in the background.",
+			),
+		);
+		const mainCall = await p.waitFor(
+			"main's codemode call",
+			(e) => e.type === "tool_execution_start" && e.toolName === "codemode" && !e.parentToolCallId,
+			60_000,
+			from,
+		);
+		assert.notEqual(mainCall.toolCallId, first.toolCallId);
 		const mainBash = await p.waitFor(
 			"main's bash to start",
-			(e) => e.type === "tool_execution_start" && e.toolName === "bash" && !e.parentToolCallId,
+			(e) =>
+				e.type === "tool_execution_start" && e.toolName === "bash" && e.parentToolCallId === mainCall.toolCallId,
 			60_000,
 			from,
 		);
 		// the script's own bash call runs while main's bash is still running
 		const nested = await p.waitFor(
 			"the script's bash call",
-			(e) => e.type === "tool_execution_end" && e.toolName === "bash" && !!e.parentToolCallId,
+			(e) => e.type === "tool_execution_end" && e.toolName === "bash" && e.parentToolCallId === first.toolCallId,
 			60_000,
 			from,
 		);

@@ -794,7 +794,7 @@ export default function (pi) {
 
 ## Codemode-only children
 
-By default a child sees only the `codemode` tool (pi's `codemode` extension in `only` mode, added with `-e`) and calls
+By default a child sees only the `codemode` tool (the built-in `codemode` extension, which is a default tool) and calls
 its allowed tools from scripts. The `tools` / `disallowedTools` of the agent still bind inside those scripts, and a
 `tools` list without `mcp__` entries still removes every MCP tool. The child's system prompt gets one extra line after
 its preamble: "Use the `codemode` tool for all tool calls, and put independent calls in one script."
@@ -805,11 +805,9 @@ Why: fewer turns and less wall time. In the [comparison](#codemode-only-vs-direc
 Opt out:
 
 - per agent: `codemode: false` in the agent file
-- for everything: `"childCodemode": "inherit"` in `subagent` settings (direct tools). Such children get `XPI_SUBAGENT_CHILD_CODEMODE=on`, which keeps them on direct tools even though `codemode.mode` now defaults to `only` (it matters for a child that has MCP servers, where codemode is reached from scripts)
+- for everything: `"childCodemode": "inherit"` in `subagent` settings (direct tools; the value only says that codemode is off in children)
 
-Such a child gets direct tools and no `codemode`. One exception: a child without a `tools` list that has MCP servers
-(any configured server, or the ones its `mcpServers` names) gets `codemode` from the MCP extension when a server's tools
-are reachable only from scripts (`codemode` exposure, the default); otherwise it could not call them.
+Codemode is on or off in a child; the settings of the child's own project cannot change that (the former `codemode.mode` is removed, and so is the `XPI_SUBAGENT_CHILD_CODEMODE` variable). Such a child gets direct tools and no `codemode`: it is excluded (`--exclude-tools codemode`) and nothing turns it on again. A child without a `tools` list that has MCP servers (any configured server, or the ones its `mcpServers` names) reaches the tools of servers with `codemode` exposure (the default) through `tool_search`, like `deferred` ones, which its MCP extension activates. A child with a `tools` list that names a server gets that server's tools declared directly.
 
 ## Workflows
 
@@ -1109,7 +1107,7 @@ Optional, in `.pi/settings.json` or `~/.pi/agent/settings.json`:
   "toolMap": { "WebFetch": "mcp__fetch__fetch" },  // merged over the built-in map
   "maxConcurrent": 20,                             // running children per pi process; extra calls queue. The first session's value wins for the process
   "maxAgentsPerScript": 1000,                      // agents one script run may start; the next Agent call throws
-  "childCodemode": "only",                         // "only" (default): children see only `codemode`; "inherit": direct tools
+  "childCodemode": "only",                         // "only" (default): children see only `codemode`; "inherit": codemode off, direct tools
   "backgroundScripts": true,                       // false: a script that starts an Agent waits for it (no background scripts)
   "fork": true,                                    // false: no "fork" agent type and /subtask starts nothing
   "staggerStart": false,                           // true: siblings with the same model, tools and project wait (at most 5 s) for the first one's response to begin, then read its cached prompt. See "Prompt caching"
@@ -1303,7 +1301,7 @@ fractions of a cent); direct tools got the first task wrong twice (haiku miscoun
 | `--cli <path>` | Measure another build (a checkout of an older commit), for a before/after comparison. |
 | `--compare <a.json> <b.json>` | Print the change of every metric between two result files, per task and arm and in total. A task and arm that only one file has, and a metric a file does not have (an older file), show `n/a`; the total counts only the cells both files have; a warning lists differing suites and cells. No model is called. |
 | `--selftest` | Offline checks: every task fails on an untouched repository, the tools suite's fixture and checks (wrong, shortcut and retried answers, the fixture-access detection), the counting and compare functions. It reads no call log from `$TMPDIR`. |
-| `EVAL_SETTINGS=<json>` | Settings merged into every run's `.pi/settings.json`, such as `{"codemode":{"mode":"only"}}`. |
+| `EVAL_SETTINGS=<json>` | Settings merged into every run's `.pi/settings.json`, such as `{"codemode":{"coreTools":["read","bash"]}}`. |
 
 **Reading `cache hit`.** A prompt shorter than the model's minimum cacheable length is not cached, so the first requests of a run
 count as uncached input and `cacheHitRate` comes out low. That does not mean the cache was broken. To tell whether
@@ -1329,13 +1327,11 @@ Limits: a script moved to the background returns early; its later calls and its 
 
 The result JSON also records `settings` (`EVAL_SETTINGS`), `cli`, `gitSha` (of the checkout that holds the CLI; `+dirty` when it has uncommitted changes), `suite`, `codemode`, and `mcpExposure`.
 
-**Baselines.** Run the same suite three ways, then compare. Build first (`npm run build`), and run from `packages/xpi-coding-agent`:
+**Baselines.** Run the same suite two ways, then compare. Build first (`npm run build`), and run from `packages/xpi-coding-agent`:
 
 ```bash
-# codemode on (the default mode)
-EVAL_SETTINGS='{"codemode":{"mode":"on"}}'   npm run eval:delegation -- --suite tools --arms solo --runs 3
-# codemode only: built-in and extension tools are hidden, the model reaches them through codemode
-EVAL_SETTINGS='{"codemode":{"mode":"only"}}' npm run eval:delegation -- --suite tools --arms solo --runs 3
+# codemode on (the default): built-in and extension tools are hidden, the model reaches them through codemode
+npm run eval:delegation -- --suite tools --arms solo --runs 3
 # no codemode: the tools are declared to the model one by one
 npm run eval:delegation -- --suite tools --arms solo --runs 3 --no-codemode
 # the change between two of them

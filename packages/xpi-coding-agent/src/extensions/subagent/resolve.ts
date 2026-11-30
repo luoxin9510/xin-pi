@@ -225,7 +225,6 @@ function resolveTools(
 	mcpConfig?: string;
 	warnings: string[];
 	memoryReadOnly: MemoryReadOnly;
-	teamCodemode: boolean; // the team's tools have codemode exposure (the child has codemode); else they are direct tools
 } {
 	const toolMap = { ...BUILTIN_TOOL_MAP, ...config.toolMap };
 	const warnings: string[] = [];
@@ -266,7 +265,6 @@ function resolveTools(
 	let servers: string[] | undefined;
 	let otherServers: string[] = [];
 	let mcpConfig: string | undefined;
-	let teamCodemode = codemode;
 	if (def.mcpServers !== undefined) {
 		const known = configured();
 		const inline = inlineServers(def, known, trusted, warnings);
@@ -295,25 +293,20 @@ function resolveTools(
 		// A --tools list does not drop MCP tools unless an entry starts with mcp__; an agent must not get unlisted ones.
 		if (!allow.some((t) => t.startsWith("mcp__"))) deny.push("mcp__*");
 	} else {
-		// codemode is one of the child's default tools. A child on direct tools takes it out. When the child has MCP
-		// servers it is only taken out of the selection: the child's MCP extension turns it on again for servers whose
-		// tools are reachable only from scripts. Without servers it is excluded, so nothing can turn it on.
-		const hasServers = servers !== undefined ? servers.length > 0 : configured().length > 0;
-		// A server's tools reachable only from scripts turn codemode back on in the child: the team's tools are then
-		// codemode tools too.
-		teamCodemode = codemode || hasServers;
+		// codemode is one of the child's default tools. A child on direct tools has it excluded, so nothing can turn it
+		// on again; the tools of its MCP servers are then reached through tool_search.
 		const changes = [
-			...(codemode ? ["+codemode"] : hasServers ? ["-codemode"] : []),
+			...(codemode ? ["+codemode"] : []),
 			...(team ? TEAM_TOOL_NAMES.map((t) => `+${t}`) : []),
 			...(structured ? [`+${STRUCTURED_OUTPUT_TOOL}`] : []),
 		];
 		if (changes.length > 0) args.push("--tools", changes.join(","));
-		if (!codemode && !hasServers) deny.push("codemode");
+		if (!codemode) deny.push("codemode");
 		// No tool list to add to: the servers it does not name are taken away instead (all of MCP when it names none).
 		if (servers !== undefined) deny.push(...(servers.length === 0 ? ["mcp__*"] : otherServers.map(serverTools)));
 	}
 	if (deny.length > 0) args.push("--exclude-tools", deny.join(","));
-	return { args, ...(mcpConfig ? { mcpConfig } : {}), warnings, memoryReadOnly, teamCodemode };
+	return { args, ...(mcpConfig ? { mcpConfig } : {}), warnings, memoryReadOnly };
 }
 
 // permissionMode "plan": an explicit --tools list from PLAN_TOOLS (the agent's `tools` narrow it; memory adds `read`,
@@ -327,7 +320,7 @@ function planTools(
 	map: (names: string[]) => string[],
 	warnings: string[],
 	team: boolean,
-): { args: string[]; warnings: string[]; memoryReadOnly: MemoryReadOnly; teamCodemode: boolean } {
+): { args: string[]; warnings: string[]; memoryReadOnly: MemoryReadOnly } {
 	const listed = def.tools === undefined ? PLAN_TOOLS : map(def.tools).filter((t) => PLAN_TOOLS.includes(t));
 	const wanted = def.memory && !listed.includes("read") ? ["read", ...listed] : listed;
 	const allow = wanted.filter((t) => !deny.includes(t));
@@ -347,7 +340,6 @@ function planTools(
 		args: ["--tools", selected.join(","), "--exclude-tools", [...new Set(excluded)].join(","), "--no-mcp"],
 		warnings,
 		memoryReadOnly: def.memory ? "plan" : false,
-		teamCodemode: codemode,
 	};
 }
 
@@ -466,7 +458,7 @@ export function resolveChild(
 		? (options.team.prompt ?? teammatePrompt(options.team.team, options.team.member, options.team.roster))
 		: undefined;
 	const system = buildSystemPrompt(def, parent.cwd, cwd, new Date(), codemode, structured, memory, teamPrompt);
-	const teamTools = tools.teamCodemode ? "codemode" : "direct";
+	const teamTools = codemode ? "codemode" : "direct";
 
 	// A resume id was already checked by storedAgent().
 	const agentId = input.resume ?? options.agentId ?? newAgentId();
@@ -497,13 +489,9 @@ export function resolveChild(
 	return {
 		command: invocation.command,
 		args,
-		// A codemode-only child gets `codemode` in mode "only" from the subagent extension itself (index.ts); any other child gets "on".
 		env: {
 			...(process.env as Record<string, string>),
 			XPI_SUBAGENT_DEPTH: "1",
-			// "on" keeps a child that was not made codemode-only on direct tools, whatever `codemode.mode` its settings
-			// say: the built-in codemode extension reads it before them.
-			XPI_SUBAGENT_CHILD_CODEMODE: codemode ? "only" : "on",
 			...(options.team
 				? {
 						XPI_TEAM: options.team.team,

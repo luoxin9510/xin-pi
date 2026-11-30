@@ -159,7 +159,7 @@ The MCP resource tools (`list_mcp_resources`, `list_mcp_resource_templates`, `re
 
 Extensions can add `name://...` paths that these file tools (all but `bash` and `powershell`) accept; see [Path Schemes](extensions.md#path-schemes).
 
-Built-in extensions add two more tools. `codemode` is on by default (it is in the default tool selection); `tool_search` is off. The MCP extension turns them on when an MCP server needs them (see [MCP](mcp.md#control-tool-exposure)). To change them yourself, name them in `--tools` or `defaultTools`.
+Built-in extensions add two more tools. `codemode` is on by default (it is in the default tool selection); `tool_search` is off. The MCP extension turns `tool_search` on when an MCP server's tools need it, and never turns `codemode` on (see [MCP](mcp.md#control-tool-exposure)). To change them yourself, name them in `--tools` or `defaultTools`.
 
 | Built-in extension | Purpose |
 |---|---|
@@ -169,7 +169,7 @@ Built-in extensions add two more tools. `codemode` is on by default (it is in th
 
 ### Enable codemode
 
-`codemode` is one of the default tools, so it is on in every session, in `only` mode: the model reaches the other tools through scripts, and the codemode description declares `read`, `edit`, `write` and `bash` and has one line for each other namespace (`codemode.mode`, `codemode.coreTools` in [settings](settings.md#tools); [details](codemode.md#the-description-is-frozen)). To turn it off for every session, remove it in `~/.pi/agent/settings.json` or a project's `.pi/settings.json`:
+`codemode` is one of the default tools, so it is on in every session: the model reaches the other tools through scripts, and the codemode description declares `read`, `edit`, `write` and `bash` and has one line for each other namespace (`codemode.coreTools` in [settings](settings.md#tools); [details](codemode.md#the-description-is-frozen)). Codemode is on or off: there is no mode that declares the tools directly and also lets scripts call them (the former `codemode.mode: "on"` is removed). To have the model call the tools directly, turn codemode off. To turn it off for every session, remove it in `~/.pi/agent/settings.json` or a project's `.pi/settings.json`:
 
 ```json
 {
@@ -183,9 +183,7 @@ This keeps `read`, `bash`, `edit`, and `write`. For one invocation, remove it wi
 pi --tools -codemode
 ```
 
-With either, an MCP server with `codemode` exposure turns it on again; set `"autoEnableCodemode": false` next to
-`mcpServers` to keep it off (see [MCP](mcp.md#control-tool-exposure)), or exclude it with `--exclude-tools codemode`. A
-`--tools` list of plain names leaves `codemode` out unless it names it, and MCP cannot turn it on then.
+With either, codemode stays off: nothing turns it on again. The tools of MCP servers with `codemode` exposure are then reached through `tool_search`, which the MCP extension activates for them (see [MCP](mcp.md#control-tool-exposure)). `--exclude-tools codemode` removes the tool altogether. A `--tools` list of plain names leaves `codemode` out unless it names it.
 
 Codemode is useful without MCP: scripts can run several tool calls in parallel, filter large output before it reaches the model, call decision models such as TypeSafe's Jev through `models.classify()` (see [Use decision models](models.md#use-decision-models)), and generate images through `models.generateImages()` (see [Use image models](models.md#use-image-models)).
 ### How codemode works

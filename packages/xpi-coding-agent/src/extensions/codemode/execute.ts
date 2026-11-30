@@ -1025,11 +1025,9 @@ function createDiscoveryGlobals(
 	const entry = (name: string) => ({ name: toCodemodeIdentifier(name), description: samples.get(name) ?? "" });
 	const namespaceOf = (tool: AgentTool<any>) => options.getToolNamespace?.(tool.name);
 	// Every entry a script may look up, in the order of the description. Tools declared in full in the description
-	// (`only` mode) are not repeated.
+	// are not repeated.
 	const indexEntries = () => {
-		// The mode of the committed text decides which tools it declared in full, not the live setting.
-		const mode = options.getCommittedMode?.() ?? options.getMode?.();
-		const core = new Set(mode === "on" ? [] : (options.getCoreTools?.() ?? DEFAULT_CODEMODE_CORE_TOOLS));
+		const core = new Set(options.getCoreTools?.() ?? DEFAULT_CODEMODE_CORE_TOOLS);
 		return buildIndexEntries(
 			tools.filter((tool) => !core.has(tool.name)),
 			(name) => options.getToolNamespace?.(name),

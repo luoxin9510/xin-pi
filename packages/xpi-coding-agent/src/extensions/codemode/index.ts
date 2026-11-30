@@ -3,14 +3,13 @@
  * add `createCodemodeExtension()` to their extension factories.
  *
  * `codemode` is one of the default tools (`DEFAULT_TOOL_NAMES`), so it is active unless `--tools`, the
- * `defaultTools` setting or `setActiveTools()` leave it out; the MCP extension activates it again when MCP tools
- * are only reachable from scripts. `defaultActive: false` keeps it from activating on registration in a session
- * whose tool selection does not name it.
+ * `defaultTools` setting or `setActiveTools()` leave it out. Nothing turns it on again: a session without it has
+ * direct tools. `defaultActive: false` keeps it from activating on registration in a session whose tool selection
+ * does not name it.
  */
 
 import { toCodemodeIdentifier } from "xpi-codemode/declarations";
 import type { ExtensionAPI, ExtensionFactory } from "../../core/extensions/types.ts";
-import type { CodemodeMode } from "../../core/settings-manager.ts";
 import { CODEMODE_NAMESPACES_MESSAGE_TYPE, createAnnouncer, renderNamespacesEntry } from "./announce.ts";
 import {
 	createCodemodeToolDefinition,
@@ -24,8 +23,6 @@ export const CODEMODE_PENDING_CHANNEL = "mcp:pending-namespaces";
 export const CODEMODE_CONNECTED_CHANNEL = "mcp:connected-namespaces";
 
 export interface CodemodeExtensionOptions {
-	/** Overrides the `codemode.mode` setting. */
-	mode?: CodemodeMode;
 	/** Overrides the `codemode.inlineBudget` setting. */
 	inlineBudget?: number;
 	/** Overrides the `codemode.coreTools` setting. */
@@ -36,15 +33,6 @@ export interface CodemodeExtensionOptions {
 	describeBudget?: number;
 	/** Expose the model catalog and classifiers to scripts as `models`. Default: `true`. */
 	models?: boolean;
-}
-
-/**
- * A subagent child started with `XPI_SUBAGENT_CHILD_CODEMODE=on` (the parent chose direct tools for it) reads that
- * value before its own settings, including an explicit `mode: "only"` in its project settings.
- */
-function readMode(pi: ExtensionAPI): CodemodeMode {
-	if (process.env.XPI_SUBAGENT_CHILD_CODEMODE === "on") return "on";
-	return pi.getSettings().codemode?.mode === "on" ? "on" : "only";
 }
 
 function readCoreTools(pi: ExtensionAPI): readonly string[] {
@@ -104,7 +92,6 @@ export function createCodemodeExtension(options: CodemodeExtensionOptions = {}):
 				isListed: (name) => pi.getAllTools().find((tool) => tool.name === name)?.listed !== false,
 				getToolGuidelines: () =>
 					new Map(pi.getAllTools().map((tool) => [tool.name, tool.promptGuidelines ?? []] as const)),
-				getMode: () => options.mode ?? readMode(pi),
 				getInlineBudget: () => options.inlineBudget ?? readInlineBudget(pi),
 				getSessionId: () => sessionId,
 				getCoreTools: () => options.coreTools ?? readCoreTools(pi),

@@ -676,26 +676,12 @@
     "codemode": {
       "type": "object",
       "properties": {
-        "mode": {
-          "anyOf": [
-            {
-              "type": "string",
-              "const": "on"
-            },
-            {
-              "type": "string",
-              "const": "only"
-            }
-          ],
-          "description": "How codemode presents tools. \"only\" (default) declares the core tools in the codemode description, gives every other namespace one line there, and does not declare active direct tools. \"on\" keeps direct tools declared and annotates tools callable from scripts; codemode lists only tools without direct exposure. Applies to new sessions.",
-          "default": "only"
-        },
         "coreTools": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "Tools whose full declarations the codemode description carries (in \"only\" mode). Exact names; names that are not registered are skipped. Applies to new sessions.",
+          "description": "Tools whose full declarations the codemode description carries. Exact names; names that are not registered are skipped. Applies to new sessions.",
           "default": [
             "read",
             "edit",
@@ -903,7 +889,7 @@
               "const": "inherit"
             }
           ],
-          "description": "\"only\" (default): subagents see only the codemode tool and call their tools from scripts. \"inherit\": direct tools."
+          "description": "\"only\" (default): subagents see only the codemode tool and call their tools from scripts. \"inherit\": codemode is off in subagents: direct tools (the tools of their MCP servers are reached through tool_search)."
         },
         "backgroundScripts": {
           "type": "boolean",

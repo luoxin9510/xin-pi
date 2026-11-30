@@ -324,13 +324,6 @@ describe("codemode description index", () => {
 		expect(line).toMatch(/^- zz: .{99}… \(1 tool\)$/);
 	});
 
-	it("has no core block in on mode, and lists the tools it is given", () => {
-		const description = createCodemodeDescription([grep, ...github], { mode: "on", namespaces });
-		expect(description).not.toContain("Core tools (full declarations):");
-		expect(description).toContain("Other namespaces. One line each:");
-		expect(description).toContain("- grep:");
-	});
-
 	it("is deterministic", () => {
 		const first = createCodemodeDescription(all, { namespaces });
 		expect(createCodemodeDescription([...all], { namespaces })).toBe(first);

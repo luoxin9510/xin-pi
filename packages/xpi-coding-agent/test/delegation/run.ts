@@ -212,7 +212,6 @@ function settingsFor(arm: Arm): Record<string, unknown> {
 /** The `--mcp-config` of the tools suite: the fake server, with its calls logged to `logFile`. */
 function mcpConfig(logFile: string): Record<string, unknown> {
 	return {
-		autoEnableCodemode: CODEMODE,
 		mcpServers: {
 			fixture: {
 				command: process.execPath,

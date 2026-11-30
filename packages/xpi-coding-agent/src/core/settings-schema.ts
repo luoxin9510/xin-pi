@@ -181,24 +181,11 @@ const NoticeSettingsSchema = Type.Object({
 	),
 });
 
-function codemodeMode(options?: TSchemaOptions) {
-	return Type.Union([Type.Literal("on"), Type.Literal("only")], options);
-}
-
-const CodemodeModeSchema = codemodeMode();
-
 const CodemodeSettingsSchema = Type.Object({
-	mode: Type.Optional(
-		codemodeMode({
-			description:
-				'How codemode presents tools. "only" (default) declares the core tools in the codemode description, gives every other namespace one line there, and does not declare active direct tools. "on" keeps direct tools declared and annotates tools callable from scripts; codemode lists only tools without direct exposure. Applies to new sessions.',
-			default: SETTINGS_DEFAULTS.codemode.mode,
-		}),
-	),
 	coreTools: Type.Optional(
 		Type.Array(Type.String(), {
 			description:
-				'Tools whose full declarations the codemode description carries (in "only" mode). Exact names; names that are not registered are skipped. Applies to new sessions.',
+				"Tools whose full declarations the codemode description carries. Exact names; names that are not registered are skipped. Applies to new sessions.",
 			default: [...SETTINGS_DEFAULTS.codemode.coreTools],
 		}),
 	),
@@ -301,7 +288,7 @@ const SubagentSettingsSchema = Type.Object(
 		childCodemode: Type.Optional(
 			Type.Union([Type.Literal("only"), Type.Literal("inherit")], {
 				description:
-					'"only" (default): subagents see only the codemode tool and call their tools from scripts. "inherit": direct tools.',
+					'"only" (default): subagents see only the codemode tool and call their tools from scripts. "inherit": codemode is off in subagents: direct tools (the tools of their MCP servers are reached through tool_search).',
 			}),
 		),
 		backgroundScripts: Type.Optional(
@@ -1082,7 +1069,6 @@ export type MermaidRenderingMode = NonNullable<Static<typeof MarkdownSettingsSch
 export interface MarkdownSettings extends Static<typeof MarkdownSettingsSchema> {}
 export interface WarningSettings extends Static<typeof WarningSettingsSchema> {}
 export interface NoticeSettings extends Static<typeof NoticeSettingsSchema> {}
-export type CodemodeMode = Static<typeof CodemodeModeSchema>;
 export interface CodemodeSettings extends Static<typeof CodemodeSettingsSchema> {}
 export type DefaultProjectTrust = NonNullable<SettingsInput["defaultProjectTrust"]>;
 export type QuietStartup = NonNullable<SettingsInput["quietStartup"]>;

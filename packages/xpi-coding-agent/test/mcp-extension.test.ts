@@ -148,9 +148,10 @@ describe("MCP config", () => {
 		expect(errors).toEqual([expect.stringContaining('server "work_files" conflicts with "work-files"')]);
 	});
 
-	it("validates exposure and reads autoEnableCodemode with project precedence", () => {
+	it("validates exposure and ignores the removed autoEnableCodemode key", () => {
 		const paths = setup(
 			{
+				// A key of an older version: neither read nor an error.
 				autoEnableCodemode: false,
 				mcpServers: {
 					later: { command: "x", exposure: "deferred" },
@@ -162,11 +163,10 @@ describe("MCP config", () => {
 					badDescription: { command: "x", description: 1 },
 				},
 			},
-			{ autoEnableCodemode: "yes", mcpServers: {} },
+			{ mcpServers: {} },
 		);
 
 		const untrusted = loadMcpConfig({ ...paths, projectTrusted: false });
-		expect(untrusted.autoEnableCodemode).toBe(false);
 		expect(untrusted.servers.map((server) => [server.name, server.config.exposure])).toEqual([
 			["later", "deferred"],
 			["scripts", "codemode"],
@@ -181,8 +181,7 @@ describe("MCP config", () => {
 		]);
 
 		const trusted = loadMcpConfig({ ...paths, projectTrusted: true });
-		expect(trusted.autoEnableCodemode).toBe(false);
-		expect(trusted.errors).toContainEqual(expect.stringContaining("autoEnableCodemode must be a boolean"));
+		expect(trusted.errors).toEqual(untrusted.errors);
 	});
 
 	it("validates the OAuth callback URL, scope, and client name", () => {
@@ -1045,7 +1044,7 @@ describe("MCP servers section", () => {
 		},
 	});
 
-	it("lists servers with how their tools are reached and the first line of their description", () => {
+	it("lists servers with the first line of their description", () => {
 		const section = renderServersSection([
 			server("docs", "Docs search.\nMore."),
 			server("later", undefined, "deferred"),
@@ -1053,9 +1052,9 @@ describe("MCP servers section", () => {
 			{ entry: server("plain").entry, connection: { instructions: "From instructions." } },
 		]);
 		expect(section?.split("\n").slice(1)).toEqual([
-			"- mcp__docs (codemode): Docs search.",
+			"- mcp__docs (tool_search): Docs search.",
 			"- mcp__later (tool_search)",
-			"- mcp__plain (codemode): From instructions.",
+			"- mcp__plain (tool_search): From instructions.",
 		]);
 		expect(renderServersSection([server("direct", "Declared.", "direct")])).toBeUndefined();
 	});
@@ -1065,7 +1064,7 @@ describe("MCP servers section", () => {
 		const section = renderServersSection(servers) ?? "";
 		expect(section.length).toBeLessThanOrEqual(MAX_SERVERS_SECTION_CHARS);
 		expect(section.split("\n")).toHaveLength(41);
-		expect(section).toContain("- mcp__server39 (codemode): x");
+		expect(section).toContain("- mcp__server39 (tool_search): x");
 	});
 
 	it("leaves out the last servers when their names alone do not fit", () => {
@@ -1073,7 +1072,7 @@ describe("MCP servers section", () => {
 		const section = renderServersSection(servers) ?? "";
 		expect(section.length).toBeLessThanOrEqual(MAX_SERVERS_SECTION_CHARS);
 		const lines = section.split("\n");
-		expect(lines.at(-1)).toMatch(/^- … \d+ more servers; find their tools with searchTools\(\)$/);
+		expect(lines.at(-1)).toMatch(/^- … \d+ more servers; find their tools with tool_search$/);
 		const omitted = Number(/(\d+) more/.exec(lines.at(-1) ?? "")?.[1]);
 		expect(lines.length - 2 + omitted).toBe(200);
 	});

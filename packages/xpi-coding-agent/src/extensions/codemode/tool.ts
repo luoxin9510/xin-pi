@@ -25,19 +25,13 @@ import { join } from "node:path";
 import { type Static, Type } from "typebox";
 import type { AgentTool } from "xpi-agent-core";
 import type { CodemodeJsonSchema, CodemodeTool } from "xpi-codemode";
-import {
-	renderToolOutputType,
-	renderToolSample,
-	resolveSchemaRef,
-	toCodemodeIdentifier,
-} from "xpi-codemode/declarations";
+import { renderToolSample, toCodemodeIdentifier } from "xpi-codemode/declarations";
 import { CODEMODE_SOURCE_GRAMMAR } from "xpi-codemode/source";
 import { mcpServerSummary } from "xpi-mcp";
 import { getDocsPath } from "../../config.ts";
 import type { ToolDefinition, ToolLoadout, ToolLoadoutChanges, ToolNamespace } from "../../core/extensions/types.ts";
 import type { ModelRegistry } from "../../core/model-registry.ts";
 import { SETTINGS_DEFAULTS } from "../../core/settings-defaults.ts";
-import type { CodemodeMode } from "../../core/settings-manager.ts";
 import { type TypeBoxAgentTool, wrapToolDefinition } from "../../core/tools/tool-definition-wrapper.ts";
 import { codemodeAddons } from "./addons.ts";
 import { loadCodemodeExecutor } from "./execute.lazy.ts";
@@ -76,13 +70,11 @@ export interface CodemodeToolOptions {
 	 * current script; `load()` still reads entries already on the branch.
 	 */
 	appendEntry?: (customType: string, data: CodemodeStoreEntryData) => void;
-	/** How the tool presents the loadout while active (the `codemode.mode` setting). Default: `on`. */
-	getMode?: () => CodemodeMode;
 	/** Token budget for tool declarations in the description. Default: {@link DEFAULT_CODEMODE_INLINE_BUDGET}. */
 	getInlineBudget?: () => number | undefined;
 	/** The session's id, for the add-ons' `describe` (the codemode extension records it at `session_start`). */
 	getSessionId?: () => string | undefined;
-	/** Tools whose full declarations the description carries in `only` mode. Default: the `codemode.coreTools` default. */
+	/** Tools whose full declarations the description carries. Default: the `codemode.coreTools` default. */
 	getCoreTools?: () => readonly string[] | undefined;
 	/** Token budget of the one-line entries. Default: {@link DEFAULT_CODEMODE_INDEX_BUDGET}. */
 	getIndexBudget?: () => number | undefined;
@@ -105,11 +97,6 @@ export interface CodemodeToolOptions {
 	 * unavailable. No loadout is needed, since a failed server registers nothing.
 	 */
 	watchPending?: (check: PendingCheck) => void;
-	/**
-	 * The mode of the committed description of this session, once there is one. Set by
-	 * {@link createCodemodeToolDefinition}; the live {@link getMode} says what a new session would do.
-	 */
-	getCommittedMode?: () => CodemodeMode | undefined;
 }
 
 /**
@@ -237,7 +224,8 @@ export const DEFAULT_CODEMODE_DESCRIBE_BUDGET = SETTINGS_DEFAULTS.codemode.descr
 export const DEFAULT_CODEMODE_CORE_TOOLS: readonly string[] = SETTINGS_DEFAULTS.codemode.coreTools;
 /**
  * The two lead-in lines of the description are format markers: a recorded description that has the second line is
- * in the current format, and one that has the first line was written in `only` mode.
+ * in the current format. A text without the first line (written when the setting `codemode.mode: "on"` existed) is
+ * in an old format and is computed again.
  */
 export const CODEMODE_CORE_MARKER = "Core tools (full declarations):";
 export const CODEMODE_INDEX_MARKER = "Other namespaces. One line each:";
@@ -282,8 +270,6 @@ export interface CodemodeDescriptionOptions {
 	 * out of the core block and get an index line. Unset declares every core tool.
 	 */
 	inlineBudget?: number;
-	/** `only` (default) declares `coreTools`; `on` has no core block (declared tools describe themselves). */
-	mode?: CodemodeMode;
 	/** Names of the tools declared in full, in order. Default: {@link DEFAULT_CODEMODE_CORE_TOOLS}. */
 	coreTools?: readonly string[];
 	/** Estimated tokens the one-line entries may use. Unset lists every entry. */
@@ -493,7 +479,7 @@ function fitIndexLines(entries: readonly CodemodeIndexEntry[], budget: number | 
 const INDEX_LEAD_IN = `${CODEMODE_INDEX_MARKER} name, what it is for, how many tools. \`await describeNamespace("<name>")\` returns every signature, return shape and instruction of a namespace in one result; call a tool as \`tools.<name>(args)\`.`;
 
 /**
- * Model-facing description: the helper list, then the core tools with their declarations (`only`), then one line
+ * Model-facing description: the helper list, then the core tools with their declarations, then one line
  * for every other namespace and single tool. Deferred tools are never declared, only listed, so the description
  * does not depend on which of them are loaded. Core sections are limited to `inlineBudget`, lines to `indexBudget`.
  */
@@ -501,7 +487,6 @@ export function createCodemodeDescription(
 	tools: readonly AgentTool<any>[],
 	options: CodemodeDescriptionOptions = {},
 ): string {
-	const mode = options.mode ?? "only";
 	const callable = getCodemodeCallableTools(tools);
 	let intro = DESCRIPTION_INTRO;
 	for (const [name, sentence] of Object.entries(CODEMODE_DESCRIPTION_SENTENCES)) {
@@ -514,45 +499,43 @@ export function createCodemodeDescription(
 	if (callable.length === 0 && pending.length === 0 && !options.alwaysIndexed) return sections.join("\n\n");
 
 	const shown = new Set<string>();
-	if (mode === "only") {
-		const coreNames = options.coreTools ?? DEFAULT_CODEMODE_CORE_TOOLS;
-		const byName = new Map(callable.map((tool) => [tool.name, tool] as const));
-		const core = [...new Set(coreNames)].flatMap((name) => {
-			const tool = byName.get(name);
-			return tool && !options.deferred?.has(name) ? [tool] : [];
-		});
-		const groups = new Map<string, CatalogGroup>([["", { namespace: undefined, entries: [] }]]);
-		for (const tool of core) {
-			const declaration = toCodemodeDeclaration(tool, options.guidelines?.get(tool.name));
-			const namespace = options.namespaces?.get(tool.name);
-			const key = namespace ? `ns:${namespace.name}` : "";
-			const group = groups.get(key) ?? { namespace, entries: [] };
-			groups.set(key, group);
-			const section = renderToolSection(declaration);
-			group.entries.push({ name: tool.name, section, cost: Math.ceil(section.length / CHARS_PER_TOKEN) });
-		}
-		const selected = selectCatalog([...groups.values()], options.inlineBudget);
-		const block = [CODEMODE_CORE_MARKER];
-		let any = false;
-		// Core tools keep the order of `coreTools`; a namespaced one gets its heading once, before its first tool.
-		const headed = new Set<string>();
-		for (const tool of core) {
-			if (!selected.has(tool.name)) continue;
-			any = true;
-			const namespace = options.namespaces?.get(tool.name);
-			if (namespace && !headed.has(namespace.name)) {
-				headed.add(namespace.name);
-				const description = namespace.description?.trim();
-				block.push(`## ${namespace.name}${description ? `\n${description}` : ""}`);
-			}
-			const group = groups.get(namespace ? `ns:${namespace.name}` : "");
-			const entry = group?.entries.find((candidate) => candidate.name === tool.name);
-			if (entry) block.push(entry.section);
-			shown.add(tool.name);
-		}
-		if (!any) block.push("(none)");
-		sections.push(block.join("\n\n"));
+	const coreNames = options.coreTools ?? DEFAULT_CODEMODE_CORE_TOOLS;
+	const byName = new Map(callable.map((tool) => [tool.name, tool] as const));
+	const core = [...new Set(coreNames)].flatMap((name) => {
+		const tool = byName.get(name);
+		return tool && !options.deferred?.has(name) ? [tool] : [];
+	});
+	const groups = new Map<string, CatalogGroup>([["", { namespace: undefined, entries: [] }]]);
+	for (const tool of core) {
+		const declaration = toCodemodeDeclaration(tool, options.guidelines?.get(tool.name));
+		const namespace = options.namespaces?.get(tool.name);
+		const key = namespace ? `ns:${namespace.name}` : "";
+		const group = groups.get(key) ?? { namespace, entries: [] };
+		groups.set(key, group);
+		const section = renderToolSection(declaration);
+		group.entries.push({ name: tool.name, section, cost: Math.ceil(section.length / CHARS_PER_TOKEN) });
 	}
+	const selected = selectCatalog([...groups.values()], options.inlineBudget);
+	const block = [CODEMODE_CORE_MARKER];
+	let any = false;
+	// Core tools keep the order of `coreTools`; a namespaced one gets its heading once, before its first tool.
+	const headed = new Set<string>();
+	for (const tool of core) {
+		if (!selected.has(tool.name)) continue;
+		any = true;
+		const namespace = options.namespaces?.get(tool.name);
+		if (namespace && !headed.has(namespace.name)) {
+			headed.add(namespace.name);
+			const description = namespace.description?.trim();
+			block.push(`## ${namespace.name}${description ? `\n${description}` : ""}`);
+		}
+		const group = groups.get(namespace ? `ns:${namespace.name}` : "");
+		const entry = group?.entries.find((candidate) => candidate.name === tool.name);
+		if (entry) block.push(entry.section);
+		shown.add(tool.name);
+	}
+	if (!any) block.push("(none)");
+	sections.push(block.join("\n\n"));
 	const listed = callable.filter((tool) => !shown.has(tool.name));
 	const entries = buildIndexEntries(listed, (name) => options.namespaces?.get(name), pending);
 	const lines = fitIndexLines(entries, options.indexBudget);
@@ -568,12 +551,11 @@ export interface DescriptionNames {
 	connecting: Set<string>;
 	/** The `N` of the omission line, 0 when there is none. */
 	omitted: number;
-	mode: CodemodeMode;
 }
 
-/** Whether `text` is a description in the current format (it has the index lead-in). */
+/** Whether `text` is a description in the current format (it has the core and the index lead-ins). */
 export function isIndexedDescription(text: string): boolean {
-	return text.includes(CODEMODE_INDEX_MARKER);
+	return text.includes(CODEMODE_CORE_MARKER) && text.includes(CODEMODE_INDEX_MARKER);
 }
 
 export function parseDescriptionNames(text: string): DescriptionNames {
@@ -591,116 +573,18 @@ export function parseDescriptionNames(text: string): DescriptionNames {
 		const more = /^- \.\.\. (\d+) more namespace/.exec(line);
 		if (more) omitted = Number(more[1]);
 	}
-	return { names, connecting, omitted, mode: text.includes(CODEMODE_CORE_MARKER) ? "only" : "on" };
+	return { names, connecting, omitted };
 }
 
 /**
- * The field names of an object schema, `{ output, exit_code, full_output_path? }`, with the fields of
- * object-typed fields `depth` levels deep: `{ content, structuredContent?: { results } }`, and the
- * value of `const` fields: `{ action: "start", id }`. Undefined for other schemas. Local `$ref`s resolve
- * against `root`.
- */
-function describeFields(schema: unknown, root: CodemodeJsonSchema, depth: number): string | undefined {
-	const resolved = followRef(schema, root);
-	if (typeof resolved !== "object" || resolved === null) return undefined;
-	const { type, properties, required } = resolved as Record<string, unknown>;
-	if (type !== "object" || typeof properties !== "object" || properties === null) return undefined;
-	const requiredNames = new Set(Array.isArray(required) ? required : []);
-	const fields = Object.entries(properties).map(([name, field]) => {
-		const constValue = (followRef(field, root) as Record<string, unknown> | null)?.const;
-		const nested =
-			constValue !== undefined
-				? JSON.stringify(constValue)
-				: depth > 0
-					? describeFields(field, root, depth - 1)
-					: undefined;
-		return `${name}${requiredNames.has(name) ? "" : "?"}${nested ? `: ${nested}` : ""}`;
-	});
-	return `{ ${fields.join(", ")} }`;
-}
-
-/**
- * What a script call resolves to, in one line: `a string`, the field names of an object (see
- * {@link describeFields}), the field names of each object in a union, the rendered type when it
- * fits on one line, or a pointer to `describeTool()` for anything longer. The full type of a large
- * schema would otherwise be sent with every request (#11501).
- */
-function describeOutput(name: string, schema: CodemodeJsonSchema | undefined): string {
-	const type = renderToolOutputType(schema);
-	if (type === "string") return "a string";
-	const fields =
-		schema === undefined ? undefined : (describeFields(schema, schema, 1) ?? describeUnionFields(schema, schema));
-	if (fields) return `\`${fields}\``;
-	if (!type.includes("\n")) return `\`${type}\``;
-	return `a value; \`await describeTool(${JSON.stringify(name)})\` shows its type`;
-}
-
-/**
- * The field names of each variant of an `anyOf`/`oneOf` whose variants are all objects, joined by
- * `|`.
- */
-function describeUnionFields(schema: unknown, root: CodemodeJsonSchema): string | undefined {
-	const resolved = followRef(schema, root);
-	if (typeof resolved !== "object" || resolved === null) return undefined;
-	const { anyOf, oneOf } = resolved as Record<string, unknown>;
-	const variants = anyOf ?? oneOf;
-	if (!Array.isArray(variants) || variants.length === 0) return undefined;
-	const described = variants.map((variant) => describeFields(variant, root, 0));
-	return described.every((fields) => fields !== undefined) ? described.join(" | ") : undefined;
-}
-
-/**
- * The subschema the local `$ref` chain of `schema` names in `root`, so MCP output schemas that put their models in
- * `$defs` still show field names. Remote, missing, and cyclic references stop at the schema holding them.
- */
-function followRef(schema: unknown, root: CodemodeJsonSchema): unknown {
-	const seen = new Set<unknown>();
-	let current = schema;
-	while (typeof current === "object" && current !== null && !seen.has(current)) {
-		const ref = (current as Record<string, unknown>).$ref;
-		if (typeof ref !== "string") break;
-		const target = resolveSchemaRef(ref, root);
-		if (target === undefined) break;
-		seen.add(current);
-		current = target;
-	}
-	return current;
-}
-
-/**
- * A declared tool's description followed by how scripts call it and what the call resolves to. The
- * arguments are the tool's declared parameters, so they are not repeated.
- */
-function describeScriptCall(tool: AgentTool<any>): string {
-	return `${tool.description.trim()}\n\nCodemode: \`tools.${toCodemodeIdentifier(tool.name)}(args)\` resolves to ${describeOutput(tool.name, toCodemodeDeclaration(tool).outputSchema)}.`;
-}
-
-/** The description and the notes of declared tools, as one computation of the loadout gives them. */
-interface Computed {
-	descriptions: Record<string, string>;
-	mode: CodemodeMode;
-}
-
-/**
- * How the codemode tool presents tools that are both declared and callable from scripts:
- * - `on`: their descriptions say how scripts call them, and the codemode description
- *   lists only the callable tools without `direct` exposure, one line per namespace.
- * - `only`: the codemode description declares the core tools in full, gives every other namespace one line, and
- *   requests leave out the declarations of active `direct` tools.
+ * The codemode description of a loadout: it declares the core tools in full, gives every other namespace one line, and
+ * requests leave out the declarations of active `direct` tools (see {@link changesOf}).
  *
  * Listed tools carry their prompt guidelines, which the system prompt only has for declared tools.
  */
-function computeCodemodeLoadout(loadout: ToolLoadout, options: CodemodeToolOptions): Computed {
-	const mode = options.getMode?.() ?? SETTINGS_DEFAULTS.codemode.mode;
+function computeCodemodeLoadout(loadout: ToolLoadout, options: CodemodeToolOptions): string {
 	const callable = getCodemodeCallableTools(loadout.callable);
-	const callableNames = new Set(callable.map((tool) => tool.name));
-	const descriptions: Record<string, string> = {};
-	if (mode === "on") {
-		for (const tool of loadout.declared) {
-			if (callableNames.has(tool.name)) descriptions[tool.name] = describeScriptCall(tool);
-		}
-	}
-	const listed = listedTools(loadout, mode);
+	const listed = listedTools(loadout);
 	const namespaces = new Map(
 		listed.flatMap((tool) => {
 			const namespace = loadout.getNamespace(tool.name);
@@ -719,10 +603,9 @@ function computeCodemodeLoadout(loadout: ToolLoadout, options: CodemodeToolOptio
 			append.push(...(change?.append ?? []));
 		}
 	}
-	descriptions[CODEMODE_TOOL_NAME] = createCodemodeDescription(listed, {
+	return createCodemodeDescription(listed, {
 		replace,
 		append,
-		mode,
 		models: options.models === true,
 		namespaces,
 		guidelines,
@@ -735,13 +618,11 @@ function computeCodemodeLoadout(loadout: ToolLoadout, options: CodemodeToolOptio
 		pending: options.getPendingNamespaces?.() ?? [],
 		alwaysIndexed: true,
 	});
-	return { descriptions, mode };
 }
 
-/** The tools a script may find: callable and listed; in `on` mode without the direct ones, which are declared natively. */
-function listedTools(loadout: ToolLoadout, mode: CodemodeMode): AgentTool[] {
-	const visible = getCodemodeCallableTools(loadout.callable).filter((tool) => loadout.isListed(tool.name));
-	return mode === "only" ? visible : visible.filter((tool) => loadout.getExposure(tool.name) !== "direct");
+/** The tools a script may find: callable and listed. */
+function listedTools(loadout: ToolLoadout): AgentTool[] {
+	return getCodemodeCallableTools(loadout.callable).filter((tool) => loadout.isListed(tool.name));
 }
 
 /**
@@ -750,7 +631,6 @@ function listedTools(loadout: ToolLoadout, mode: CodemodeMode): AgentTool[] {
  */
 interface FrozenSession {
 	text: string;
-	mode: CodemodeMode;
 	/** Namespaces and tools the text names, plus the ones it left out. */
 	known: Set<string>;
 	connecting: Set<string>;
@@ -765,15 +645,12 @@ interface FrozenSession {
 	counts: Map<string, number>;
 	/** Detection starts at the first request: before it, registering tools simply belong to the first text. */
 	armed: boolean;
-	/** `on` mode: the notes of declared tools, frozen with the text. */
-	notes?: Map<string, string>;
 }
 
-function freezeSession(text: string, mode: CodemodeMode, options: CodemodeToolOptions): FrozenSession {
+function freezeSession(text: string, options: CodemodeToolOptions): FrozenSession {
 	const parsed = parseDescriptionNames(text);
 	return {
 		text,
-		mode,
 		known: new Set(parsed.names),
 		connecting: parsed.connecting,
 		omittedNames: undefined,
@@ -796,7 +673,7 @@ function detectNamespaceChange(
 	options: CodemodeToolOptions,
 	pending: readonly PendingNamespace[],
 ): void {
-	const entries = buildIndexEntries(listedTools(loadout, state.mode), (name) => loadout.getNamespace(name), pending);
+	const entries = buildIndexEntries(listedTools(loadout), (name) => loadout.getNamespace(name), pending);
 	const current = new Map(entries.map((entry) => [entry.name, entry] as const));
 	if (state.omittedNames === undefined) {
 		// A recorded text does not name what it left out: take the first `N` registered names it does not show.
@@ -857,20 +734,21 @@ function createLoadoutPreparer(
 	return (loadout) => {
 		const sessionId = options.getSessionId?.();
 		let state = sessionId === undefined ? undefined : sessions.get(sessionId);
-		let recordedNotes: Computed | undefined;
 		if (!state) {
 			const recorded = loadout.recorded.get(CODEMODE_TOOL_NAME);
 			if (recorded !== undefined && isIndexedDescription(recorded)) {
-				state = freezeSession(recorded, parseDescriptionNames(recorded).mode, options);
+				state = freezeSession(recorded, options);
 				if (sessionId !== undefined) sessions.set(sessionId, state);
 			} else {
-				const computed = computeCodemodeLoadout(loadout, options);
+				// No text yet, or one in an old format (also the one a session recorded under the removed `on` mode):
+				// compute it again. A resume that does this appends the new text once.
+				const text = computeCodemodeLoadout(loadout, options);
 				if (loadout.beforeRequest && sessionId !== undefined) {
-					state = freezeSession(computed.descriptions[CODEMODE_TOOL_NAME], computed.mode, options);
+					state = freezeSession(text, options);
 					state.armed = true;
 					state.omittedNames = new Set(
 						buildIndexEntries(
-							listedTools(loadout, computed.mode),
+							listedTools(loadout),
 							(name) => loadout.getNamespace(name),
 							options.getPendingNamespaces?.() ?? [],
 						)
@@ -879,43 +757,23 @@ function createLoadoutPreparer(
 					);
 					sessions.set(sessionId, state);
 				}
-				recordedNotes = computed;
-				if (!state) return changesOf(loadout, computed, computed.mode);
+				if (!state) return changesOf(loadout, text);
 			}
 		}
 		if (loadout.beforeRequest && !state.armed) state.armed = true;
-		const mode = state.mode;
-		// `on` mode notes are frozen with the text: the recorded ones, or the ones of the commit.
-		const descriptions: Record<string, string> = { [CODEMODE_TOOL_NAME]: state.text };
-		if (mode === "on") {
-			// Only the tools the codemode loadout annotates keep a frozen note: the declared tools a script can call. The
-			// description of any other declared tool (a model-only tool, one that stopped being callable) stays the core's.
-			const callableNames = new Set(getCodemodeCallableTools(loadout.callable).map((tool) => tool.name));
-			const live = recordedNotes ?? computeCodemodeLoadout(loadout, { ...options, getMode: () => "on" });
-			for (const tool of loadout.declared) {
-				if (!callableNames.has(tool.name)) continue;
-				const note = state.notes?.get(tool.name) ?? loadout.recorded.get(tool.name) ?? live.descriptions[tool.name];
-				if (note !== undefined) descriptions[tool.name] = note;
-			}
-			state.notes ??= new Map();
-			for (const [name, note] of Object.entries(descriptions)) state.notes.set(name, note);
-		}
 		if (state.armed) detectNamespaceChange(state, loadout, options, options.getPendingNamespaces?.() ?? []);
-		return changesOf(loadout, { descriptions, mode }, mode);
+		return changesOf(loadout, state.text);
 	};
 }
 
-function changesOf(loadout: ToolLoadout, computed: Computed, mode: CodemodeMode): ToolLoadoutChanges {
+function changesOf(loadout: ToolLoadout, text: string): ToolLoadoutChanges {
 	const callable = getCodemodeCallableTools(loadout.callable);
 	const declaredNames = new Set(loadout.declared.map((tool) => tool.name));
 	return {
-		descriptions: computed.descriptions,
-		hiddenDeclarations:
-			mode === "only"
-				? callable
-						.filter((tool) => loadout.getExposure(tool.name) === "direct" && declaredNames.has(tool.name))
-						.map((tool) => tool.name)
-				: [],
+		descriptions: { [CODEMODE_TOOL_NAME]: text },
+		hiddenDeclarations: callable
+			.filter((tool) => loadout.getExposure(tool.name) === "direct" && declaredNames.has(tool.name))
+			.map((tool) => tool.name),
 	};
 }
 
@@ -988,14 +846,6 @@ export function createCodemodeToolDefinition(
 	options: CodemodeToolOptions = {},
 ): ToolDefinition<typeof codemodeSchema, CodemodeToolDetails | undefined> {
 	const sessions = new Map<string, FrozenSession>();
-	// Scripts read the mode of the committed text (`getCommittedMode`), not the live setting.
-	const runtimeOptions: CodemodeToolOptions = {
-		...options,
-		getCommittedMode: () => {
-			const sessionId = options.getSessionId?.();
-			return sessionId === undefined ? undefined : sessions.get(sessionId)?.mode;
-		},
-	};
 	return {
 		name: CODEMODE_TOOL_NAME,
 		label: CODEMODE_TOOL_NAME,
@@ -1007,13 +857,13 @@ export function createCodemodeToolDefinition(
 		parameters: codemodeSchema,
 		// Scripts must not start other scripts.
 		exposure: "model-only",
-		prepareLoadout: createLoadoutPreparer(runtimeOptions, sessions),
+		prepareLoadout: createLoadoutPreparer(options, sessions),
 		reachesTools: (input) => getScriptReach(input.code),
 		// Capable models write the script as raw text instead of a JSON-escaped string.
 		constrainedSampling: { type: "grammar", variants: { openai_lark: CODEMODE_SOURCE_GRAMMAR } },
 		// The sandbox (worker, QuickJS wasm) loads on the first call, not at startup.
 		execute: async (toolCallId, params, signal, onUpdate, ctx) =>
-			(await loadCodemodeExecutor()).executeCodemode(toolCallId, params, signal, onUpdate, ctx, runtimeOptions),
+			(await loadCodemodeExecutor()).executeCodemode(toolCallId, params, signal, onUpdate, ctx, options),
 		...codemodeRenderers,
 	};
 }
