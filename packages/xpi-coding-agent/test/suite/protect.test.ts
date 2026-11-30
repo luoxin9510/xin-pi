@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { fauxAssistantMessage, fauxToolCall } from "xpi-ai";
 import { createCodemodeExtension } from "../../src/extensions/codemode/index.ts";
+import { registerProtectedDirs } from "../../src/extensions/protect/dirs.ts";
 import protectExtension from "../../src/extensions/protect/index.ts";
 import { createHarness, createTestUiContext, getMessageText, getToolResult, type Harness } from "./harness.ts";
 
@@ -186,6 +187,25 @@ describe("protect extension", () => {
 			call("read", { path: ".env" });
 			await harness.session.prompt("read");
 			expect(resultText("read")).toContain("is protected (secret)");
+		});
+
+		it("still guards a registered directory when protect.bash is false", async () => {
+			const { harness, call, resultText } = await setup();
+			const store = join(harness.tempDir, "store");
+			mkdirSync(store);
+			const off = registerProtectedDirs({ readOnlyDirs: [store] });
+			try {
+				harness.settingsManager.applyOverrides({ protect: { bash: false, bashExempt: ["*"] } });
+				call("bash", { command: "echo x > store/a.md" });
+				await harness.session.prompt("go");
+				expect(resultText("bash")).toContain("is protected (read-only)");
+				expect(existsSync(join(store, "a.md"))).toBe(false);
+				call("bash", { command: "echo x > free.md" });
+				await harness.session.prompt("again");
+				expect(existsSync(join(harness.tempDir, "free.md"))).toBe(true);
+			} finally {
+				off();
+			}
 		});
 
 		it("is lifted by /protect off and back with /protect on", async () => {

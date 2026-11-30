@@ -5,8 +5,15 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SETTINGS_DEFAULTS } from "../src/core/settings-defaults.ts";
+import { registerProtectedDirs } from "../src/extensions/protect/dirs.ts";
 import protect from "../src/extensions/protect/index.ts";
-import { type ProtectRules, protectLevel, relativeForMatch, validEntries } from "../src/extensions/protect/match.ts";
+import {
+	dirLevelOf,
+	type ProtectRules,
+	protectLevel,
+	relativeForMatch,
+	validEntries,
+} from "../src/extensions/protect/match.ts";
 
 const DEFAULTS: ProtectRules = {
 	secret: SETTINGS_DEFAULTS.protect.secret,
@@ -309,5 +316,135 @@ describe("protect and codemode templates", () => {
 		writeFileSync(file, "export default 1\n");
 		expect(readFileSync(file, "utf8")).toBe("export default 1\n");
 		expect(call(file, "write")).toMatchObject({ block: true });
+	});
+});
+
+describe("protected directories", () => {
+	let root: string;
+	let project: string;
+	let store: string;
+	let inbox: string;
+
+	beforeEach(() => {
+		root = realpathSync(mkdtempSync(join(tmpdir(), "protect-dirs-match-")));
+		project = join(root, "project");
+		store = join(root, "Store");
+		inbox = join(store, "pending");
+		mkdirSync(project);
+		mkdirSync(inbox, { recursive: true });
+	});
+
+	afterEach(() => {
+		rmSync(root, { recursive: true, force: true });
+	});
+
+	const rules = (): ProtectRules => ({ ...DEFAULTS, readOnlyDirs: [store], secretDirs: [inbox] });
+
+	it("matches the directory, what is under it and a path that does not exist yet, by real path", () => {
+		const level = (path: string) => protectLevel(rules(), path, project);
+		expect(level(store)).toBe("readOnly");
+		expect(level(join(store, "global", "a.md"))).toBe("readOnly");
+		expect(level(join(store, "a", "b", "c.md"))).toBe("readOnly");
+		expect(level(`${store}-other/a.md`)).toBeUndefined();
+		expect(level(join(root, "elsewhere", "a.md"))).toBeUndefined();
+		expect(level(inbox)).toBe("secret");
+		expect(level(join(inbox, "x.md"))).toBe("secret");
+		symlinkSync(store, join(project, "link"));
+		expect(level("link/global/a.md")).toBe("readOnly");
+		expect(level("link/pending/x.md")).toBe("secret");
+	});
+
+	it("does not let a negated or exempting pattern lift a directory, and a secret beats a read-only match", () => {
+		const lifted = { ...rules(), readOnly: [...DEFAULTS.readOnly, `!${store}/`, "!*"] };
+		expect(protectLevel(lifted, join(store, "a.md"), project)).toBe("readOnly");
+		const both = { ...rules(), readOnly: [`${inbox}/`.replace(/^\//, "")] };
+		expect(protectLevel(both, join(inbox, "x.md"), project)).toBe("secret");
+	});
+
+	it("folds case on darwin and win32 only", () => {
+		const level = (platform: NodeJS.Platform) =>
+			dirLevelOf(rules(), platform)(join(store, "A.md").toUpperCase(), project);
+		expect(level("darwin")).toBe("readOnly");
+		expect(level("win32")).toBe("readOnly");
+		expect(level("linux")).toBeUndefined();
+	});
+
+	it("is empty without directories", () => {
+		expect(dirLevelOf(DEFAULTS)(join(store, "a.md"), project)).toBeUndefined();
+	});
+
+	describe("registered by an extension", () => {
+		function install(settings: Record<string, unknown> = {}) {
+			const handlers = new Map<string, (...args: never[]) => unknown>();
+			const commands = new Map<string, { handler: (args: string, ctx: unknown) => Promise<void> }>();
+			const notes: string[] = [];
+			const pi = {
+				on: (name: string, handler: (...args: never[]) => unknown) => handlers.set(name, handler),
+				registerCommand: (name: string, options: { handler: (args: string, ctx: unknown) => Promise<void> }) =>
+					commands.set(name, options),
+				getSettings: () => settings,
+			};
+			protect(pi as never);
+			const ctx = { cwd: project, hasUI: true, ui: { notify: (m: string) => notes.push(m) } };
+			const tool = (event: Record<string, unknown>) =>
+				(handlers.get("tool_call") as (e: unknown, c: unknown) => unknown)(event, ctx);
+			return {
+				notes,
+				file: (effect: string, path: string) => tool({ effect, input: { path } }),
+				bash: (command: string) => tool({ toolName: "bash", effect: "exec", input: { command } }),
+				command: (args: string) => commands.get("protect")?.handler(args, ctx),
+			};
+		}
+
+		it("guards the file tools and bash, also with protect.bash false and a bashExempt entry, until withdrawn", () => {
+			const off = registerProtectedDirs({ readOnlyDirs: [store], secretDirs: [inbox] });
+			try {
+				const open = install({ protect: { bashExempt: ["*"] } });
+				expect(open.file("write", join(store, "a.md"))).toMatchObject({ block: true });
+				expect(open.file("read", join(store, "a.md"))).toBeUndefined();
+				expect(open.file("read", join(inbox, "a.md"))).toMatchObject({ block: true });
+				expect(open.bash(`echo x > ${store}/a.md`)).toMatchObject({ block: true });
+				expect(open.bash(`cat ${store}/a.md`)).toBeUndefined();
+				expect(open.bash(`cat ${inbox}/a.md`)).toMatchObject({ block: true });
+				const noBash = install({ protect: { bash: false } });
+				expect(noBash.bash(`echo x > ${store}/a.md`)).toMatchObject({ block: true });
+				expect(noBash.bash(`git -C ${store} commit -m x`)).toMatchObject({ block: true });
+				expect(noBash.bash("echo x > .git/config")).toBeUndefined();
+				expect(noBash.bash("git commit -m x")).toBeUndefined();
+			} finally {
+				off();
+			}
+			const after = install();
+			expect(after.file("write", join(store, "a.md"))).toBeUndefined();
+			expect(after.bash(`echo x > ${store}/a.md`)).toBeUndefined();
+		});
+
+		it("withdraws only its own registration and shows the directories in /protect", async () => {
+			const off = registerProtectedDirs({ readOnlyDirs: [store] });
+			const offOther = registerProtectedDirs({ readOnlyDirs: [store], secretDirs: [inbox] });
+			try {
+				offOther();
+				const view = install();
+				expect(view.file("write", join(store, "a.md"))).toMatchObject({ block: true });
+				expect(view.file("read", join(inbox, "a.md"))).toBeUndefined();
+				await view.command("");
+				expect(view.notes.at(-1)).toContain(`registered directories (no write, bash included): ${store}`);
+				expect(view.notes.at(-1)).not.toContain("secret: no read");
+			} finally {
+				off();
+			}
+		});
+
+		it("is switched off by /protect off, like the lists", async () => {
+			const off = registerProtectedDirs({ readOnlyDirs: [store] });
+			try {
+				const view = install();
+				await view.command("off");
+				expect(view.file("write", join(store, "a.md"))).toBeUndefined();
+				expect(view.bash(`echo x > ${store}/a.md`)).toBeUndefined();
+			} finally {
+				off();
+			}
+		});
 	});
 });

@@ -78,9 +78,12 @@ describe("redirections", () => {
 		'echo "a > b"',
 		"grep -n '>' f",
 		"echo a\\>b",
-		"git commit -m 'rm -rf .git'",
 	])("is not a write: %s", (command) => {
 		expect(writes(command)).toEqual([]);
+	});
+
+	it("reads a git commit as a write to the working directory only, not to the words of its message", () => {
+		expect(writes("git commit -m 'rm -rf .git'")).toEqual(["."]);
 	});
 
 	it("reads an input redirection", () => {
@@ -293,8 +296,9 @@ describe("write commands", () => {
 		expect(reads("awk -F: -f prog.awk .env")).toEqual(["prog.awk", ".env"]);
 	});
 
-	it("does not track git or unknown programs", () => {
-		expect(hits("git checkout -- .env")).toEqual([]);
+	it("reads git as a write to its directory (not to the pathspecs) and does not track unknown programs", () => {
+		expect(hits("git checkout -- .env")).toEqual(["write:."]);
+		expect(hits("git status")).toEqual([]);
 		expect(hits("python -c \"open('.env','w')\"")).toEqual([]);
 		expect(hits("npm run build")).toEqual([]);
 		expect(hits("make clean")).toEqual([]);
@@ -611,7 +615,7 @@ describe("conformance table", () => {
 		["sed 's/a/b/' src/x.ts > out/y.ts", ["read:src/x.ts", "write:out/y.ts"]],
 		["tee .env < a", ["write:.env", "read:a"]],
 		["git status && git diff > /dev/null", []],
-		["git commit -m 'update .env handling'", []],
+		["git commit -m 'update .env handling'", ["write:."]],
 		["echo 'cat .env'", []],
 		['echo "rm -rf .git"', []],
 		["# rm -rf .git", []],
