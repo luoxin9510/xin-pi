@@ -706,8 +706,9 @@ class Scanner {
 				continue;
 			}
 			if (c === "(") {
-				if (words.length === 0 && this.peek(1) === "(") {
-					// `(( expression ))` is arithmetic, with no redirections; a `$(...)` inside it runs.
+				if (this.peek(1) === "(" && words.every((w) => RESERVED.has(plainLit(w) ?? "\0"))) {
+					// `(( expression ))` is arithmetic, with no redirections, also after `if`, `while`, `!` and the like;
+					// a `$(...)` inside it runs.
 					this.adv();
 					if (this.isArithmetic()) this.skipArithmetic();
 					else this.nested();

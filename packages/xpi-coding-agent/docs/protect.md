@@ -77,7 +77,8 @@ The reader also follows what it can see in the same command text:
 - Lists and pipelines (`&&`, `||`, `;`, `&`, `|`, `|&`): every member is read, whether or not it would run.
 - `(...)`, `{ ...; }`, `$(...)`, backticks, `<(...)`, `>(...)`, `if`, `while`, `for`, function bodies (`f() { ...; }` and
   `function f { ...; }`), a `$(...)` inside `$(( ))` arithmetic, to a depth of 8. A group nested deeper than 8 is skipped
-  unread (the reader moves on to its closing parenthesis), and the rest of the command line is read as usual.
+  unread (a best-effort skip that tracks quotes and parentheses only, so it may resume early, which means more
+  checking, not less), and the rest of the command line is read as usual.
   `(( ... ))` arithmetic has no redirections and `name=(a b c)` is an array assignment, not a command.
 - Wrappers: `env`, `sudo`, `doas`, `command`, `builtin`, `exec`, `nice`, `nohup`, `time`, `timeout`, `stdbuf`, `setsid`, and a path
   to the program (`/bin/rm`). `bash -c '...'`, `sh -c`, `zsh -c`, `eval '...'` with literal text are read in turn.

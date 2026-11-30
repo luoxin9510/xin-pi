@@ -388,6 +388,23 @@ describe("variables and cd", () => {
 		expect(writes("rm '~/x'")).toEqual(["~/x"]);
 	});
 
+	it("reads (( )) as arithmetic after reserved words, and a subshell elsewhere", () => {
+		for (const c of [
+			"if (( x > 2 )); then echo; fi",
+			"while (( i < 3 )); do i=1; done",
+			"until (( i >= n )); do :; done",
+			"! (( x > 2 ))",
+			"if :; then :; elif (( x > 2 )); then :; fi",
+			"if :; then (( x > 2 )); fi",
+			"while :; do (( i < 3 )); done",
+			"if :; then :; else (( x > 2 )); fi",
+		])
+			expect(hits(c), c).toEqual([]);
+		expect(writes("if (( $(rm .git/x) )); then :; fi")).toEqual([".git/x"]);
+		expect(writes("((echo a); rm .git/x)")).toEqual([".git/x"]);
+		expect(writes("((echo a) ) > .git/x")).toEqual([".git/x"]);
+	});
+
 	it("leaves an unresolved target alone, and checks the literal tail of a partial one", () => {
 		expect(writes("rm $UNKNOWN")).toEqual([]);
 		expect(writes("rm $(echo a)")).toEqual([]);
