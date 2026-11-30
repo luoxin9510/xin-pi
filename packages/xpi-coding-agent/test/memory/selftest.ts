@@ -28,8 +28,11 @@ import {
 	cliHelp,
 	estimateCost,
 	FETCH_SERVER,
+	gitSha,
 	helpKnowsMemory,
 	orderJobs,
+	portable,
+	portableResult,
 	runOne,
 } from "./harness.ts";
 import requestLogExtension, { stripCacheControl, summarisePayload } from "./request-log.ts";
@@ -1024,6 +1027,48 @@ function row(id: string, half: Half, arm: Arm, kind: VerdictKind, o: Partial<Row
 	};
 }
 
+function selftestPortable(): void {
+	const home = "/Users/someone";
+	const tmp = "/var/folders/ab/cd/T";
+	check(
+		"portable: the home directory becomes ~",
+		portable(`${home}/Developer/x/cli.js`, home, tmp) === "~/Developer/x/cli.js",
+	);
+	check(
+		"portable: the temp directory becomes $TMPDIR, also under /private",
+		portable(`${tmp}/memory-eval-1 /private${tmp}/memory-eval-2`, home, tmp) ===
+			"$TMPDIR/memory-eval-1 $TMPDIR/memory-eval-2",
+	);
+	check(
+		"portable: a temp directory under the home directory is $TMPDIR, not ~/...",
+		portable("/home/me/tmp/run-1", "/home/me", "/home/me/tmp") === "$TMPDIR/run-1",
+	);
+	check("portable: a root home leaves the text alone", portable("/etc/x", "/", "/nonexistent-tmp") === "/etc/x");
+	const file = portableResult(
+		{
+			cli: `${home}/Developer/xin-pi/dist/bundle/cli.js`,
+			rows: [{ dir: `${tmp}/memory-eval-9`, why: `at ${home}/x` }],
+		},
+		home,
+		tmp,
+	);
+	check(
+		"portable: a result file holds no home or temp path",
+		JSON.stringify(file) ===
+			JSON.stringify({
+				cli: "~/Developer/xin-pi/dist/bundle/cli.js",
+				rows: [{ dir: "$TMPDIR/memory-eval-9", why: "at ~/x" }],
+			}),
+		JSON.stringify(file),
+	);
+	const sha = gitSha(join(dirname(fileURLToPath(import.meta.url)), "run.ts"));
+	check(
+		"gitSha: a commit (+dirty) or undefined outside a checkout",
+		sha === undefined || /^[0-9a-f]{40}(\+dirty)?$/.test(sha),
+		String(sha),
+	);
+}
+
 function selftestAggregation(): void {
 	const rows = [
 		row("W1", "write", "plain", "save-right"),
@@ -1632,6 +1677,7 @@ export async function selftest(): Promise<void> {
 	selftestJudges();
 	selftestSession();
 	selftestPrefix();
+	selftestPortable();
 	selftestAggregation();
 	selftestFixtures();
 	selftestFetchServer();

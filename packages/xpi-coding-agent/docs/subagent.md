@@ -1393,7 +1393,7 @@ numbers that exist before the memory feature and after every change to it (`.scr
 and 25). It plays scripted owner conversations over `xpi --mode rpc` on real models, judges each run with string and file
 checks (no model judge), and reports saves right and wrong, reads right and wrong, and the prompt-cache numbers. By
 hand, real models, after `npm run build`; the copied OAuth token must have more than 30 minutes left (as for the
-delegation eval). Results go to `test/memory/results/<stamp>.json` (ignored by git). It has no product code: it runs on
+delegation eval). Results go to `test/memory/results/<stamp>.json` (ignored by git; the home directory is written `~` and the temp directory `$TMPDIR`, and `gitSha` is read when the run starts). It has no product code: it runs on
 the build as it is.
 
 **Arms** (what the run has):

@@ -50,7 +50,7 @@ What xin-pi adds to pi:
 - **Long-term memory**: say "remember that ..." and the agent saves a memory in a git store under `~/.pi/agent/memory/` through
   a gate (your quote is checked against what you typed, secrets and prompt markup are refused), shows one line, and lets
   you undo it with `/memory undo`, and `/memory promote` turns a proven one into an `AGENTS.md` rule; the next session starts with the index as one frozen message that does not disturb the
-  prompt cache. Memories that name a missing file, are past their review date or were doubted are marked `(unverified)`, `(review due)` or `(suspect)`; unconfirmed observed ones are archived; `/memory review` lists them and `/memory tidy` proposes merges and removals. A session that read web pages or an MCP server holds what it learned for your review (`/memory review`).
+  prompt cache. Memories that name a missing file, are past their review date or were doubted are marked `(unverified)`, `(review due)` or `(suspect)`; unconfirmed observed ones are archived; `/memory review` lists them and `/memory tidy` proposes merges and removals. A session that read web pages or an MCP server holds what it learned for your review (`/memory review`). If the agent says it will remember something and saves nothing, you get a one-line notice and the agent a one-line reminder on the next prompt.
   On by default; `--no-memory` turns it off ([docs/memory.md](docs/memory.md)).
 - **Checks after edits**: name your type-check or lint commands in the `checks.commands` setting and xpi runs them after
   each turn that changed something, then shows the model the errors that are new, before its next request

@@ -574,7 +574,7 @@ async function review(pi: ExtensionAPI, rt: Runtime, ctx: ExtensionCommandContex
 			if (choice === "accept" || choice === "edit reason") {
 				let reason: string | undefined;
 				if (choice === "edit reason") {
-					const typed = await ctx.ui.input?.("Reason (one line)", neutralise(item.flag ?? ""));
+					const typed = await ctx.ui.input?.("Reason (one line)", "");
 					if (typed === undefined || typed.trim() === "") continue;
 					reason = typed;
 				}

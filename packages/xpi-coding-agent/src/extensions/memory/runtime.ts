@@ -39,6 +39,8 @@ export interface Runtime {
 	warnedProtect: boolean;
 	/** The corrupt `usage.json` notice was shown in this session. */
 	warnedUsage: boolean;
+	/** A `memory__save` succeeded (saved or held for review) since the run began; the claim notice looks at it. */
+	savedThisRun: boolean;
 }
 
 export function newRuntime(pi: ExtensionAPI, settings: MemorySettings): Runtime {
@@ -53,6 +55,7 @@ export function newRuntime(pi: ExtensionAPI, settings: MemorySettings): Runtime 
 		warnedOverride: false,
 		warnedProtect: false,
 		warnedUsage: false,
+		savedThisRun: false,
 	};
 }
 

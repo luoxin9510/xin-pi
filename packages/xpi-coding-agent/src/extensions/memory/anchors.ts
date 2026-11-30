@@ -95,8 +95,17 @@ export function candidatePaths(text: string): string[] {
 }
 
 /** `~` collapsed for storage in a file that may move between machines with the same home layout. */
-function collapseHome(path: string, home: string): string {
+export function collapseHome(path: string, home: string): string {
 	return path === home ? "~" : path.startsWith(home + sep) ? `~/${path.slice(home.length + 1)}` : path;
+}
+
+/** The form an absolute path is stored in: relative to the project root inside it (project layer), else `~` collapsed. */
+export function storedAnchor(absolute: string, layer: Layer, root: string | undefined, home = homedir()): string {
+	if (layer === "project" && root !== undefined) {
+		const rel = relative(root, absolute);
+		if (rel !== "" && !rel.startsWith("..") && !isAbsolute(rel)) return rel.split(sep).join("/");
+	}
+	return collapseHome(absolute, home);
 }
 
 /**
@@ -121,14 +130,7 @@ export function extractAnchors(text: string, options: ExtractOptions): string[] 
 			!isFile(absolute)
 		)
 			continue;
-		let stored: string;
-		if (options.layer === "project" && options.root !== undefined) {
-			const rel = relative(options.root, absolute);
-			stored =
-				rel !== "" && !rel.startsWith("..") && !isAbsolute(rel)
-					? rel.split(sep).join("/")
-					: collapseHome(absolute, home);
-		} else stored = collapseHome(absolute, home);
+		const stored = storedAnchor(absolute, options.layer, options.root, home);
 		if (!out.includes(stored)) out.push(stored);
 	}
 	return out;

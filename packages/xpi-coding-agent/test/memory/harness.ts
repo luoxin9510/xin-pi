@@ -4,7 +4,7 @@
 
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { cacheHitRate } from "../delegation/metrics.ts";
@@ -488,3 +488,41 @@ export function report(rows: Row[], context: { cli: string; runs: number; arms: 
 
 /** Absolute path of a CLI argument. */
 export const resolvePath = (path: string) => resolve(path);
+
+/**
+ * `text` with the user's home directory written `~` and the OS temp directory `$TMPDIR`, so a result file that is shared
+ * or committed carries no local path (the temp directory goes first: it may sit under the home directory).
+ */
+export function portable(text: string, home: string = homedir(), tmp: string = tmpdir()): string {
+	let out = text;
+	const tmps = new Set([tmp.replace(/\/+$/, ""), `/private${tmp}`.replace(/\/+$/, "")]);
+	// The longer spelling first, or `/private/var/...` would leave its `/private` prefix behind.
+	for (const root of [...tmps].sort((a, b) => b.length - a.length)) if (root) out = out.split(root).join("$TMPDIR");
+	const trimmed = home.replace(/\/+$/, "");
+	if (trimmed && trimmed !== "/") out = out.split(trimmed).join("~");
+	return out;
+}
+
+/** A result file with every string in it passed through {@link portable}. */
+export function portableResult<T>(result: T, home?: string, tmp?: string): T {
+	return JSON.parse(portable(JSON.stringify(result), home, tmp)) as T;
+}
+
+/** The commit of the build that was measured: the checkout that holds the CLI. `+dirty` when tracked files differ. */
+export function gitSha(cli: string): string | undefined {
+	const cwd = dirname(cli);
+	try {
+		const sha = execFileSync("git", ["rev-parse", "HEAD"], { cwd, stdio: ["ignore", "pipe", "ignore"] })
+			.toString("utf8")
+			.trim();
+		const dirty = execFileSync("git", ["status", "--porcelain", "--untracked-files=no"], {
+			cwd,
+			stdio: ["ignore", "pipe", "ignore"],
+		})
+			.toString("utf8")
+			.trim();
+		return dirty ? `${sha}+dirty` : sha;
+	} catch {
+		return undefined;
+	}
+}

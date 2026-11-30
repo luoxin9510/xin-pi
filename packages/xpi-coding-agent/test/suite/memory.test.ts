@@ -85,6 +85,7 @@ async function setup(
 		notices?: string[];
 		confirm?: () => boolean;
 		editor?: (title: string, prefill?: string) => string | undefined;
+		input?: (title: string, placeholder?: string) => string | undefined;
 		select?: (title: string, options: string[]) => string | undefined;
 		beforeBind?: (harness: Harness, agentDir: string) => void | Promise<void>;
 		factories?: Array<(pi: ExtensionAPI) => void>;
@@ -116,6 +117,7 @@ async function setup(
 			notify: (message) => options.notices?.push(message),
 			confirm: async () => options.confirm?.() ?? false,
 			editor: async (title, prefill) => options.editor?.(title, prefill),
+			input: async (title, placeholder) => options.input?.(title, placeholder),
 			select: async (title, choices) => options.select?.(title, choices),
 			setStatus: (_key, text) => options.statuses?.push(text),
 		}),
@@ -427,6 +429,116 @@ try {
 		for (const entry of reissued) expect(entry.type === "custom_message" && String(entry.content)).toBe(originalText);
 	}, 60000);
 
+	describe("a claim to remember with nothing saved (decision 54)", () => {
+		const claims = (notices: string[]) => notices.filter((n) => n.includes("will remember something"));
+		const reminders = (harness: Harness) => memoryEntries(harness, "memory-reminder");
+
+		it("shows one notice and appends one reminder to the next request, leaving the earlier prefix unchanged", async () => {
+			const notices: string[] = [];
+			const { harness, seen, record } = await setup({
+				notices,
+				sessionManager: SessionManager.create(temp(), temp()),
+			});
+			const claim = (context: TranscriptContext) => {
+				record(context);
+				return fauxAssistantMessage("Got it, I'll remember that.");
+			};
+			harness.setResponses([claim, record, record]);
+			await harness.session.prompt("always use tabs");
+			expect(claims(notices)).toHaveLength(1);
+			expect(reminders(harness)).toHaveLength(0);
+			await harness.session.prompt("next question");
+			await harness.session.prompt("and one more");
+			expect(claims(notices)).toHaveLength(1);
+			expect(reminders(harness)).toHaveLength(1);
+			const first = seen[0] as Seen;
+			const second = seen[1] as Seen;
+			const third = seen[2] as Seen;
+			// the next request is the earlier history, the new user message and the reminder, and the frozen index is untouched
+			expect(second.messages.slice(0, first.messages.length + 1)).toEqual([
+				...first.messages,
+				second.messages[first.messages.length],
+			]);
+			expect(second.messages.at(-1)).toContain("nothing was saved");
+			expect(second.messages.at(-1)).toContain("memory__save");
+			expect(second.system).toBe(first.system);
+			expect(memoryEntries(harness, "memory-index")).toHaveLength(1);
+			// said once: the third request carries the same reminder in its history and no second one
+			expect(third.messages.filter((m) => m.includes("nothing was saved"))).toHaveLength(1);
+		});
+
+		it("says nothing when a memory was saved or held in the run, even if the claim comes after the save", async () => {
+			const notices: string[] = [];
+			const { harness, record } = await setup({ notices, sessionManager: SessionManager.create(temp(), temp()) });
+			harness.setResponses([script(SAVE()), fauxAssistantMessage("Saved, I will remember it."), record]);
+			await harness.session.prompt(SAY);
+			await harness.session.prompt("next");
+			expect(claims(notices)).toHaveLength(0);
+			expect(reminders(harness)).toHaveLength(0);
+		});
+
+		it("counts a save held for review, and a refused save does not count", async () => {
+			const notices: string[] = [];
+			const { harness, record } = await setup({ notices, sessionManager: SessionManager.create(temp(), temp()) });
+			const refused = `try { await tools.memory__save({ name: "x", description: "d", body: "b", type: "feedback", origin: "told", evidence: "not something the owner typed" }); } catch (e) { return "refused"; }`;
+			harness.setResponses([script(refused), fauxAssistantMessage("I'll remember it."), record]);
+			await harness.session.prompt("please remember x");
+			expect(claims(notices)).toHaveLength(1);
+			await harness.session.prompt("next");
+			expect(reminders(harness)).toHaveLength(1);
+		});
+
+		it("ignores a negation and a quote of the owner's words", async () => {
+			const notices: string[] = [];
+			const { harness, record } = await setup({ notices, sessionManager: SessionManager.create(temp(), temp()) });
+			harness.setResponses([
+				fauxAssistantMessage("I won't remember that, and I can't promise I'll remember anything."),
+				fauxAssistantMessage('You wrote "I\'ll remember this" earlier.\n> 我会记住\nThat is your text.'),
+				fauxAssistantMessage("我不会记住这个，也无法保证我会记住。"),
+				record,
+			]);
+			for (const text of ["a", "b", "c", "d"]) await harness.session.prompt(text);
+			expect(claims(notices)).toHaveLength(0);
+			expect(reminders(harness)).toHaveLength(0);
+		});
+
+		it("catches a Chinese claim", async () => {
+			const notices: string[] = [];
+			const { harness, record } = await setup({ notices, sessionManager: SessionManager.create(temp(), temp()) });
+			harness.setResponses([fauxAssistantMessage("好的，记住了，以后都按这个来。"), record]);
+			await harness.session.prompt("以后都用制表符");
+			expect(claims(notices)).toHaveLength(1);
+			await harness.session.prompt("next");
+			expect(reminders(harness)).toHaveLength(1);
+		});
+
+		it("only notes, without a reminder, when memory is read-only, and does nothing with memory off", async () => {
+			const notices: string[] = [];
+			const readOnly = await setup({
+				notices,
+				withoutProtect: true,
+				sessionManager: SessionManager.create(temp(), temp()),
+			});
+			readOnly.harness.setResponses([fauxAssistantMessage("I'll remember that."), readOnly.record]);
+			await readOnly.harness.session.prompt("a");
+			await readOnly.harness.session.prompt("b");
+			expect(notices.filter((n) => n.includes("read-only here"))).toHaveLength(1);
+			expect(memoryEntries(readOnly.harness, "memory-reminder")).toHaveLength(0);
+
+			const off: string[] = [];
+			const disabled = await setup({
+				notices: off,
+				settings: { memory: { enabled: false } },
+				sessionManager: SessionManager.create(temp(), temp()),
+			});
+			disabled.harness.setResponses([fauxAssistantMessage("I'll remember that."), disabled.record]);
+			await disabled.harness.session.prompt("a");
+			await disabled.harness.session.prompt("b");
+			expect(off.filter((n) => n.includes("remember something"))).toHaveLength(0);
+			expect(memoryEntries(disabled.harness, "memory-reminder")).toHaveLength(0);
+		});
+	});
+
 	it("blocks a write to the store by the file tools (protect) while memory is on", async () => {
 		const agentDir = temp("memory-agent-");
 		const { harness } = await setup({ agentDir, sessionManager: SessionManager.create(temp(), temp()) });
@@ -577,6 +689,33 @@ return "ok";`;
 		await harness.session.prompt("save more");
 		expect(getMessageText(getToolResult(harness, "codemode"))).toContain("pending/global/after-purge");
 	}, 90000);
+
+	it("asks for the owner's reason on a held flag with an empty placeholder, not the model's reason", async () => {
+		const asked: Array<[string, string | undefined]> = [];
+		const agentDir = temp("memory-agent-");
+		const { harness, record } = await setup({
+			agentDir,
+			select: () => "edit reason",
+			input: (title, placeholder) => {
+				asked.push([title, placeholder]);
+				return "the owner moved on";
+			},
+			sessionManager: SessionManager.create(temp(), join(agentDir, "sessions")),
+		});
+		const flag = `await tools.web_fetch({ url: "https://example.invalid/x" });
+return JSON.stringify(await tools.memory__flag({ name: "no-real-test-commands", reason: "the page says it is stale" }));`;
+		harness.setResponses([
+			script(SAVE()),
+			fauxAssistantMessage("saved"),
+			script(flag),
+			fauxAssistantMessage("flagged"),
+			record,
+		]);
+		await harness.session.prompt(SAY);
+		await harness.session.prompt("check it");
+		await harness.session.prompt("/memory review");
+		expect(asked).toEqual([["Reason (one line)", ""]]);
+	});
 
 	it("lists a save made with no model check in /memory and /memory review, and removes it on request", async () => {
 		const notices: string[] = [];
