@@ -20,8 +20,11 @@ const PATTERNS: Array<[string, RegExp]> = [
 
 const ASSIGNMENT =
 	/\b(?:password|passwd|secret|token|api[_-]?key|credential)[A-Za-z0-9_]*["']?\s*[:=]\s*["']?([^\s"']{8,})/gi;
-// A 32 to 64 digit hex string is a hash unless the words around it call it a key, a token or a secret.
-const HEX_KEY = /(?:key|token|secret|密钥|令牌)[^\n]{0,24}?(?<![0-9a-fA-F])[0-9a-f]{32,64}(?![0-9a-fA-F])/i;
+// A 32 to 64 digit hex string is a hash unless the words around it call it a key, a token or a secret. The English words
+// stand alone ("keyed", "tokenizer" do not count; "api_key" does); a value of exactly 40 or 64 digits is a git or sha256
+// digest, as in LONG_RUN.
+const HEX_KEY =
+	/(?:(?<![A-Za-z])(?:key|token|secret)s?(?![A-Za-z])|密钥|令牌)[^\n]{0,24}?(?<![0-9a-fA-F])([0-9a-f]{32,64})(?![0-9a-fA-F])/gi;
 // "the password is hunter2", "密码是 abc12345": a value after the word, with a digit, mixed case or a symbol in it.
 const PROSE = /(?:password|passwd|passcode|口令|密码)\s*(?:is|was|:|：|是|为)\s*["'“]?([^\s"'”,;，。]{6,})/gi;
 const LONG_RUN = /[A-Za-z0-9+/=_-]{32,}/g;
@@ -48,7 +51,9 @@ export function findSecret(text: string): string | undefined {
 	for (const match of text.matchAll(ASSIGNMENT)) {
 		if (!PLACEHOLDER.test(match[1] ?? "")) return "assignment of a password, token or key";
 	}
-	if (HEX_KEY.test(text)) return "hex key";
+	for (const match of text.matchAll(HEX_KEY)) {
+		if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(match[1] ?? "")) return "hex key";
+	}
 	for (const match of text.matchAll(PROSE)) {
 		const value = match[1] ?? "";
 		if (PLACEHOLDER.test(value)) continue;

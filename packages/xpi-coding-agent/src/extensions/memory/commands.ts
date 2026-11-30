@@ -313,7 +313,7 @@ async function undo(
 
 /** The `sed` of the purge's message filter: keeps an earlier subject's verb and reference, drops its words. */
 export const purgeMsgFilter = (layer: string, name: string): string =>
-	`sed -E 's#^(undo )?([a-z]+) (pending/)?${layer}/${name}: .*#\\1\\2 \\3${layer}/${name}: (purged)#'`;
+	`sed -E 's#^((undo )*)([a-z]+) (pending/)?${layer}/${name}: .*#\\1\\3 \\4${layer}/${name}: (purged)#'`;
 
 const GREP_SAFE = /^[a-z0-9-]+$/;
 

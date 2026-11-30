@@ -105,7 +105,8 @@ describe("secrets", () => {
 		["assignment of a password, token or key", "password = notarealpassword"],
 		["long random string", "aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY"],
 		["hex key", "the api key is 0123456789abcdef0123456789abcdef"],
-		["hex key", "the secret is 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"],
+		["hex key", "the secret is 0123456789abcdef0123456789abcdef0123456789abcdef"],
+		["hex key", "the api_key 0123456789abcdef0123456789abcdef"],
 		["GitLab token", `glpat-${"a1B2".repeat(5)}`],
 		["password stated in words", "the password is hunter2"],
 		["password stated in words", "密码是 abc12345"],
@@ -131,6 +132,9 @@ describe("secrets", () => {
 		"the commit 0123456789abcdef0123456789abcdef is fine",
 		"InternalPrefixedSessionTokenBudgetAccountingHelper",
 		"密码是一个很重要的东西",
+		"commit key change landed in a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2",
+		"token budget keyed by session uuid 550e8400e29b41d4a716446655440000",
+		"the secret digest 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 	];
 	for (const text of nearMisses) {
 		it(`passes ${text}`, () => {

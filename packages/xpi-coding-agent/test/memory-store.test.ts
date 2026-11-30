@@ -675,6 +675,16 @@ describe("purge message filter", () => {
 	});
 });
 
+describe("purge message filter, repeated undo", () => {
+	it("keeps every undo of a subject", () => {
+		const out = execFileSync("sh", ["-c", purgeMsgFilter("global", "x")], {
+			input: "undo undo add global/x: words here\n",
+			encoding: "utf8",
+		});
+		expect(out.trimEnd()).toBe("undo undo add global/x: (purged)");
+	});
+});
+
 describe("owner edits", () => {
 	it("run the shape, character and secret stages", () => {
 		const ok =
@@ -798,6 +808,19 @@ describe("compaction re-send (the latest-entry rule)", () => {
 			user("u3"),
 		];
 		expect(afterCompaction(bothKept, "i2")).toEqual({});
+	});
+
+	it("keeps the last occurrence of a repeated change: save, remove, save ends on saved", () => {
+		const remove = entry("w2", {
+			type: "custom",
+			customType: "memory-write",
+			data: { op: "remove", layer: "global", name: "a", by: "model" },
+		});
+		const lines = afterCompaction(
+			[index("i1", "<memory>X</memory>"), written("w1", "a"), remove, written("w3", "a"), user("u1"), user("u2")],
+			"u2",
+		).changes?.details.lines;
+		expect(lines).toEqual(["- removed global/a", "- saved global/a"]);
 	});
 
 	it("re-sends the consolidated changes after a re-sent index, even with no earlier changes message, and with a kept index only when a record fell out", () => {

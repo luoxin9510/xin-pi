@@ -151,7 +151,10 @@ export function afterCompaction(
 	// The consolidated changes: every changes message and every model write on the branch, in order, without repeats.
 	const lines: string[] = [];
 	const push = (value: string) => {
-		if (!lines.includes(value)) lines.push(value);
+		// A repeat moves the line to the end: the last occurrence wins ("saved a, removed a, saved a" ends on "saved").
+		const at = lines.indexOf(value);
+		if (at !== -1) lines.splice(at, 1);
+		lines.push(value);
 	};
 	let beforeCut = false;
 	let reissuedAt = -1;
