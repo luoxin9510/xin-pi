@@ -676,6 +676,8 @@ pi.on("agent_start", async (_event, ctx) => {});
 
 pi.on("agent_end", async (event, ctx) => {
   // event.messages - messages from this low-level run
+  // event.willRetry - true when an automatic retry or stream recovery follows this end, so it is not the end of the
+  // prompt. False for a compaction retry after a truncated or overflowing reply, and for queued work that starts a new segment.
 });
 
 let addedReviewReminder = false;

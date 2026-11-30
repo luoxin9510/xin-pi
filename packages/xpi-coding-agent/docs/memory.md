@@ -260,12 +260,12 @@ Text of your memories goes to the tidy model: that is the one place bodies are s
 The model is told to call `memory__save` in the same turn in which it says it will remember something. When it does not, the
 extension notices. After each prompt (including its automatic retries and stream recoveries; an end that will be retried is skipped) it looks at the assistant's visible
 text for a claim to remember ("I'll remember", "I will remember", "I've noted", "noted for next time", "I'll keep that in
-mind", "记住了", "我会记住", "记下了", "以后都按", "下次会", and a few more; the table is `CLAIM_PATTERNS` in `claim.ts`). Text
+mind", "记住了", "我会记住", "记下了", "以后都按", "下次会先…", and a few more; the table is `CLAIM_PATTERNS` in `claim.ts`). Text
 in quotation marks (double, single or typographic), backticks or a `>` block is skipped (your own words may contain the
 phrase), and so is a clause with a negation ("I won't remember", "I can't promise I'll remember", "不会记住"); `but`, `但`,
 `不过` and `;` start a new clause. Detection is by keyword, so it can also fire on a sentence like "I'll remember to run X
 first", which is not a promise to remember across sessions; the reminder says to ignore it then. If no `memory__save` succeeded in the run
-(saved or held for your review counts; refused does not; a save made before a retry still counts), you get one interface line: `memory: the reply said it will remember
+(saved or held for your review counts; refused does not; a save or a claim made before a retry still counts; a reply that ended in error, abort or truncation is not counted, and a truncated final reply is skipped because compaction may retry it), you get one interface line: `memory: the reply said it will remember
 something, but nothing was saved`, and the next prompt carries one short appended `memory-reminder` message that asks the
 model to save it now if it was such a promise, or to correct what it said. The reminder is appended after your next message like a `memory-changes`
 message; the frozen index is never rebuilt, so the prompt cache prefix does not move. No model call. It fires at most once per
