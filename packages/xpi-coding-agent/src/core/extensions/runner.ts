@@ -446,6 +446,7 @@ export class ExtensionRunner {
 		this.runtime.getActiveTools = actions.getActiveTools;
 		this.runtime.getAllTools = actions.getAllTools;
 		this.runtime.getSettings = actions.getSettings;
+		this.runtime.getGlobalSettings = actions.getGlobalSettings;
 		this.runtime.setActiveTools = actions.setActiveTools;
 		this.runtime.refreshTools = actions.refreshTools;
 		this.runtime.getCommands = actions.getCommands;
@@ -1634,10 +1635,13 @@ export class ExtensionRunner {
 		images: ImageContent[] | undefined,
 		source: InputSource,
 		streamingBehavior?: "steer" | "followUp",
+		pasted?: Array<[number, number]>,
 	): Promise<InputEventResult> {
 		const ctx = this.createContext();
 		let currentText = text;
 		let currentImages = images;
+		// The ranges belong to the text as received: a handler that transformed it makes them meaningless.
+		let currentPasted = pasted && pasted.length > 0 ? pasted : undefined;
 
 		for (const { ext, handlers } of snapshotEventHandlers(this.extensions, "input")) {
 			for (const handler of handlers) {
@@ -1649,10 +1653,12 @@ export class ExtensionRunner {
 						source,
 						streamingBehavior,
 					};
+					if (currentPasted) event.pasted = currentPasted.map(([a, b]): [number, number] => [a, b]);
 					const result = (await handler(event, ctx)) as InputEventResult | undefined;
 					if (result?.action === "handled") return result;
 					if (result?.action === "transform") {
 						currentText = result.text;
+						currentPasted = undefined;
 						currentImages = result.images ?? currentImages;
 					}
 				} catch (err) {
