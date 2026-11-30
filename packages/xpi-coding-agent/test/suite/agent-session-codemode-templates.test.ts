@@ -10,6 +10,8 @@ import type { AgentTool } from "xpi-agent-core";
 import { fauxAssistantMessage, fauxToolCall } from "xpi-ai";
 import type { ToolResultMessage } from "xpi-ai/compat";
 import type { ExtensionAPI, ExtensionContext } from "../../src/core/extensions/types.ts";
+import { DefaultResourceLoader } from "../../src/core/resource-loader.ts";
+import { SettingsManager } from "../../src/core/settings-manager.ts";
 import { createSyntheticSourceInfo } from "../../src/core/source-info.ts";
 import {
 	createToolDefinitionFromAgentTool,
@@ -278,6 +280,81 @@ describe("loadSkill from a script", () => {
 	});
 });
 
+describe("allowed-tools of a skill", () => {
+	let root: string;
+	let harness: Harness | undefined;
+	beforeEach(() => {
+		root = mkdtempSync(join(tmpdir(), "xpi-allowed-tools-"));
+		vi.stubEnv("XPI_CODING_AGENT_DIR", join(root, "agent"));
+	});
+	afterEach(() => {
+		harness?.cleanup();
+		harness = undefined;
+		vi.unstubAllEnvs();
+		rmSync(root, { recursive: true, force: true });
+	});
+
+	it("neither grants nor restricts: another tool stays callable, and a tool that is not registered stays uncallable", async () => {
+		const skillDir = join(root, "skills", "narrow");
+		mkdirSync(skillDir, { recursive: true });
+		const skillPath = join(skillDir, "SKILL.md");
+		// Lists `Read` and a tool no one registered; `echo` is not listed.
+		writeFileSync(
+			skillPath,
+			"---\nname: narrow\ndescription: Narrow.\nallowed-tools: Read mcp__ghost__haunt\n---\nBody.\n",
+		);
+		const extensionsResult = await createTestExtensionsResult(
+			[
+				createCodemodeExtension(),
+				(pi: ExtensionAPI) => pi.registerTool(createToolDefinitionFromAgentTool(echoTool as AgentTool)),
+			],
+			root,
+		);
+		const resourceLoader = {
+			...createTestResourceLoader({ extensionsResult }),
+			getSkills: () => ({
+				skills: [
+					{
+						name: "narrow",
+						description: "Narrow.",
+						filePath: skillPath,
+						baseDir: skillDir,
+						disableModelInvocation: false,
+						allowedTools: [],
+						sourceInfo: createSyntheticSourceInfo(skillPath, {
+							source: "local",
+							scope: "user",
+							origin: "top-level",
+							baseDir: root,
+						}),
+					},
+				],
+				diagnostics: [],
+			}),
+		};
+		harness = await createHarness({ initialActiveToolNames: ["codemode"], resourceLoader });
+		await harness.session.bindExtensions({ uiContext: createTestUiContext() });
+		harness.session.setActiveToolsByName(["codemode", "echo"]);
+		const before = harness.session.getCallableToolNames().slice().sort();
+		const result = await run(
+			harness,
+			`const loaded = await loadSkill("narrow", { json: true });
+const echoed = await tools.echo({ text: "unlisted" });
+let ghost;
+try { ghost = await tools.mcp__ghost__haunt({}); } catch (error) { ghost = "refused: " + error.message; }
+return { missing: loaded.missing, echoed, ghost };`,
+		);
+		const value = JSON.parse(resultText(result)) as { missing: string[]; echoed: string; ghost: string };
+		// A tool outside the list is still callable; the list is information only.
+		expect(value.echoed).toBe("echo: unlisted");
+		// A tool nobody registered is reported as missing and stays uncallable.
+		expect(value.missing).toContain("mcp__ghost__haunt");
+		expect(value.ghost).toMatch(/^refused: /);
+		expect(harness.session.getCallableToolNames().slice().sort()).toEqual(before);
+		expect(harness.session.getCallableToolNames()).not.toContain("mcp__ghost__haunt");
+	});
+});
+
 describe("template session trust and skills", () => {
 	let root: string;
 	beforeEach(() => {
@@ -309,6 +386,30 @@ describe("template session trust and skills", () => {
 		const trusted = createTemplateSession(fakePi(), () => true);
 		trusted.scan(ctx(true));
 		expect(trusted.templates().map((template) => template.name)).toEqual(["mine"]);
+	});
+
+	it("gives a template directory only to a directory-style skill (SKILL.md), not to a root-level foo.md", () => {
+		const skills = join(root, "skills");
+		mkdirSync(join(skills, "codemode-templates"), { recursive: true });
+		writeFileSync(join(skills, "codemode-templates", "stray.js"), MINE);
+		writeFileSync(join(skills, "foo.md"), "---\nname: foo\ndescription: Root-level skill.\n---\nBody.\n");
+		const dirSkill = join(skills, "bar");
+		mkdirSync(join(dirSkill, "codemode-templates"), { recursive: true });
+		writeFileSync(join(dirSkill, "SKILL.md"), "---\nname: bar\ndescription: Directory skill.\n---\nBody.\n");
+		writeFileSync(join(dirSkill, "codemode-templates", "own.js"), MINE);
+		const session = createTemplateSession(
+			fakePi([
+				{ name: "skill:foo", path: join(skills, "foo.md") },
+				{ name: "skill:bar", path: join(dirSkill, "SKILL.md") },
+			]),
+			() => true,
+		);
+		session.scan(ctx(false));
+		expect(session.templates().map((template) => `${template.namespace}.${template.name}`)).toEqual([
+			"skill__bar.own",
+		]);
+		// The skill itself still loads.
+		expect(session.skillLoader().load("foo")).toMatchObject({ body: "Body." });
 	});
 
 	it("loads a skill with its body, its own templates' namespace and its tools; refuses a disabled one", () => {
@@ -483,5 +584,100 @@ export default async function lookup(params) {
 	it("says nothing about hidden templates before MCP could have spoken", async () => {
 		const { notifications } = await setup("late");
 		expect(notifications.filter((text) => text.includes("hidden templates"))).toEqual([]);
+	});
+});
+
+describe("skills, templates and project trust, through the resource loader", () => {
+	let root: string;
+	let harness: Harness | undefined;
+	beforeEach(() => {
+		root = mkdtempSync(join(tmpdir(), "xpi-skill-trust-"));
+		vi.stubEnv("XPI_CODING_AGENT_DIR", join(root, "agent"));
+		mkdirSync(join(root, "agent"), { recursive: true });
+		// Two project skills, one under `.pi/skills` and one under `.agents/skills`, each with a template directory.
+		for (const [dir, name] of [
+			[join(root, "project", ".pi", "skills", "pi-skill"), "pi-skill"],
+			[join(root, "project", ".agents", "skills", "agents-skill"), "agents-skill"],
+		] as const) {
+			mkdirSync(join(dir, "codemode-templates"), { recursive: true });
+			writeFileSync(
+				join(dir, "SKILL.md"),
+				`---\nname: ${name}\ndescription: Project skill ${name}.\n---\nBody of ${name}.\n`,
+			);
+			writeFileSync(join(dir, "codemode-templates", "shout.js"), MINE);
+			// A file that is read at all leaves a diagnostic that names it.
+			writeFileSync(join(dir, "codemode-templates", "unreadable-marker.js"), "no header at all\n");
+		}
+	});
+	afterEach(() => {
+		harness?.cleanup();
+		harness = undefined;
+		vi.unstubAllEnvs();
+		rmSync(root, { recursive: true, force: true });
+	});
+
+	async function start(trusted: boolean) {
+		const project = join(root, "project");
+		const loader = new DefaultResourceLoader({
+			cwd: project,
+			agentDir: join(root, "agent"),
+			settingsManager: SettingsManager.create(project, join(root, "agent"), { projectTrusted: trusted }),
+		});
+		await loader.reload();
+		const extensionsResult = await createTestExtensionsResult([createCodemodeExtension()], root);
+		const resourceLoader = { ...createTestResourceLoader({ extensionsResult }), getSkills: () => loader.getSkills() };
+		harness = await createHarness({ initialActiveToolNames: ["codemode"], resourceLoader });
+		harness.settingsManager.setProjectTrusted(trusted);
+		const notifications: string[] = [];
+		// The session scans the working directory of the harness: its own project templates live there.
+		mkdirSync(join(harness.tempDir, ".pi", "codemode-templates"), { recursive: true });
+		writeFileSync(join(harness.tempDir, ".pi", "codemode-templates", "mine.js"), MINE);
+		writeFileSync(join(harness.tempDir, ".pi", "codemode-templates", "project-marker.js"), "no header at all\n");
+		await harness.session.bindExtensions({
+			uiContext: createTestUiContext({ notify: (message) => notifications.push(message) }),
+		});
+		harness.session.setActiveToolsByName(["codemode"]);
+		return { harness, loader, notifications };
+	}
+
+	it("gives no templates and reads no file of a project's skills when the project is not trusted", async () => {
+		const { harness, loader, notifications } = await start(false);
+		expect(loader.getSkills().skills.map((skill) => skill.name)).not.toContain("pi-skill");
+		expect(loader.getSkills().skills.map((skill) => skill.name)).not.toContain("agents-skill");
+		const description = harness.session.agent.state.tools.find((tool) => tool.name === "codemode")?.description ?? "";
+		expect(description).not.toContain("skill__pi_skill");
+		expect(description).not.toContain("skill__agents_skill");
+		const result = await run(
+			harness,
+			`return { list: await listNamespaces({ json: true }), skill: await loadSkill("pi-skill"), other: await loadSkill("agents-skill") }`,
+		);
+		const value = JSON.parse(resultText(result)) as { list: { name: string }[]; skill: string; other: string };
+		expect(value.list.map((entry) => entry.name).filter((name) => name.startsWith("skill__"))).toEqual([]);
+		expect(value.list.map((entry) => entry.name)).not.toContain("my_templates");
+		expect(value.skill).toContain('No skill "pi-skill"');
+		expect(value.other).toContain('No skill "agents-skill"');
+		expect(notifications.join("\n")).not.toContain("unreadable-marker");
+		expect(notifications.join("\n")).not.toContain("project-marker");
+	});
+
+	it("gives a trusted project's skills their templates", async () => {
+		const { harness, loader, notifications } = await start(true);
+		// The trusted project's directory is read: its broken file leaves a diagnostic.
+		expect(notifications.join("\n")).toContain("project-marker");
+		expect(loader.getSkills().skills.map((skill) => skill.name)).toEqual(
+			expect.arrayContaining(["pi-skill", "agents-skill"]),
+		);
+		const result = await run(
+			harness,
+			`return { list: await listNamespaces({ json: true }), skill: await loadSkill("pi-skill", { json: true }) }`,
+		);
+		const value = JSON.parse(resultText(result)) as {
+			list: { name: string; templates: number }[];
+			skill: { templates: { call: string }[] };
+		};
+		const names = value.list.filter((entry) => entry.name.startsWith("skill__")).map((entry) => entry.name);
+		expect(names).toEqual(expect.arrayContaining(["skill__pi_skill", "skill__agents_skill"]));
+		expect(value.list.map((entry) => entry.name)).toContain("my_templates");
+		expect(value.skill.templates.map((entry) => entry.call)).toEqual(["templates.skill__pi_skill.shout"]);
 	});
 });
