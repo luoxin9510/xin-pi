@@ -67,9 +67,10 @@ Codemode scripts call `tools.memory__save({...})`, `tools.memory__remove({ name,
 The gate checks, in order: the layer; the shape (name rule `[a-z0-9-]`, one-line description, body size, evidence or check
 by origin); the index line (at most `memory.maxLineChars`, 200); characters (control, invisible and bidi characters, the
 Unicode tag block and text that imitates the prompt's markup such as `</memory>` are refused); secrets (private keys, cloud and
-API tokens, JWTs, bearer tokens, passwords in URLs, `password=` assignments and long random strings are refused, and the
+API tokens, GitLab tokens, JWTs, bearer tokens, passwords in URLs, `password=` assignments, "the password is ..." in words, a 32 to 64 digit hex
+string next to the word key, token or secret, and long random strings that mix digits and letters (an identifier of letters only is fine) are refused, and the
 refusal never repeats the value; there is no switch to turn the scan off); the evidence; the replace rules (a name that exists
-needs `replaces`; a `told` memory can only be rewritten or removed with a new quote from you); outside content (below); and the
+needs `replaces`; a held (pending) save never overwrites an item with the same name that waits for your review; a `told` memory can only be rewritten or removed with a new quote from you); outside content (below); and the
 cap on the frozen index (`memory.maxIndexTokens`, 4000 estimated tokens: over it the save fails and names the five least
 recently updated memories, nothing is truncated).
 
@@ -95,14 +96,17 @@ unaffected: the quote is what you typed. A shell that fetches (`curl`, `gh`) is 
 
 ## What the model sees: the frozen index
 
-At the first request of a session the extension appends one message (`memory-index`) after your first message: the
+At the first request of a session the extension stores one message (`memory-index`) **before** your first message, so your request is the last input of the first turn: the
 presentation rules and one line per memory of both layers (name, type, origin, date, age, description). It is **frozen**:
 the text is stored in the session file and never rebuilt. Resume, fork, `/reload` and `-c` find it in the transcript and send
-nothing; a compaction re-sends the recorded text only when the latest copy fell out of the kept region, and the summary does
-not hold a copy. Ages are computed once, when the text is built. A change made during the session reaches the model as its
+nothing; a compaction re-sends the recorded text (the same bytes) only when the latest copy fell out of the kept region, and the summary does
+not hold a copy. Whenever the index is re-sent, the changes made since follow it as one consolidated `memory-changes` message (the
+model's own writes and every earlier changes message, once each); when the index is kept, the consolidated message is sent only if a
+record of a change fell out of the kept region. Ages are computed once, when the text is built. A change made during the session reaches the model as its
 own tool result (a model write) or as an appended `memory-changes` message (`/memory edit`, `undo`, `review`), never as an
-edit of the first message. Nothing about memory is in the system prompt or in a tool declaration, so memory does not change the
-prompt cache prefix; the one cost is that the first request is larger by the index.
+edit of the first message. Nothing about memory is in the system prompt. The codemode tool description gains one built-in line, `- memory: ...`, for the
+namespace; it is part of the frozen description and the same on every request, so memory does not change the prompt cache prefix after the
+first request. The one cost is that the first request is larger by the index.
 
 The text from the store passes `neutralise`: invisible characters are deleted and prompt-markup tags have their `<` replaced.
 A store that is over the cap because of a hand edit loads whole. In a `--no-session` run the index is read-only and there is no
@@ -112,7 +116,7 @@ cannot write.
 ## The store and git
 
 Every write is one commit with the trailers `Xpi-Memory: 1`, `Session`, `Origin` and `Stages`, under a lock
-(`<store>/.lock`, 3 s wait, stale after 30 s), written atomically (temp file, `fsync`, rename) with modes `0600`/`0700`; a failed
+(`<store>/.lock`, 3 s wait; stale after 30 s when its process is gone, and after 10 minutes whatever the pid), written atomically (temp file, `fsync`, rename) with modes `0600`/`0700`; a failed
 step restores the earlier bytes. `git` must be installed, otherwise memory is off with a notice. The extension's git calls drop
 the session's `GIT_DIR` and related variables and use a fixed identity, no signing and no hooks.
 
@@ -133,13 +137,13 @@ not load them and leaves the question for the next interactive session. The froz
 
 | Command | What it does |
 |---|---|
-| `/memory` | Header (store path, entries per layer, frozen and current size, pending, uncommitted changes) and the list |
+| `/memory` | Header (store path, entries per layer, frozen and current size, pending, writes of this session; a line when the store changed outside the program) and the list. With `--no-memory` it only says memory is off |
 | `/memory list [global\|project]` | One line per memory |
 | `/memory show <name>` | The file and its last three commits (`name` or `layer/name`) |
 | `/memory edit <name>` | Edit the file in the editor; the result must pass the shape, character, secret and size checks; one commit, `Origin: owner`; announced to the model |
-| `/memory undo` | Revert this session's last write; with `<commit>` any commit that carries the trailer (asks first) |
+| `/memory undo` | Undo this session's last write; with `<commit>` any commit that carries the trailer (asks first). Only the memory files that commit touched go back to their earlier state and the index is rebuilt from the files, so an older commit can be undone after later writes to other memories; it is refused when a later commit changed the same memory |
 | `/memory log [n]` | `git log --oneline` of the store |
-| `/memory purge <layer/name>` | Remove a memory from the store **and from its git history** (`git filter-branch`, reflog expiry, `gc`); needs a UI and a yes |
+| `/memory purge <layer/name>` | Remove a memory from the store **and from its git history** (one `git filter-branch` index filter, reflog expiry, `gc`; the message reports the number of rewritten commits); needs a UI and a yes |
 | `/memory review` | The pending items: accept (one commit, `Confirmed-By: owner`), edit, reject, skip |
 | `/memory adopt` | Move the older project layer of a moved repository to the current key |
 
@@ -153,13 +157,22 @@ git remote still has the old history there.
 
 `memory.enabled` (default on), `memory.maxIndexTokens` (4000), `memory.maxLineChars` (200) and `memory.maxBodyBytes` (4096)
 are read from your **user** settings only; a `memory` block in project or command-line settings is ignored and `/memory` says so
-once ([Settings](settings.md#memory)). `-builtin:memory` in `extensions`, `memory.enabled: false` and `--no-memory` (one run) turn the
-extension off: no tools, no index, no command. Subagent and fork children return at once. `--no-session` runs get the
+once ([Settings](settings.md#memory)). `-builtin:memory` in your **user** `extensions` list, `memory.enabled: false` and `--no-memory` (one run) turn the
+extension off: no tools and no index; `/memory` stays registered and says memory is off. `-builtin:memory` in a repository's
+settings is ignored (the session says so), like the `memory` block. Subagent and fork children return at once. `--no-session` runs get the
 read-only index. Print (`-p`) and background runs cannot answer the start-check question, so they do not load uncommitted
 changes.
 
-The store directories are guarded by [protect](protect.md#registered-directories) whether or not the memory extension is
-loaded.
+The store directories and the sessions directory are guarded by [protect](protect.md#registered-directories) whether or not the memory
+extension is loaded. The model's saves and removals need protect to be loaded and on: with `-builtin:protect` or after `/protect off` the
+memory is **read-only** to the model (the index says so, a save fails, and you get one line saying why); your `/memory` commands still
+work. The sessions directory is read-only to the file tools because the transcript is the evidence of what you typed.
+
+## Roost
+
+A reply you send from the roost hub reaches the session as an `input` with `source: "extension"`. Memory does not count it as
+something you typed (it is not evidence for a `told` memory): the hub does not track pastes, so it cannot tell your typing from a
+paste. Reply in the session itself when you want the model to save what you say. This will change when the hub tracks pastes.
 
 ## Files
 

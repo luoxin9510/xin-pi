@@ -197,8 +197,8 @@ The built-in `codemode` extension appends a `codemode-namespaces` message when a
 
 The built-in `memory` extension (see [Long-term memory](memory.md)) writes these custom entries and messages:
 
-- `memory-index` (custom message): the frozen index of the memories, sent once at the first request; `details` is `{ counts, tokens, built, layers, reissued? }`. A resume, fork or `/reload` reuses it; a compaction may append a copy with `reissued: true` (the same bytes).
-- `memory-changes` (custom message): changes the model did not make (`/memory edit`, `undo`, `review`), `details.lines`; after a compaction one consolidated copy.
+- `memory-index` (custom message): the frozen index of the memories, sent once at the first request, stored before the first user message; `details` is `{ counts, tokens, built, layers, reissued? }`. A resume, fork or `/reload` reuses it; a compaction may append a copy with `reissued: true` (the same bytes).
+- `memory-changes` (custom message): changes the model did not make (`/memory edit`, `undo`, `review`), `details.lines`; after a compaction one consolidated copy (re-sent after a re-sent index, or when an earlier record fell out of the kept region; `reissued: true`).
 - `memory-write` (custom entry): `{ op, layer, name, commit, origin, by }` for each write, read by `/memory undo`.
 - `memory-said` (custom entry): `{ text, source, at, spans }`, the text you typed at each input (never an extension's message) with its pasted spans; it is the only text a `told` quote is matched against. It stores your typed text twice in the session file (as the user message and as this entry).
 - `memory-taint` (custom entry): `{ source, at }`, the first outside-content call of the branch (a web tool, any MCP tool, an open-world tool).

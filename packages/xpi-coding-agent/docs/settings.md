@@ -227,7 +227,7 @@ The built-in `commit` extension (`/commit`) reads a `commit` block:
 The built-in `memory` extension keeps the owner's long-term preferences and decisions ([Memory](memory.md)). It is on by
 default. Its settings are read from the **user** settings only (and `--agent-dir` / `XPI_CODING_AGENT_DIR` move the store with
 the agent directory): a repository's `memory` block could otherwise lower the gate or switch memory off, so it is ignored, and
-`/memory` says so once. `-builtin:memory` and `--no-memory` (one run) turn the extension off like `memory.enabled: false`.
+`/memory` says so once. `-builtin:memory` in the user `extensions` list and `--no-memory` (one run) turn the extension off like `memory.enabled: false`; `-builtin:memory` in a repository's settings is ignored and the session says so. The model can save memories only while [protect](protect.md) is loaded and on.
 
 | Setting | Type | Default | Description |
 |---|---|---|---|

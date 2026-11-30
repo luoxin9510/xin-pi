@@ -659,7 +659,7 @@ pi.on("before_agent_start", async (event, ctx) => {
 });
 ```
 
-A returned `message` is added to either kind of run; check `messageType` to skip runs started by custom messages.
+A returned `message` is added to either kind of run; check `messageType` to skip runs started by custom messages. It is stored after the starting message; with `beforePrompt: true` it is stored before it, so the starting message stays the last input of the request. The text of the message is part of the transcript and a resume sends it unchanged.
 
 The `systemPromptOptions` field gives extensions access to the same structured data Pi uses to build the system prompt. Collections are mutable. Prefer changing `sections`, `selectedTools`, or `promptGuidelines`: Pi diffs the resulting prompt sections against what the model already has and appends one system message patching only the changed sections. Returning `systemPrompt`, or setting `forceSystemPrompt`, replaces the whole prompt for the run: every provider receives the forced text as its leading system prompt (a cache miss when it changes), and the session transcript keeps recording the structured sections. Tool selection changes update both the prompt contributions and executable provider tools; calling `pi.setActiveTools()` inside the handler has the same effect as editing `selectedTools`. Models that accept system messages mid-conversation receive the patch in place and keep their cached prefix; other models get the replayed prompt as their system prompt, which is a cache miss once per change.
 

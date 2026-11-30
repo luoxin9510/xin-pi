@@ -215,9 +215,9 @@ and not settings:
 **The memory store** is guarded by protect itself, not registered by an extension: on each check protect derives the directories from
 the agent directory (`~/.pi/agent`, or `--agent-dir`). `<agentDir>/memory/` (the store, a git repository) and
 `<agentDir>/memory-state/` (the record of the store's HEAD) are `readOnly`; `<agentDir>/memory/pending/` (memory held for
-the owner's review) and `<agentDir>/memory/archive/` are `secret`. Because protect does this, the store is guarded in a
+the owner's review) and `<agentDir>/memory/archive/` are `secret`. The sessions directory `<agentDir>/sessions/` is `readOnly` too: the transcript records what the owner typed, so a tool cannot rewrite it (a write says `` `<path>` is the session history (read-only) ``; `/protect` lists `session history`). Because protect does this, the store is guarded in a
 subagent or workflow child process and when the memory extension is off or not loaded; only `/protect off` or turning protect
-off lifts it. The file tools read the live store (`read`, `grep`, `find`, `ls` of the memories pass); `bash` may read it too,
+off lifts it, and then the memory extension makes memory read-only to the model (see [Memory](memory.md#settings-and-switches)). The file tools read the live store (`read`, `grep`, `find`, `ls` of the memories pass); `bash` may read it too,
 and `git -C <store> commit` is a write.
 
 The block texts are the store's own: a write into the store says `` `<path>` is the memory store (read-only): use the `memory` functions (`tools.memory__save`, `tools.memory__remove`) or ask the user to run `/memory edit` ``, and a read or write of `pending/` or `archive/` says the path holds memory waiting for the owner's review (or archived). `/protect` lists `memory store (no write, no bash write, git writes included)` and `memory inbox and archive (secret: no read, no write)`. `protect.bash: false` and `protect.bashExempt` do not lift them. A commit made through a form protect does not read (an alias, `GIT_DIR` set inside a script, `env -S`, `sh x.sh`) can still move the store's `HEAD`; the [HEAD record and the write guard](memory.md#the-store-and-git) of the memory extension catch it at the next start and refuse every later write until you answer the question.
