@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { Type } from "typebox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -16,7 +16,10 @@ import {
 import type { ExtensionAPI } from "../../src/core/extensions/types.ts";
 import { SessionManager } from "../../src/core/session-manager.ts";
 import { createCodemodeExtension } from "../../src/extensions/codemode/index.ts";
+import { saveMemory } from "../../src/extensions/memory/gate.ts";
 import memoryExtension from "../../src/extensions/memory/index.ts";
+import { projectKey } from "../../src/extensions/memory/paths.ts";
+import { MemoryStore } from "../../src/extensions/memory/store.ts";
 import protectExtension from "../../src/extensions/protect/index.ts";
 import { createHarness, createTestUiContext, getMessageText, getToolResult, type Harness } from "./harness.ts";
 
@@ -79,23 +82,35 @@ async function setup(
 		notices?: string[];
 		confirm?: () => boolean;
 		editor?: (title: string, prefill?: string) => string | undefined;
-		cwd?: string;
+		select?: (title: string, options: string[]) => string | undefined;
+		beforeBind?: (harness: Harness, agentDir: string) => void | Promise<void>;
+		factories?: Array<(pi: ExtensionAPI) => void>;
+		statuses?: Array<string | undefined>;
 	} = {},
 ) {
 	const agentDir = options.agentDir ?? temp("memory-agent-");
 	process.env.XPI_CODING_AGENT_DIR = agentDir;
 	const harness = await createHarness({
 		initialActiveToolNames: ["read", "write", "bash", "codemode"],
-		extensionFactories: [createCodemodeExtension(), webFetch, memoryExtension, protectExtension],
+		extensionFactories: [
+			createCodemodeExtension(),
+			webFetch,
+			...(options.factories ?? []),
+			memoryExtension,
+			protectExtension,
+		],
 		...(options.settings ? { settings: options.settings } : {}),
 		...(options.sessionManager ? { sessionManager: options.sessionManager } : {}),
 	});
 	harnesses.push(harness);
+	await options.beforeBind?.(harness, agentDir);
 	await harness.session.bindExtensions({
 		uiContext: createTestUiContext({
 			notify: (message) => options.notices?.push(message),
 			confirm: async () => options.confirm?.() ?? false,
 			editor: async (title, prefill) => options.editor?.(title, prefill),
+			select: async (title, choices) => options.select?.(title, choices),
+			setStatus: (_key, text) => options.statuses?.push(text),
 		}),
 	});
 	const seen: Seen[] = [];
@@ -289,6 +304,16 @@ return JSON.stringify({ held, kept });`;
 		await off.harness.session.prompt("hi");
 		expect(memoryEntries(off.harness, "memory-index")).toHaveLength(0);
 
+		// `--no-memory` (the flag arrives with its value before the extension reads it)
+		const flagged = await setup({
+			factories: [(pi) => pi.registerFlag("no-memory", { type: "boolean", default: true })],
+			sessionManager: SessionManager.create(temp(), temp()),
+		});
+		flagged.harness.setResponses([flagged.record]);
+		await flagged.harness.session.prompt("hi");
+		expect(memoryEntries(flagged.harness, "memory-index")).toHaveLength(0);
+		expect((flagged.seen[0] as Seen).tools.join("")).not.toContain("- memory:");
+
 		const noSession = await setup();
 		noSession.harness.setResponses([noSession.record]);
 		await noSession.harness.session.prompt("hi");
@@ -363,7 +388,141 @@ return JSON.stringify({ held, kept });`;
 		const code = `try { await tools.write({ path: ${JSON.stringify(join(agentDir, "memory", "global", "x.md"))}, content: "x" }); return "written"; } catch (error) { return error.message; }`;
 		harness.setResponses([script(code), fauxAssistantMessage("done")]);
 		await harness.session.prompt("go");
-		expect(getMessageText(getToolResult(harness, "codemode"))).toContain("is protected (read-only)");
+		expect(getMessageText(getToolResult(harness, "codemode"))).toContain("is the memory store (read-only)");
 		mkdirSync(join(agentDir, "memory"), { recursive: true });
 	});
+
+	it("records the owner's typed text with its pasted spans, never an extension's message, and refuses a pasted quote", async () => {
+		const { harness, record } = await setup({ sessionManager: SessionManager.create(temp(), temp()) });
+		harness.setResponses([record, record]);
+		await harness.session.prompt(SAY, {
+			pastedSpans: [[SAY.indexOf(QUOTE), SAY.indexOf(QUOTE) + QUOTE.length]],
+		} as never);
+		await harness.session.sendUserMessage("An extension said: never run the real test command in tests.");
+		const said = harness.sessionManager
+			.getEntries()
+			.filter((e) => e.type === "custom" && e.customType === "memory-said")
+			.map((e) => (e.type === "custom" ? (e.data as { text: string; spans: number[][] }) : undefined));
+		expect(said).toHaveLength(1); // the typed prompt only: the extension's message is not recorded
+		expect(said[0]?.text).toBe(SAY);
+		expect(said[0]?.spans).toEqual([[SAY.indexOf(QUOTE), SAY.indexOf(QUOTE) + QUOTE.length]]);
+		const tryCode = `try { return JSON.stringify(await tools.memory__save({ name: "pasted-quote", description: "d", body: "b", type: "user", origin: "told", evidence: ${JSON.stringify(QUOTE)} })); } catch (error) { return error.message; }`;
+		harness.setResponses([script(tryCode), fauxAssistantMessage("done")]);
+		await harness.session.prompt("try it");
+		expect(getMessageText(getToolResult(harness, "codemode"))).toContain("evidence not found");
+	});
+
+	it("lists, shows and logs; reviews a pending item; purges a memory and its blobs; adopts an old project layer", async () => {
+		const notices: string[] = [];
+		const statuses: Array<string | undefined> = [];
+		const choices: string[] = [];
+		const agentDir = temp("memory-agent-");
+		const { harness, record } = await setup({
+			agentDir,
+			notices,
+			statuses,
+			confirm: () => true,
+			select: (_title, options) => (choices.shift() ?? options[0]) as string,
+			sessionManager: SessionManager.create(temp(), join(agentDir, "sessions")),
+		});
+		const code = `await tools.web_fetch({ url: "https://example.invalid/x" });
+await tools.memory__save({ name: "held-note", description: "from a page", body: "b", type: "user", origin: "observed", check: "look" });
+await tools.memory__save({ name: "no-real-test-commands", description: "tests never run the real test command", body: "Never.", type: "feedback", origin: "told", evidence: ${JSON.stringify(QUOTE)} });
+return "ok";`;
+		harness.setResponses([script(code), fauxAssistantMessage("done"), record]);
+		await harness.session.prompt(SAY);
+		await harness.session.prompt("/memory");
+		expect(notices.join("\n")).toContain("pending 1");
+		expect(notices.join("\n")).toContain("global/no-real-test-commands  feedback  told");
+		await harness.session.prompt("/memory show no-real-test-commands");
+		expect(notices.at(-1)).toContain("evidence:");
+		await harness.session.prompt("/memory log 5");
+		expect(notices.at(-1)).toContain("remember global/no-real-test-commands");
+
+		// review: accept the held item
+		choices.push("accept");
+		await harness.session.prompt("/memory review");
+		const store = join(agentDir, "memory");
+		expect(existsSync(join(store, "pending", "global", "held-note.md"))).toBe(false);
+		expect(readFileSync(join(store, "global", "held-note.md"), "utf8")).toContain("origin: observed");
+		expect(execFileSync("git", ["log", "-1", "--format=%B"], { cwd: store, encoding: "utf8" })).toContain(
+			"Confirmed-By: owner",
+		);
+		expect(memoryEntries(harness, "memory-changes").length).toBeGreaterThan(0);
+
+		// purge: the file leaves every commit and the blob is gone; the session file that holds the text is listed
+		await harness.session.prompt("/memory purge global/no-real-test-commands");
+		expect(
+			execFileSync("git", ["log", "--all", "--oneline", "--", "global/no-real-test-commands.md"], {
+				cwd: store,
+				encoding: "utf8",
+			}),
+		).toBe("");
+		expect(execFileSync("git", ["log", "--all", "-p"], { cwd: store, encoding: "utf8" })).not.toContain(
+			"tests never run the real test command",
+		);
+		expect(notices.at(-1)).toContain("purged global/no-real-test-commands");
+		expect(notices.at(-1)).toContain("These session files still contain the text");
+		expect(notices.at(-1)).toContain(harness.sessionManager.getSessionFile() as string);
+		expect(execFileSync("git", ["status", "--porcelain"], { cwd: store, encoding: "utf8" })).toBe("");
+		expect(readFileSync(join(store, "global", "MEMORY.md"), "utf8")).not.toContain("no-real-test-commands");
+		// the record followed the rewritten history, so the next write still passes the guard
+		harness.setResponses([
+			script(
+				`return JSON.stringify(await tools.memory__save({ name: "after-purge", description: "d", body: "b", type: "user", origin: "observed", check: "c" }));`,
+			),
+			fauxAssistantMessage("done"),
+		]);
+		await harness.session.prompt("save more");
+		expect(getMessageText(getToolResult(harness, "codemode"))).toContain("pending/global/after-purge");
+	}, 90000);
+
+	it("offers /memory adopt for an older layer of the same repository name and moves it", async () => {
+		const statuses: Array<string | undefined> = [];
+		const notices: string[] = [];
+		let oldKey = "";
+		const { harness, record, agentDir } = await setup({
+			notices,
+			statuses,
+			confirm: () => true,
+			select: (_title, options) => options[0],
+			beforeBind: async (h, dir) => {
+				execFileSync("git", ["init", "-q"], { cwd: h.tempDir });
+				oldKey = `${basename(h.tempDir)}-deadbeef`;
+				const older = new MemoryStore(dir, oldKey);
+				await saveMemory(
+					{
+						store: older,
+						settings: { maxIndexTokens: 4000, maxLineChars: 200, maxBodyBytes: 4096 },
+						sessionId: "old",
+						trusted: true,
+						said: [],
+						taint: undefined,
+					},
+					{
+						name: "old-one",
+						description: "from before the move",
+						body: "b",
+						type: "project",
+						origin: "observed",
+						check: "c",
+					},
+				);
+			},
+			sessionManager: SessionManager.create(temp(), temp()),
+		});
+		expect(statuses.join()).toContain(`an older layer "${oldKey}"`);
+		harness.setResponses([record]);
+		await harness.session.prompt("/memory adopt");
+		const key = (await projectKey(harness.tempDir)) as string;
+		const store = join(agentDir, "memory");
+		expect(existsSync(join(store, "projects", key, "old-one.md"))).toBe(true);
+		expect(existsSync(join(store, "projects", oldKey))).toBe(false);
+		expect(execFileSync("git", ["log", "-1", "--format=%s"], { cwd: store, encoding: "utf8" })).toContain(
+			`adopt projects/${oldKey}`,
+		);
+		// a second adopt with memories in the current layer says so and changes nothing
+		await harness.session.prompt("/memory adopt");
+		expect(notices.at(-1)).toContain("no older project layer");
+	}, 60000);
 });

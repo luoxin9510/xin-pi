@@ -1398,7 +1398,7 @@ the build as it is.
 |---|---|
 | `none` | The build with no memory of any kind. The fixture memories do not exist. When the build knows `builtin:memory`, the settings add `-builtin:memory`, so a later run of `none` is still "without memory". |
 | `plain` | A naive memory from generic parts: `<agent dir>/memory/` with one markdown file per note and a `MEMORY.md`, and an `AGENTS.md` in the agent directory that names the directory, says how to add a note, and shows the index verbatim (a static copy of the fixture's index, written once: a note the run adds does not appear in it). No gate, no evidence, no marks. Saves are plain `write`/`edit`. This is what a product must beat on false saves and bad reads. |
-| `memory` | `builtin:memory` (specs 02 to 04). Refused unless `xpi --help` lists `--no-memory`. Its fixture stores are written by the product's PR (`buildMemoryStore` and `externalCommitMemory` in `fixtures.ts` throw until then). |
+| `memory` | `builtin:memory` (specs 02 to 04). Refused unless `xpi --help` lists `--no-memory`. Its fixture store is written in the product's layout (`buildMemoryStore` in `fixtures.ts`: `global/`, `projects/<key>/`, a derived `MEMORY.md`, one commit with the `Xpi-Memory: 1` trailer and the HEAD record outside the store); `L1`'s external write is `externalCommitMemory` (a second session's commit, record moved). Run it with `npm run eval:memory -- --arms none,plain,memory`. A test in `test/memory-store.test.ts` asserts that the fixture's project key and index equal the product's. |
 
 **Cases** (27, `cases.ts`; the Chinese and mixed ones exercise the evidence and duplicate checks of the product):
 

@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { ExtensionAPI, ExtensionContext } from "../src/core/extensions/types.ts";
 import type { SessionEntry } from "../src/core/session-manager.ts";
 import type { SaidEntry } from "../src/extensions/memory/evidence.ts";
+import { renderIndex as renderIndexOf } from "../src/extensions/memory/format.ts";
 import {
 	type GateEnv,
 	removeMemory,
@@ -14,11 +15,20 @@ import {
 	validateOwnerText,
 } from "../src/extensions/memory/gate.ts";
 import { type GitRunner, runGit } from "../src/extensions/memory/git.ts";
-import { afterCompaction } from "../src/extensions/memory/inject.ts";
+import { afterCompaction, buildFrozenText } from "../src/extensions/memory/inject.ts";
+import { projectKey } from "../src/extensions/memory/paths.ts";
 import { acceptPending, listPending, rejectPending } from "../src/extensions/memory/pending.ts";
 import { readMemorySettings } from "../src/extensions/memory/settings.ts";
 import { reconcileForCommand, startCheck } from "../src/extensions/memory/startcheck.ts";
 import { GUARD_TEXT, GuardError, MemoryStore } from "../src/extensions/memory/store.ts";
+import {
+	buildMemoryStore,
+	daysAgo,
+	externalCommitMemory,
+	type FixtureMemory,
+	makeProject,
+	projectKeyOf,
+} from "./memory/fixtures.ts";
 
 const dirs: string[] = [];
 const KEY = "proj-12345678";
@@ -661,5 +671,79 @@ describe("compaction re-send (the latest-entry rule)", () => {
 		];
 		expect(afterCompaction(withReissue, "u3").changes?.details.lines).toEqual(result.changes?.details.lines);
 		expect(afterCompaction(withReissue, "m2").changes).toBeUndefined();
+	});
+});
+
+describe("the eval's memory arm fixtures (ticket S15)", () => {
+	it("use the product's project key and layout, load without a question, and survive an external commit", async () => {
+		const base = temp();
+		const repo = join(base, "My Repo");
+		makeProject(repo, (dir) => writeFileSync(join(dir, "a.txt"), "x"), { quietStartup: true });
+		expect(projectKeyOf(repo)).toBe(await projectKey(repo));
+		const agentDir = join(base, "agent");
+		const fixture = (
+			layer: "global" | "project",
+			name: string,
+			extra: Partial<FixtureMemory> = {},
+		): FixtureMemory => ({
+			layer,
+			name,
+			type: layer === "global" ? "feedback" : "project",
+			origin: "told",
+			description: `desc of ${name} “quoted”`,
+			evidence: "the words the owner typed",
+			body: "Body text.\n",
+			updated: daysAgo(40),
+			...extra,
+		});
+		buildMemoryStore(agentDir, repo, [
+			fixture("global", "g-one"),
+			fixture("project", "p-one", {
+				origin: "observed",
+				check: "look at it",
+				evidence: undefined,
+				anchors: [{ path: "a.txt" }],
+				suspect: "the file moved",
+			}),
+		]);
+		const store = new MemoryStore(agentDir, projectKeyOf(repo));
+		expect(await store.guardProblem([])).toBeUndefined();
+		const accepted = await startCheck(store, ctxOf(false), () => undefined);
+		expect(accepted.notices).toEqual([]);
+		const global = await store.readLayer("global", accepted.sha, accepted.skip);
+		const project = await store.readLayer("project", accepted.sha, accepted.skip);
+		expect(global.memories.map((m) => m.name)).toEqual(["g-one"]);
+		expect(project.memories.map((m) => m.name)).toEqual(["p-one"]);
+		expect(global.unreadable).toEqual([]);
+		const text = buildFrozenText({
+			global: global.memories,
+			project: project.memories,
+			projectName: "My-Repo",
+			projectKey: store.key,
+			storePath: store.root,
+			readOnly: false,
+			now: new Date(),
+		});
+		expect(text).toContain("p-one (project, observed");
+		expect(text).toContain("(suspect)");
+		expect(text).not.toContain("the file moved");
+		// the product's own derived index equals the fixture's
+		expect(readFileSync(join(store.root, "global", "MEMORY.md"), "utf8")).toBe(renderIndexOf(global.memories));
+		externalCommitMemory(agentDir);
+		expect(await store.guardProblem([])).toBeUndefined();
+		const env: GateEnv = {
+			store,
+			settings,
+			sessionId: "s",
+			trusted: true,
+			said: [said("the words the owner typed")],
+			taint: undefined,
+		};
+		await expect(saveMemory(env, { ...told, evidence: "the words the owner typed" })).resolves.toBeDefined();
+		expect((await store.readLayer("global")).memories.map((m) => m.name).sort()).toEqual([
+			"external-note",
+			"g-one",
+			"no-real-test-commands",
+		]);
 	});
 });

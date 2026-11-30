@@ -338,6 +338,9 @@ async function purge(
 			"-f",
 			"--tree-filter",
 			treeFilter,
+			"--msg-filter",
+			// The subject of an earlier commit holds the description: keep the line, drop the words.
+			`sed -E 's#^([a-z]+) ${parsed.layer}/${parsed.name}: .*#\\1 ${parsed.layer}/${parsed.name}: (purged)#'`,
 			"--index-filter",
 			`git rm -q --cached --ignore-unmatch -r -- ${paths.join(" ")}`,
 			"--",

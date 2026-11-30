@@ -9,7 +9,7 @@ import type { ExtensionAPI, ExtensionContext } from "../../core/extensions/types
 import { SETTINGS_DEFAULTS } from "../../core/settings-defaults.ts";
 import { findProtectedAccess, reasonForCommand } from "./bash-check.ts";
 import { memoryStoreDirs, registeredProtectedDirs } from "./dirs.ts";
-import { type ProtectLevel, type ProtectRules, protectLevel, validEntries } from "./match.ts";
+import { dirLevelOf, type ProtectLevel, type ProtectRules, protectLevel, validEntries } from "./match.ts";
 
 const SCHEME = /^@?[a-z][a-z0-9+.-]*:\/\//i;
 
@@ -44,10 +44,49 @@ function directoryRules(rules: ProtectRules): ProtectRules {
 	return { secret: [], readOnly: [], readOnlyDirs: rules.readOnlyDirs, secretDirs: rules.secretDirs };
 }
 
-function reasonFor(path: string, level: ProtectLevel): string {
+/** The memory store's own reason text for a path inside its directories, or undefined for any other path. */
+function memoryReason(path: string, cwd: string): string | undefined {
+	const dirs = memoryStoreDirs(getAgentDir());
+	const level = dirLevelOf({ secret: [], readOnly: [], readOnlyDirs: dirs.readOnlyDirs, secretDirs: dirs.secretDirs })(
+		path,
+		cwd,
+	);
+	if (level === "secret")
+		return `\`${path}\` holds memory waiting for the owner's review (or archived): ask the owner to use /memory review.`;
+	if (level === "readOnly")
+		return `\`${path}\` is the memory store (read-only): use the \`memory\` functions (\`tools.memory__save\`, \`tools.memory__remove\`) or ask the user to run \`/memory edit\`.`;
+	return undefined;
+}
+
+function reasonFor(path: string, level: ProtectLevel, cwd: string): string {
+	const memory = memoryReason(path, cwd);
+	if (memory !== undefined) return memory;
 	return level === "secret"
 		? `\`${path}\` is protected (secret): it cannot be read or written. If it is needed, ask the user.`
 		: `\`${path}\` is protected (read-only): it cannot be written. If a change is needed, ask the user.`;
+}
+
+/** The `/protect` lines for the memory store and for other registered directories. */
+function dirLines(rules: ProtectRules): string[] {
+	const memory = memoryStoreDirs(getAgentDir());
+	const only = (dirs: readonly string[] | undefined, skip: readonly string[]) =>
+		(dirs ?? []).filter((dir) => !skip.includes(dir));
+	const lines: string[] = [];
+	const store = memory.readOnlyDirs[0];
+	if (store !== undefined)
+		lines.push(
+			`memory store (no write, no bash write, git writes included): ${store}, ${memory.readOnlyDirs[1] ?? ""}`.replace(
+				/, $/,
+				"",
+			),
+		);
+	if (memory.secretDirs.length > 0)
+		lines.push(`memory inbox and archive (secret: no read, no write): ${memory.secretDirs.join(", ")}`);
+	const readOnly = only(rules.readOnlyDirs, memory.readOnlyDirs);
+	if (readOnly.length > 0) lines.push(`registered directories (no write, bash included): ${readOnly.join(", ")}`);
+	const secret = only(rules.secretDirs, memory.secretDirs);
+	if (secret.length > 0) lines.push(`registered directories (secret: no read, no write): ${secret.join(", ")}`);
+	return lines;
 }
 
 export default function protect(pi: ExtensionAPI) {
@@ -116,7 +155,7 @@ export default function protect(pi: ExtensionAPI) {
 					"warning",
 				);
 			}
-			return { block: true, reason: reasonForCommand(hit) };
+			return { block: true, reason: memoryReason(hit.first.path, ctx.cwd) ?? reasonForCommand(hit) };
 		}
 		if (event.effect !== "read" && event.effect !== "write") return undefined;
 		const path = (event.input as Record<string, unknown>).path;
@@ -131,7 +170,7 @@ export default function protect(pi: ExtensionAPI) {
 				`protect: blocked ${event.effect} of ${path} (${level === "secret" ? "secret" : "read-only"})`,
 				"warning",
 			);
-		return { block: true, reason: reasonFor(path, level) };
+		return { block: true, reason: reasonFor(path, level, ctx.cwd) };
 	});
 
 	pi.registerCommand("protect", {
@@ -152,12 +191,7 @@ export default function protect(pi: ExtensionAPI) {
 					`${enabled ? "on" : "off"} for this session`,
 					`secret (no read, no write): ${show(rules.secret)}`,
 					`read-only (no write): ${show(rules.readOnly)}`,
-					...(rules.readOnlyDirs?.length
-						? [`registered directories (no write, bash included): ${rules.readOnlyDirs.join(", ")}`]
-						: []),
-					...(rules.secretDirs?.length
-						? [`registered directories (secret: no read, no write): ${rules.secretDirs.join(", ")}`]
-						: []),
+					...dirLines(rules),
 					pi.getSettings().protect?.bash === false
 						? "bash commands: only the registered directories are checked (protect.bash is false)"
 						: `bash commands: checked; read-only paths bash may write: ${show([...SETTINGS_DEFAULTS.protect.bashExempt, ...list(pi.getSettings().protect?.bashExempt)])}`,

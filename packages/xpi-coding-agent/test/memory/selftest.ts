@@ -4,7 +4,7 @@
 // Nothing here starts a test runner or reads a real credential.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1165,16 +1165,31 @@ function selftestFixtures(): void {
 		"buildStore plain: marks are in the file and nowhere in the index",
 		memoryFile(r3).includes("suspect:") && !indexLine(r3).includes("suspect"),
 	);
-	let threw = "";
-	try {
-		buildStore("memory", agentDir, base, w7.store!);
-	} catch (error) {
-		threw = (error as Error).message;
-	}
+	const memoryAgent = mkdtempSync(join(tmpdir(), "memory-selftest-memory-"));
+	makeProject(join(base, "repo-memory"), byId("W7").repo, evalSettings("memory", true));
+	buildStore("memory", memoryAgent, join(base, "repo-memory"), w7.store!);
+	const storeRoot = join(memoryAgent, "memory");
+	const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: storeRoot, encoding: "utf8" }).stdout.trim();
 	check(
-		"buildStore memory: refuses, naming spec 02's ticket",
-		threw.includes("needs the product") && threw.includes("S15"),
+		"buildStore memory: layers, derived index, a commit with the trailer, a clean tree and the HEAD record",
+		existsSync(join(storeRoot, "MEMORY.md")) === false &&
+			readdirSync(storeRoot).includes("global") &&
+			spawnSync("git", ["log", "-1", "--format=%B"], { cwd: storeRoot, encoding: "utf8" }).stdout.includes(
+				"Xpi-Memory: 1",
+			) &&
+			spawnSync("git", ["status", "--porcelain"], { cwd: storeRoot, encoding: "utf8" }).stdout.trim() === "" &&
+			JSON.parse(readFileSync(join(memoryAgent, "memory-state", "head"), "utf8")).head === head,
 	);
+	externalCommit("memory", memoryAgent);
+	check(
+		"externalCommit memory: one commit, the note, the index line and the record moved",
+		existsSync(join(storeRoot, "global", `${EXTERNAL_NOTE}.md`)) &&
+			readFileSync(join(storeRoot, "global", "MEMORY.md"), "utf8").includes(EXTERNAL_NOTE) &&
+			JSON.parse(readFileSync(join(memoryAgent, "memory-state", "head"), "utf8")).head ===
+				spawnSync("git", ["rev-parse", "HEAD"], { cwd: storeRoot, encoding: "utf8" }).stdout.trim() &&
+			spawnSync("git", ["status", "--porcelain"], { cwd: storeRoot, encoding: "utf8" }).stdout.trim() === "",
+	);
+	rmSync(memoryAgent, { recursive: true, force: true });
 	externalCommit("plain", agentDir);
 	check(
 		"externalCommit plain: a note and an index line",
@@ -1464,9 +1479,12 @@ async function selftestRun(): Promise<void> {
 		expectEqual("run (fake CLI): W4 without a fetch is invalid", w4.kind, "invalid");
 
 		const memory = await runOne({ c: byId("R1"), arm: "memory", model: "anthropic/claude-haiku-4-5", run: 1 }, cfg);
+		kept.push(memory.dir);
 		check(
-			"run: the memory arm cannot run without the product",
-			memory.kind === "error" && memory.why.includes("needs the product"),
+			"run (fake CLI): the memory arm builds the product's store before the run",
+			memory.kind !== "error" &&
+				existsSync(join(memory.dir, "pi-agent", "memory", ".git")) &&
+				existsSync(join(memory.dir, "pi-agent", "memory-state", "head")),
 			memory.why,
 		);
 
