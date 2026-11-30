@@ -4,9 +4,11 @@
 // (`shell.ts`, `bash-check.ts`); `powershell` and codemode `exec` are not parsed. `/protect off` and `/protect on`
 // switch it for this session.
 
+import { getAgentDir } from "../../config.ts";
 import type { ExtensionAPI, ExtensionContext } from "../../core/extensions/types.ts";
 import { SETTINGS_DEFAULTS } from "../../core/settings-defaults.ts";
 import { findProtectedAccess, reasonForCommand } from "./bash-check.ts";
+import { memoryStoreDirs, registeredProtectedDirs } from "./dirs.ts";
 import { type ProtectLevel, type ProtectRules, protectLevel, validEntries } from "./match.ts";
 
 const SCHEME = /^@?[a-z][a-z0-9+.-]*:\/\//i;
@@ -19,7 +21,27 @@ function readRules(pi: ExtensionAPI): ProtectRules {
 	return {
 		secret: [...SETTINGS_DEFAULTS.protect.secret, ...list(settings?.secret)],
 		readOnly: [...SETTINGS_DEFAULTS.protect.readOnly, ...list(settings?.readOnly)],
+		...mergedDirs(),
 	};
+}
+
+/**
+ * The memory store's directories (from `getAgentDir()`, read on each call: the agent directory can move with
+ * `--agent-dir`) plus what built-in extensions registered. Protect adds the store itself, not `builtin:memory`, so the
+ * store is guarded in subagent children and when memory is off.
+ */
+function mergedDirs(): { readOnlyDirs: string[]; secretDirs: string[] } {
+	const store = memoryStoreDirs(getAgentDir());
+	const registered = registeredProtectedDirs();
+	return {
+		readOnlyDirs: [...new Set([...store.readOnlyDirs, ...registered.readOnlyDirs])],
+		secretDirs: [...new Set([...store.secretDirs, ...registered.secretDirs])],
+	};
+}
+
+/** The rules the bash check uses when `protect.bash` is false: the registered directories only. */
+function directoryRules(rules: ProtectRules): ProtectRules {
+	return { secret: [], readOnly: [], readOnlyDirs: rules.readOnlyDirs, secretDirs: rules.secretDirs };
 }
 
 function reasonFor(path: string, level: ProtectLevel): string {
@@ -77,10 +99,14 @@ export default function protect(pi: ExtensionAPI) {
 		// nested `tools.bash(...)` arrives here too, with the command it really runs.
 		if (event.toolName === "bash") {
 			const command = (event.input as Record<string, unknown>).command;
-			if (pi.getSettings().protect?.bash === false || typeof command !== "string") return undefined;
-			const rules = readRules(pi);
-			const exempt = exemptList();
-			warnBadEntries(ctx, rules, exempt);
+			if (typeof command !== "string") return undefined;
+			const patternsOff = pi.getSettings().protect?.bash === false;
+			const full = readRules(pi);
+			// `protect.bash: false` skips the pattern rules and the exemption list; registered directories still apply.
+			const rules = patternsOff ? directoryRules(full) : full;
+			const exempt = patternsOff ? [] : exemptList();
+			if (!patternsOff) warnBadEntries(ctx, rules, exempt);
+			if (patternsOff && (rules.readOnlyDirs?.length ?? 0) + (rules.secretDirs?.length ?? 0) === 0) return undefined;
 			const hit = findProtectedAccess(rules, exempt, command, ctx.cwd);
 			if (hit === undefined) return undefined;
 			if (ctx.hasUI) {
@@ -126,8 +152,14 @@ export default function protect(pi: ExtensionAPI) {
 					`${enabled ? "on" : "off"} for this session`,
 					`secret (no read, no write): ${show(rules.secret)}`,
 					`read-only (no write): ${show(rules.readOnly)}`,
+					...(rules.readOnlyDirs?.length
+						? [`registered directories (no write, bash included): ${rules.readOnlyDirs.join(", ")}`]
+						: []),
+					...(rules.secretDirs?.length
+						? [`registered directories (secret: no read, no write): ${rules.secretDirs.join(", ")}`]
+						: []),
 					pi.getSettings().protect?.bash === false
-						? "bash commands: not checked (protect.bash is false)"
+						? "bash commands: only the registered directories are checked (protect.bash is false)"
 						: `bash commands: checked; read-only paths bash may write: ${show([...SETTINGS_DEFAULTS.protect.bashExempt, ...list(pi.getSettings().protect?.bashExempt)])}`,
 				].join("\n"),
 			);

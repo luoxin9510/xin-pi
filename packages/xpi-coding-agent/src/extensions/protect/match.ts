@@ -11,6 +11,13 @@ export type ProtectLevel = "secret" | "readOnly";
 export interface ProtectRules {
 	secret: readonly unknown[];
 	readOnly: readonly unknown[];
+	/**
+	 * Absolute directories (registered by an extension, see `dirs.ts`; never from settings) and everything under them:
+	 * `readOnly` for no write, `secret` for no read and no write. They are matched on real paths, not as patterns, and
+	 * the bash exemption list cannot lift them.
+	 */
+	readOnlyDirs?: readonly string[];
+	secretDirs?: readonly string[];
 }
 
 /** The entries of a list that `ignore` can take (strings) and how many were skipped. */
@@ -104,6 +111,38 @@ export function levelMatcher(
 }
 
 /**
+ * Tests paths against the directory lists of `rules` (`readOnlyDirs`, `secretDirs`): a path is inside a directory when
+ * its real path (or its resolved one) is the directory or starts with `<dir>/`; case-insensitive on macOS and Windows,
+ * like the patterns. A path in both lists is a secret. Undefined when no directory matches.
+ */
+export function dirLevelOf(
+	rules: ProtectRules,
+	platform: NodeJS.Platform = process.platform,
+): (rawPath: string, cwd: string) => ProtectLevel | undefined {
+	const fold = (value: string): string => {
+		const text = platform === "win32" ? value.replaceAll("\\", "/") : value;
+		const trimmed = text.length > 1 ? text.replace(/\/+$/, "") : text;
+		return isCaseInsensitive(platform) ? trimmed.toLowerCase() : trimmed;
+	};
+	const prepare = (dirs: readonly string[] | undefined): string[] =>
+		[
+			...new Set((dirs ?? []).filter((d) => typeof d === "string" && d !== "").flatMap((d) => [d, realPathOf(d)])),
+		].map(fold);
+	const secret = prepare(rules.secretDirs);
+	const readOnly = prepare(rules.readOnlyDirs);
+	if (secret.length === 0 && readOnly.length === 0) return () => undefined;
+	const inside = (path: string, dirs: readonly string[]): boolean =>
+		dirs.some((dir) => path === dir || path.startsWith(dir.endsWith("/") ? dir : `${dir}/`));
+	return (rawPath, cwd) => {
+		const resolved = resolveToCwd(rawPath, cwd);
+		const candidates = [fold(resolved), fold(realPathOf(resolved))];
+		if (candidates.some((c) => inside(c, secret))) return "secret";
+		if (candidates.some((c) => inside(c, readOnly))) return "readOnly";
+		return undefined;
+	};
+}
+
+/**
  * The protection level of the file `rawPath` names (as a tool receives it: `~`, `@`, relative), or undefined. A path
  * matching both lists is a secret. `rawPath` must not carry a scheme; the caller skips those.
  */
@@ -113,5 +152,7 @@ export function protectLevel(
 	cwd: string,
 	platform: NodeJS.Platform = process.platform,
 ): ProtectLevel | undefined {
-	return levelMatcher(rules, platform)(rawPath, cwd);
+	const byPattern = levelMatcher(rules, platform)(rawPath, cwd);
+	if (byPattern === "secret") return byPattern;
+	return dirLevelOf(rules, platform)(rawPath, cwd) ?? byPattern;
 }

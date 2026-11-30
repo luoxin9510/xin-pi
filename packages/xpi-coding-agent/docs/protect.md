@@ -59,6 +59,7 @@ Written targets, at both levels (a `secret` or a `readOnly` path blocks):
 | `mv` | every source (it goes away) and the destination, as `cp` |
 | `rm`, `rmdir`, `unlink`, `shred`, `touch`, `mkdir`, `truncate`, `sponge`, `chmod`, `chown`, `chgrp` | every file argument |
 | `sed -i[SUFFIX]`, `sed --in-place`, `perl -i`, `perl -pi...`, `ruby -i`, `awk -i inplace` | the files after the script; macOS `sed -i '' s/a/b/ f` works |
+| `git` with a subcommand that is not in the read-only table below | the directory git runs in, every `--git-dir` and `--work-tree`, the paths in `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`; and the path `git clone`, `git init`, `git worktree add` and `git submodule add` create |
 | `dd of=F`, `curl -o F`, `curl -c F`, `wget -O F`, `sort -o F`, `base64 -o F`, `find -delete`, `find -fprint F` | `F`; `find -delete` the start paths |
 
 `>&2`, `2>&1`, `/dev/null`, `/dev/stdout`, `/dev/stderr`, `/dev/tty`, `/dev/zero` and `/dev/fd/N` are not written files.
@@ -80,6 +81,8 @@ The reader also follows what it can see in the same command text:
   unread (a best-effort skip that tracks quotes and parentheses only, so it may resume early, which means more
   checking, not less), and the rest of the command line is read as usual.
   `(( ... ))` arithmetic has no redirections and `name=(a b c)` is an array assignment, not a command.
+- `git` (see [git commands](#git-commands)) and the wrapper `env`: `env NAME=value cmd` gives the assignment to `cmd`, and
+  `env -C DIR cmd` (or `--chdir`) runs `cmd` in `DIR` like a `cd` for that one command.
 - Wrappers: `env`, `sudo`, `doas`, `command`, `builtin`, `exec`, `nice`, `nohup`, `time`, `timeout`, `stdbuf`, `setsid`, and a path
   to the program (`/bin/rm`). `bash -c '...'`, `sh -c`, `zsh -c`, `eval '...'` with literal text are read in turn.
   `xargs CMD ...` reads `CMD` with its literal arguments; `find ... -exec CMD {} ;` reads `CMD` with the start paths.
@@ -96,6 +99,38 @@ The reader also follows what it can see in the same command text:
 A target that cannot be worked out (`$UNKNOWN`, `$(cmd)`, a backtick, arithmetic) is not checked; when it ends in a fixed
 tail (`$OUT/.git/config`) the tail is checked as a path in the project. A command that does not parse (an unterminated
 quote) is allowed: bash would not run it either.
+
+### Git commands
+
+`git` is read as a **write** unless the subcommand is known to only read (default deny, so a subcommand added to git
+later is a write). The target is the directory git runs in: the `-C` chain (each `-C` relative to the one before, the first
+relative to the current directory), else the directory the command runs in after `cd` or `env -C`. A write also checks
+every `--git-dir` and `--work-tree` value, `-c core.worktree=`, and `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE` and
+`GIT_OBJECT_DIRECTORY` given as a prefix (`GIT_DIR=x git commit`), by `env NAME=x git ...`, or earlier in the command with
+`export` or an assignment. The values of `--git-dir`, `GIT_DIR`, `GIT_INDEX_FILE` and `GIT_OBJECT_DIRECTORY` name the
+repository itself (usually `.git`), so they are tested against the [registered directories](#registered-directories) only,
+never against the pattern lists: `git --git-dir=.git commit` and `GIT_DIR=.git git commit` in a project are not blocked by
+the `.git/` pattern. `git config -f FILE` / `--file FILE` and `--output=FILE` of the read-only subcommands (`git log
+--output=FILE`) name a file the command writes, and that file is checked like a redirection target. `env -P PATH` is read
+like `env -u NAME`: its argument is skipped. The global options are read with a loop of their own, so `git commit -C HEAD` (reuse a
+message) is not a `-C` directory.
+
+Read-only, nothing checked: `status log show diff blame rev-parse rev-list ls-files ls-tree cat-file grep shortlog describe
+show-ref for-each-ref name-rev merge-base diff-tree diff-index diff-files whatchanged version help ls-remote check-ignore
+check-attr show-branch count-objects cherry range-diff var`, and `git --version`; `branch`, `tag`, `remote`, `config`
+with no argument or only list flags (`-l`, `--list`, `-v`, `--show-current`, `--get*`; `remote show NAME`). Any flag that
+changes something makes `branch` or `tag` a write, whatever else the command lists: `-d -D --delete -m -M -c -C -f --force
+-u --set-upstream-to --unset-upstream --edit-description -t --track` (also bundled, `-dr`, and as an unambiguous prefix of
+the long form), and for `tag` also `-a -s -u -F -e`; `-a` lists branches but annotates a tag. `reflog` and
+`reflog show`; `stash list`, `stash show` and `worktree list`. Everything else is a write: `add commit reset checkout switch
+restore revert merge rebase cherry-pick rm mv clean apply am pull fetch push gc prune filter-branch update-ref symbolic-ref
+hash-object commit-tree stash` (bare), an unknown subcommand, and a subcommand word the reader cannot resolve.
+
+For most projects a write means `.` (the project) and is allowed: `git commit` in the project, `git -C ../other-repo commit`
+and `git -C other-repo log` pass. It matters when the directory is a [registered directory](#registered-directories) or
+under a protected pattern: `git -C <dir> commit`, `cd <dir> && git add .`, `env -C <dir> git reset`,
+`GIT_DIR=<dir>/.git git commit` and `git --work-tree=<dir> checkout .` are blocked, and `git -C <dir> log` is not. A `cd`
+to a place that cannot be worked out leaves the directory unknown and the command is not checked for it.
 
 The reason the model gets names the simple command that matched (cut at 80 characters) and the path:
 
@@ -115,8 +150,10 @@ notification, `protect: blocked bash write of .git (read-only)`.
 
 It is a text check. A command goes through when it:
 
-- runs a program that writes files: `python -c "open('.env','w')"`, `node -e`, `perl -e`, `make`, `npm run x`, `git checkout`,
-  `git config` (writes `.git/config`), `tar -x`, `unzip`, `cargo`, an editor, a script file the model wrote earlier;
+- runs a program that writes files: `python -c "open('.env','w')"`, `node -e`, `perl -e`, `make`, `npm run x`, `tar -x`, `unzip`, `cargo`, an editor, a script file the model wrote earlier;
+- reaches a repository by a way `git` is not read for: a git alias (`-c alias.x=!...` or one in a config file), `GIT_DIR` set
+  inside a script, `python -c`, a build script or `sh x.sh`, `env -S '...'`, `git` called through a variable or `xargs` fed
+  from a pipe; a `git` form that creates a worktree elsewhere through a config file;
 - computes the path: an unresolved variable or a command substitution as the whole target, `eval "$X"`, `bash -c "$X"`, `xargs`
   fed from a pipe, `source` of a file (its text is not read), aliases and shell functions defined elsewhere;
 - reads a secret by a way outside the list or by a search over a directory: `grep -r KEY .`, `rg KEY`, `tar c .`, `git show`;
@@ -147,7 +184,7 @@ project's entries. The last match wins and `!pattern` undoes an earlier one, so 
 through.
 
 `protect.bash` (default `true`) is the switch of the [bash check](#bash-commands) alone: with `false` the commands are not read
-and the file tools stay protected. `protect.bashExempt` (default `["node_modules/"]`) lists read-only paths that a bash
+for the pattern lists and the file tools stay protected; [registered directories](#registered-directories) are still checked. `protect.bashExempt` (default `["node_modules/"]`) lists read-only paths that a bash
 command may write (`rm -rf node_modules` before a reinstall). It lifts the `readOnly` level for bash only, never `secret`
 (`node_modules/x/.env` stays blocked), does not change reads, and does not change the file tools: `write` and `edit` still
 cannot change `node_modules`. A `!node_modules/` entry takes the default away. Your entries come after the default.
@@ -158,6 +195,35 @@ nothing. Settings are read at each call, so a change applies to the next one.
 
 An entry of `secret`, `readOnly` or `bashExempt` that is not a string (or a list that is not an array) is skipped, with one warning notification per session; the rest of the list and the
 defaults still apply.
+
+## Registered directories
+
+Protect guards whole directories besides the patterns, with the `readOnly` level (no write) or the `secret` level (no
+read, no write). A built-in extension can register them by calling `registerProtectedDirs({ readOnlyDirs, secretDirs })`
+from `src/extensions/protect/dirs.ts` (absolute paths; it returns the function that withdraws them). That module is
+internal: it is not exported to extensions or the SDK, and a registration lives in one process only. They are not patterns
+and not settings:
+
+- A path is inside when its real path, or its resolved path, is the directory or starts with `<dir>/` (case-insensitive on
+  macOS and Windows, like the patterns). Symlinks into the directory and paths that do not exist yet match too.
+- Nothing in the settings lifts them: `!` entries and `protect.bashExempt` apply to patterns only, and `protect.bash:
+  false` stops the pattern rules of the bash check but still reads commands for the registered directories. Only `/protect
+  off` (a command the model cannot run) and `-builtin:protect` turn them off.
+- A path in both a `secretDirs` entry and a `readOnly` pattern is a secret.
+- `/protect` lists them.
+
+**The memory store** is guarded by protect itself, not registered by an extension: on each check protect derives the directories from
+the agent directory (`~/.pi/agent`, or `--agent-dir`). `<agentDir>/memory/` (the store, a git repository) and
+`<agentDir>/memory-state/` (the record of the store's HEAD) are `readOnly`; `<agentDir>/memory/pending/` (memory held for
+the owner's review) and `<agentDir>/memory/archive/` are `secret`. Because protect does this, the store is guarded in a
+subagent or workflow child process and when the memory extension is off or not loaded; only `/protect off` or turning protect
+off lifts it. The file tools read the live store (`read`, `grep`, `find`, `ls` of the memories pass); `bash` may read it too,
+and `git -C <store> commit` is a write.
+
+Not covered: a path argument that is a directory *above* a protected one is not blocked, because only the paths a command
+names are tested, so `grep -r KEY ~/.pi/agent` and `ls ~/.pi/agent/memory` can list or match inside `pending/`, and a write
+to an ancestor directory (`rm -rf ~/.pi/agent`) does not hit the store, because the command names no path inside it. A `git` read subcommand into the store (`git -C <store> show`, `log -p`, `grep`) can show the content of
+files in `pending/`; that gap is closed in the second step of the memory work.
 
 ## How a path is matched
 
@@ -205,6 +271,6 @@ Only you can run a command, so the model cannot turn protection off. Turn the ex
 Subagents, workflow agents and roost sessions load the built-ins and follow the same rules; see
 [Protect in subagents](subagent.md#protect-in-subagents).
 
-Source: `src/extensions/protect/` (`match.ts`, `shell.ts` the command reader, `bash-check.ts` the check and the reason, `index.ts`).
+Source: `src/extensions/protect/` (`match.ts`, `dirs.ts` the registry of directories, `shell.ts` the command reader, `bash-check.ts` the check and the reason, `index.ts`).
 Tests, run singly from `packages/xpi-coding-agent`: `test/protect-match.test.ts`, `test/protect-shell.test.ts`,
 `test/protect-bash-check.test.ts` and `test/suite/protect.test.ts`.

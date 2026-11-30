@@ -4,7 +4,7 @@
 
 import type { AgentMessage, AgentTool } from "xpi-agent-core";
 import { getCurrentSystemMessage, type ImageContent, type Model, type Provider, type ProviderHeaders } from "xpi-ai";
-import type { KeyId } from "xpi-tui";
+import { applyEdit, diffEdit, type KeyId, normalizeSpans } from "xpi-tui";
 import { type Theme, theme } from "../../modes/interactive/theme/theme.ts";
 import type { CacheWarmingAction } from "../cache-warmer.ts";
 import type { ResourceDiagnostic } from "../diagnostics.ts";
@@ -446,6 +446,7 @@ export class ExtensionRunner {
 		this.runtime.getActiveTools = actions.getActiveTools;
 		this.runtime.getAllTools = actions.getAllTools;
 		this.runtime.getSettings = actions.getSettings;
+		this.runtime.getGlobalSettings = actions.getGlobalSettings;
 		this.runtime.setActiveTools = actions.setActiveTools;
 		this.runtime.refreshTools = actions.refreshTools;
 		this.runtime.getCommands = actions.getCommands;
@@ -1634,10 +1635,14 @@ export class ExtensionRunner {
 		images: ImageContent[] | undefined,
 		source: InputSource,
 		streamingBehavior?: "steer" | "followUp",
+		pasted?: Array<[number, number]>,
 	): Promise<InputEventResult> {
 		const ctx = this.createContext();
 		let currentText = text;
 		let currentImages = images;
+		// A handler that rewrote the text moves the ranges along (conservatively), and what the rewrite inserted counts as
+		// pasted too: text an extension inserted is not the owner's.
+		let currentPasted = pasted && pasted.length > 0 ? pasted : undefined;
 
 		for (const { ext, handlers } of snapshotEventHandlers(this.extensions, "input")) {
 			for (const handler of handlers) {
@@ -1649,9 +1654,14 @@ export class ExtensionRunner {
 						source,
 						streamingBehavior,
 					};
+					if (currentPasted) event.pasted = currentPasted.map(([a, b]): [number, number] => [a, b]);
 					const result = (await handler(event, ctx)) as InputEventResult | undefined;
 					if (result?.action === "handled") return result;
 					if (result?.action === "transform") {
+						const { at, removed, added } = diffEdit(currentText, result.text);
+						const moved = applyEdit(currentPasted ?? [], at, removed, added);
+						if (added > 0) moved.push([at, at + added]);
+						currentPasted = moved.length > 0 ? normalizeSpans(moved) : undefined;
 						currentText = result.text;
 						currentImages = result.images ?? currentImages;
 					}

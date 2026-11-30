@@ -1235,6 +1235,8 @@ pi.on("input", async (event, ctx) => {
   // event.streamingBehavior - "steer" | "followUp" | undefined
   //   undefined when idle, "steer" for mid-stream interrupts,
   //   "followUp" for messages queued until the agent finishes
+  // event.pasted - [start, end) ranges of event.text that were pasted, or undefined
+  //   (see "Pasted text" below)
 
   // Transform: rewrite input before expansion
   if (event.text.startsWith("?quick "))
@@ -1262,6 +1264,17 @@ pi.on("input", async (event, ctx) => {
 - `continue` - pass through unchanged (default if handler returns nothing)
 - `transform` - modify text/images, then continue to expansion
 - `handled` - skip agent entirely (first handler to return this wins)
+
+**Pasted text.** `event.pasted` is an array of `[start, end)` UTF-16 ranges of `event.text` that the user did not type:
+
+- In the interactive editor, every paste: a long paste (over 10 lines or 1000 characters, shown as a `[paste #N ...]` marker in the editor) and a short one alike, and the app's Ctrl+V clipboard paste. The ranges are computed on the submitted text, after its trim, and follow the text through edits and undo: text typed inside a pasted range stays in it, text typed beside it is not in it, a range deleted entirely is gone. They are passed on every way a message is sent: Enter, Alt+Enter, a message queued while the agent streams (steer or follow-up) or while compaction runs, and a message submitted while startup is still in progress.
+- Text that came back to the editor from somewhere else counts as pasted in full, not typed: a prompt recalled from history, kill-ring text yanked back (Ctrl+Y), text set by an extension (`ctx.ui.setEditorText`), the selected text of a fork, the editor text of a tree navigation, and messages restored from the session queue with `app.message.dequeue` (messages queued during compaction keep their ranges).
+- A draft that leaves the editor and comes back keeps its ranges, conservatively: after `$EDITOR` the ranges shift with the edit, and a range the edit touches grows to cover everything that replaced it; text pasted inside `$EDITOR` is not recognised. A replaced editor component receives the ranges as `setText(text, { pastedSpans })`; a component that ignores the second argument loses them and the text counts as typed.
+- In the first message of the command line, the part from piped stdin and from `@file` arguments. The words typed on the command line itself are not in a range.
+- Never for `rpc` or `extension` input (there is no paste there; an rpc client's text counts as typed), and not when a custom editor component does not pass `{ pastedSpans }` to `onSubmit`.
+- Absent when there are none. Handlers that run after another handler transformed the text get ranges moved along with the rewrite (a range the rewrite touches grows to cover the text that replaced it), and the text the rewrite inserted counts as pasted too: text an extension inserted is not the owner's. When the rewrite leaves repeated text, the inserted part may be attributed to an equal-content position elsewhere in the text.
+
+SDK callers set the ranges with `PromptOptions.pastedSpans` (`session.prompt(text, { pastedSpans })`) and the `pastedSpans` option of `session.steer()` and `session.followUp()`. A custom editor component calls `onSubmit(text, { pastedSpans })`, and may implement `getExpandedSubmission()` (the expanded text with its ranges) for the Alt+Enter follow-up, which does not go through `onSubmit` while the agent runs, `setText(text, { pastedSpans })` to take ranges back, and `insertPastedText(text)` for Ctrl+V.
 
 Transforms chain across handlers. See [input-transform.ts](../examples/extensions/input-transform.ts) and [input-transform-streaming.ts](../examples/extensions/input-transform-streaming.ts) for `streamingBehavior`-aware routing.
 
@@ -2372,6 +2385,10 @@ pi.registerToolRenderer((toolName, next) => {
 ### pi.getSettings()
 
 Return a copy of the effective settings, with global and project settings merged and overrides applied.
+
+### pi.getGlobalSettings()
+
+Return a copy of the user-level settings only (`~/.pi/agent/settings.json`): no project settings, no CLI or session overrides. Use it for a setting a repository must not be able to change, such as a safety gate: a trusted project's `.pi/settings.json` is part of `getSettings()` but not of this.
 
 <a id="persist-state"></a>
 

@@ -1376,6 +1376,12 @@ export interface InputEvent {
 	source: InputSource;
 	/** How the input will be delivered during streaming, or undefined when idle */
 	streamingBehavior?: "steer" | "followUp";
+	/**
+	 * `[start, end)` ranges of `text` (UTF-16 offsets) that the user pasted in the interactive editor (short or long
+	 * pastes), or that came from stdin or an `@file` argument of the command line. Absent when there are none, and always
+	 * for `rpc` and `extension` input. Dropped for handlers that run after one transformed the text.
+	 */
+	pasted?: Array<[number, number]>;
 }
 
 /** Result from input event handler */
@@ -2031,6 +2037,12 @@ export interface ExtensionAPI {
 	getSettings(): Settings;
 
 	/**
+	 * Get a copy of the user-level settings only (`~/.pi/agent/settings.json`, the global layer): no project settings and
+	 * no CLI or session overrides. Use it for a setting a repository must not be able to change, such as a safety gate.
+	 */
+	getGlobalSettings(): Settings;
+
+	/**
 	 * Set the active tools by name. Unknown and `hidden` tools are ignored. Tools with `codemode` or
 	 * `deferred` exposure stay callable from codemode scripts whether active or not.
 	 */
@@ -2441,6 +2453,8 @@ export type GetAllToolsHandler = () => ToolInfo[];
 
 export type GetSettingsHandler = () => Settings;
 
+export type GetGlobalSettingsHandler = () => Settings;
+
 export type GetCommandsHandler = () => SlashCommandInfo[];
 
 export type SetActiveToolsHandler = (toolNames: string[]) => void;
@@ -2547,6 +2561,7 @@ export interface ExtensionActions {
 	getActiveTools: GetActiveToolsHandler;
 	getAllTools: GetAllToolsHandler;
 	getSettings: GetSettingsHandler;
+	getGlobalSettings: GetGlobalSettingsHandler;
 	setActiveTools: SetActiveToolsHandler;
 	refreshTools: RefreshToolsHandler;
 	getCommands: GetCommandsHandler;

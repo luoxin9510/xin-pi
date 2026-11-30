@@ -16,8 +16,11 @@ export interface EditorComponent extends Component {
 	/** Get the current text content */
 	getText(): string;
 
-	/** Set the text content */
-	setText(text: string): void;
+	/**
+	 * Set the text content. `options.pastedSpans` marks `[start, end)` ranges of `text` as pasted (text that did not come
+	 * from the user's typing); an editor with no paste concept ignores it.
+	 */
+	setText(text: string, options?: { pastedSpans?: Array<[number, number]> }): void;
 
 	/** Handle raw terminal input (key presses, paste sequences, etc.) */
 	handleInput(data: string): void;
@@ -26,8 +29,11 @@ export interface EditorComponent extends Component {
 	// Callbacks (required)
 	// =========================================================================
 
-	/** Called when user submits (e.g., Enter key) */
-	onSubmit?: (text: string) => void;
+	/**
+	 * Called when user submits (e.g., Enter key). `options.pastedSpans` lists the `[start, end)` ranges of `text` (as
+	 * passed, after any trim) that the user pasted, short or long; an editor with no paste concept omits it.
+	 */
+	onSubmit?: (text: string, options?: { pastedSpans?: Array<[number, number]> }) => void;
 
 	/** Called when text changes */
 	onChange?: (text: string) => void;
@@ -46,11 +52,20 @@ export interface EditorComponent extends Component {
 	/** Insert text at current cursor position */
 	insertTextAtCursor?(text: string): void;
 
+	/** Like `insertTextAtCursor`, and the inserted text counts as pasted (Ctrl+V clipboard paste). */
+	insertPastedText?(text: string): void;
+
 	/**
 	 * Get text with any markers expanded (e.g., paste markers).
 	 * Falls back to getText() if not implemented.
 	 */
 	getExpandedText?(): string;
+
+	/**
+	 * Like `getExpandedText()`, with the `[start, end)` ranges of the expanded text that the user pasted. Used where a
+	 * message is sent without going through `onSubmit` (Alt+Enter follow-up). When it is missing, the text counts as typed.
+	 */
+	getExpandedSubmission?(): { text: string; pastedSpans: Array<[number, number]> };
 
 	// =========================================================================
 	// Autocomplete support (optional)

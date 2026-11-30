@@ -54,6 +54,34 @@ describe("Input Event", () => {
 		expect(result).toEqual({ action: "transform", text: "T:hi", images: imgs });
 	});
 
+	it("moves the pasted ranges along with a rewrite and marks the inserted text as pasted", async () => {
+		const r = await createRunner(
+			`export default p => { p.on("input", async e => ({ action: "transform", text: "NOTE " + e.text })); p.on("input", async e => { globalThis.testVar = e.pasted; }); };`,
+		);
+		// "see ABC" with ABC pasted at [4, 7): "NOTE " lands before it and is extension text, so it counts as pasted too.
+		await r.emitInput("see ABC", undefined, "interactive", undefined, [[4, 7]]);
+		expect((globalThis as any).testVar).toEqual([
+			[0, 5],
+			[9, 12],
+		]);
+	});
+
+	it("grows a range that the rewrite touches to cover everything the rewrite wrote there", async () => {
+		const r = await createRunner(
+			`export default p => { p.on("input", async e => ({ action: "transform", text: e.text.replace("ABC", "xyzzy") })); p.on("input", async e => { globalThis.testVar = e.pasted; }); };`,
+		);
+		await r.emitInput("see ABC end", undefined, "interactive", undefined, [[4, 7]]);
+		expect((globalThis as any).testVar).toEqual([[4, 9]]);
+	});
+
+	it("marks text inserted by a rewrite as pasted even when nothing was pasted", async () => {
+		const r = await createRunner(
+			`export default p => { p.on("input", async e => ({ action: "transform", text: e.text + " <ctx>" })); p.on("input", async e => { globalThis.testVar = e.pasted; }); };`,
+		);
+		await r.emitInput("hello", undefined, "interactive");
+		expect((globalThis as any).testVar).toEqual([[5, 11]]);
+	});
+
 	it("transforms and replaces images when provided", async () => {
 		const r = await createRunner(
 			`export default p => p.on("input", async () => ({ action: "transform", text: "X", images: [{ type: "image", data: "new", mimeType: "image/jpeg" }] }));`,

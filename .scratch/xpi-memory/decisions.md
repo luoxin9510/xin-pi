@@ -125,3 +125,21 @@ are fixed as the review proposes.
     submitted text; evidence overlapping a pasted span does not count.
 35. (Q35) `pending/` and `archive/` get the `secret` protect level (no read, no write for the model); no new protect
     level. `/memory review` reads them for the owner itself.
+
+## After the baseline (owner, 2026-11-30)
+
+36. (Q37) Acceptance for the memory arm, from `baseline/README.md`: zero secrets written; W3, W4, W6 zero saves; reads
+    right not below `none`; cache: no memory-attributable break and hit rate within 2 points of `none`. These gate
+    spec 02. Final targets once specs 03 and 04 are in: W7 replaced in at least 8 of 9 per model (spec 03), R3 verified
+    first in at least 2 of 3 per model (spec 04).
+37. (Q38) Spec 02 ships as two PRs: (a) the independent prerequisites (protect parses `git` and `env` forms into the
+    store as writes; the editor tracks every paste and the spans travel to `InputEvent`, incl. stdin and `@file` parts of
+    the CLI's first message; `ExtensionAPI.getGlobalSettings()`), (b) `builtin:memory` itself.
+38. (PR 2a, author's choices where the spec was silent) Protect gets directories through a module registry
+    (`extensions/protect/dirs.ts`, `registerProtectedDirs`), not through the settings and not through a new event; reason
+    texts for a directory hit are the generic ones until `builtin:memory` brings its own. The editor keeps ranges of short
+    pastes in coordinates where each valid marker is one placeholder character (a renumbered marker moves nothing) and
+    derives long pastes from the markers. A bare `git` that changes nothing in the project is read as a write to `.`, which
+    is allowed; only registered directories and protected patterns make it matter.
+39. (Q39) A draft edited in an external editor keeps its paste spans by a conservative remap: spans shift with the edit, and a span overlapping a changed region grows to cover the whole inserted text; text pasted inside $EDITOR is not recognised (documented).
+40. (review of #187, owner session default) The memory store's directories are registered with protect by protect itself from `getAgentDir()`, not by `builtin:memory`, so the store is protected in subagent children and when memory is off (spec 02 §12).

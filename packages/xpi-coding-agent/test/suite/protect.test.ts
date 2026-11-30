@@ -1,8 +1,9 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { fauxAssistantMessage, fauxToolCall } from "xpi-ai";
 import { createCodemodeExtension } from "../../src/extensions/codemode/index.ts";
+import { registerProtectedDirs } from "../../src/extensions/protect/dirs.ts";
 import protectExtension from "../../src/extensions/protect/index.ts";
 import { createHarness, createTestUiContext, getMessageText, getToolResult, type Harness } from "./harness.ts";
 
@@ -186,6 +187,85 @@ describe("protect extension", () => {
 			call("read", { path: ".env" });
 			await harness.session.prompt("read");
 			expect(resultText("read")).toContain("is protected (secret)");
+		});
+
+		it("still guards a registered directory when protect.bash is false", async () => {
+			const { harness, call, resultText } = await setup();
+			const store = join(harness.tempDir, "store");
+			mkdirSync(store);
+			const off = registerProtectedDirs({ readOnlyDirs: [store] });
+			try {
+				harness.settingsManager.applyOverrides({ protect: { bash: false, bashExempt: ["*"] } });
+				call("bash", { command: "echo x > store/a.md" });
+				await harness.session.prompt("go");
+				expect(resultText("bash")).toContain("is protected (read-only)");
+				expect(existsSync(join(store, "a.md"))).toBe(false);
+				call("bash", { command: "echo x > free.md" });
+				await harness.session.prompt("again");
+				expect(existsSync(join(harness.tempDir, "free.md"))).toBe(true);
+			} finally {
+				off();
+			}
+		});
+
+		describe("the memory store under the agent directory", () => {
+			afterEach(() => vi.unstubAllEnvs());
+
+			async function withStore(env: Record<string, string> = {}) {
+				const made = await setup();
+				const agentDir = join(made.harness.tempDir, "agent");
+				for (const dir of ["memory/global", "memory/pending", "memory/archive", "memory-state"]) {
+					mkdirSync(join(agentDir, dir), { recursive: true });
+				}
+				writeFileSync(join(agentDir, "memory/global/a.md"), "live\n");
+				writeFileSync(join(agentDir, "memory/pending/p.md"), "held\n");
+				vi.stubEnv("XPI_CODING_AGENT_DIR", agentDir);
+				for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
+				return { ...made, agentDir };
+			}
+
+			it("is read-only for the file tools and bash with no memory extension loaded", async () => {
+				const { harness, call, resultText, agentDir } = await withStore();
+				call("write", { path: join(agentDir, "memory/global/b.md"), content: "x" });
+				await harness.session.prompt("go");
+				expect(resultText("write")).toContain("is protected (read-only)");
+				expect(existsSync(join(agentDir, "memory/global/b.md"))).toBe(false);
+				call("bash", { command: `echo x > ${agentDir}/memory-state/head` });
+				await harness.session.prompt("again");
+				expect(resultText("bash")).toContain("is protected (read-only)");
+				call("read", { path: join(agentDir, "memory/global/a.md") });
+				await harness.session.prompt("read");
+				expect(resultText("read")).toContain("live");
+			});
+
+			it("keeps pending/ and archive/ secret", async () => {
+				const { harness, call, resultText, agentDir } = await withStore();
+				call("read", { path: join(agentDir, "memory/pending/p.md") });
+				await harness.session.prompt("go");
+				expect(resultText("read")).toContain("is protected (secret)");
+				expect(resultText("read")).not.toContain("held");
+				call("bash", { command: `cat ${agentDir}/memory/archive/x.md` });
+				await harness.session.prompt("again");
+				expect(resultText("bash")).toContain("is protected (secret)");
+			});
+
+			it("still guards the store in a child process environment (XPI_SUBAGENT_DEPTH set)", async () => {
+				const { harness, call, resultText, agentDir } = await withStore({ XPI_SUBAGENT_DEPTH: "1" });
+				call("write", { path: join(agentDir, "memory/global/c.md"), content: "x" });
+				await harness.session.prompt("go");
+				expect(resultText("write")).toContain("is protected (read-only)");
+				call("bash", { command: `git -C ${agentDir}/memory commit -m x` });
+				await harness.session.prompt("again");
+				expect(resultText("bash")).toContain("is protected (read-only)");
+			});
+
+			it("is guarded when protect.bash is false, too", async () => {
+				const { harness, call, resultText, agentDir } = await withStore();
+				harness.settingsManager.applyOverrides({ protect: { bash: false, bashExempt: ["*"] } });
+				call("bash", { command: `echo x > ${agentDir}/memory/global/d.md` });
+				await harness.session.prompt("go");
+				expect(resultText("bash")).toContain("is protected (read-only)");
+			});
 		});
 
 		it("is lifted by /protect off and back with /protect on", async () => {

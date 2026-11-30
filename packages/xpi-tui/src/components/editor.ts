@@ -2,6 +2,7 @@ import type { AutocompleteProvider, AutocompleteSuggestions } from "../autocompl
 import { getKeybindings } from "../keybindings.ts";
 import { decodePrintableKey, matchesKey } from "../keys.ts";
 import { KillRing } from "../kill-ring.ts";
+import { adjustSpans, applyEdit, normalizeSpans, type PastedSpan, trimWithSpans } from "../paste-spans.ts";
 import {
 	type Component,
 	CURSOR_MARKER,
@@ -227,7 +228,12 @@ interface EditorSnapshot {
 	state: EditorState;
 	pastes: Map<number, string>;
 	pasteCounter: number;
+	/** Ranges of short pastes, in `markerText()` coordinates. */
+	shortPastes: PastedSpan[];
 }
+
+/** Stands for a whole paste marker in `markerText()`, so renumbering a marker does not move any range. */
+const MARKER_PLACEHOLDER = "\uFFFC";
 
 interface LayoutLine {
 	text: string;
@@ -342,6 +348,10 @@ export class Editor implements Component, Focusable {
 	// Paste tracking for large pastes
 	private pastes: Map<number, string> = new Map();
 	private pasteCounter: number = 0;
+	// Ranges of pastes that stayed ordinary text (not turned into a marker), in `markerText()` coordinates, kept through
+	// edits by `syncPasteRanges()`. Markers need no range: every valid marker is a paste.
+	private shortPastes: PastedSpan[] = [];
+	private syncedText = "";
 
 	// Bracketed paste mode buffering
 	private pasteBuffer: string = "";
@@ -351,6 +361,7 @@ export class Editor implements Component, Focusable {
 	private history: string[] = [];
 	private historyIndex: number = -1; // -1 = not browsing, 0 = most recent, 1 = older, etc.
 	private historyDraft: EditorState | null = null;
+	private historyDraftPastes: PastedSpan[] = [];
 
 	// Kill ring for Emacs-style kill/yank operations
 	private killRing = new KillRing();
@@ -372,7 +383,8 @@ export class Editor implements Component, Focusable {
 	// Undo support
 	private undoStack = new UndoStack<EditorSnapshot>();
 
-	public onSubmit?: (text: string) => void;
+	/** `options.pastedSpans` holds the ranges of the text that was pasted (short and long pastes), in `text`. */
+	public onSubmit?: (text: string, options?: { pastedSpans?: Array<[number, number]> }) => void;
 	public onChange?: (text: string) => void;
 	public disableSubmit: boolean = false;
 
@@ -469,7 +481,9 @@ export class Editor implements Component, Focusable {
 		// Capture state when first entering history browsing mode
 		if (this.historyIndex === -1 && newIndex >= 0) {
 			this.pushUndoSnapshot();
+			this.syncPasteRanges();
 			this.historyDraft = structuredClone(this.state);
+			this.historyDraftPastes = this.shortPastes;
 		}
 
 		this.historyIndex = newIndex;
@@ -479,6 +493,8 @@ export class Editor implements Component, Focusable {
 			this.historyDraft = null;
 			if (draft) {
 				this.state = draft;
+				this.shortPastes = this.historyDraftPastes;
+				this.syncedText = this.markerText();
 				this.preferredVisualCol = null;
 				this.snappedFromCursorCol = null;
 				this.scrollOffset = 0;
@@ -488,6 +504,9 @@ export class Editor implements Component, Focusable {
 			}
 		} else {
 			this.setTextInternal(this.history[this.historyIndex] || "", direction === -1 ? "start" : "end");
+			// A recalled prompt was not typed just now: it counts as pasted in full.
+			this.resetPasteRanges();
+			this.shortPastes = normalizeSpans([[0, this.syncedText.length]]);
 		}
 	}
 
@@ -700,6 +719,11 @@ export class Editor implements Component, Focusable {
 	}
 
 	handleInput(data: string): void {
+		this.handleInputKey(data);
+		this.syncPasteRanges();
+	}
+
+	private handleInputKey(data: string): void {
 		const kb = getKeybindings();
 
 		// Handle character jump mode (awaiting next character to jump to)
@@ -742,7 +766,7 @@ export class Editor implements Component, Focusable {
 				const remaining = this.pasteBuffer.substring(endIndex + 6);
 				this.pasteBuffer = "";
 				if (remaining.length > 0) {
-					this.handleInput(remaining);
+					this.handleInputKey(remaining);
 				}
 				return;
 			}
@@ -1071,12 +1095,88 @@ export class Editor implements Component, Focusable {
 		return result;
 	}
 
+	/** The buffer text with each valid paste marker as one placeholder character (the coordinates of `shortPastes`). */
+	private markerText(text: string = this.state.lines.join("\n")): string {
+		if (this.pastes.size === 0 || !text.includes("[paste #")) return text;
+		return text.replace(PASTE_MARKER_REGEX, (marker, id: string) =>
+			this.pastes.has(Number(id)) ? MARKER_PLACEHOLDER : marker,
+		);
+	}
+
+	/** Offset of the cursor in the buffer text (lines joined by `\n`). */
+	private cursorOffset(): number {
+		let offset = this.state.cursorCol;
+		for (let i = 0; i < this.state.cursorLine; i++) offset += (this.state.lines[i] ?? "").length + 1;
+		return offset;
+	}
+
+	/** Moves the ranges of short pastes along with the edit that changed the buffer since the last call (one edit). */
+	private syncPasteRanges(): void {
+		const now = this.markerText();
+		if (now === this.syncedText) return;
+		if (this.shortPastes.length > 0) this.shortPastes = adjustSpans(this.shortPastes, this.syncedText, now);
+		this.syncedText = now;
+	}
+
+	/** Forgets every range; the buffer is a new text. */
+	private resetPasteRanges(): void {
+		this.shortPastes = [];
+		this.syncedText = this.markerText();
+	}
+
+	/**
+	 * The buffer with markers expanded, and the ranges of everything pasted in the expanded text: every marker's content
+	 * and the short pastes.
+	 */
+	private expandWithSpans(): { text: string; spans: PastedSpan[] } {
+		const raw = this.state.lines.join("\n");
+		type Token = { n0: number; n1: number; e0: number; e1: number };
+		const tokens: Token[] = [];
+		const spans: PastedSpan[] = [];
+		let text = "";
+		let normal = 0;
+		let last = 0;
+		const plain = (chunk: string): void => {
+			tokens.push({ n0: normal, n1: normal + chunk.length, e0: text.length, e1: text.length + chunk.length });
+			normal += chunk.length;
+			text += chunk;
+		};
+		for (const m of raw.matchAll(PASTE_MARKER_REGEX)) {
+			const content = this.pastes.get(Number(m[1]));
+			if (content === undefined) continue;
+			plain(raw.slice(last, m.index));
+			tokens.push({ n0: normal, n1: normal + 1, e0: text.length, e1: text.length + content.length });
+			spans.push([text.length, text.length + content.length]);
+			normal += 1;
+			text += content;
+			last = m.index + m[0].length;
+		}
+		plain(raw.slice(last));
+		const toExpanded = (x: number): number => {
+			const t = tokens.find((token) => token.n0 <= x && x <= token.n1);
+			if (!t) return text.length;
+			return t.n1 - t.n0 === t.e1 - t.e0 ? t.e0 + (x - t.n0) : x <= t.n0 ? t.e0 : t.e1;
+		};
+		for (const [a, b] of this.shortPastes) spans.push([toExpanded(a), toExpanded(b)]);
+		return { text, spans: normalizeSpans(spans) };
+	}
+
 	/**
 	 * Get text with paste markers expanded to their actual content.
 	 * Use this when you need the full content (e.g., for external editor).
 	 */
 	getExpandedText(): string {
 		return this.expandPasteMarkers(this.state.lines.join("\n"));
+	}
+
+	/**
+	 * The text with paste markers expanded, and the `[start, end)` ranges of it that were pasted (every paste, short or
+	 * long). The text is not trimmed; `trimWithSpans` trims both together.
+	 */
+	getExpandedSubmission(): { text: string; pastedSpans: Array<[number, number]> } {
+		this.syncPasteRanges();
+		const { text, spans } = this.expandWithSpans();
+		return { text, pastedSpans: spans };
 	}
 
 	getLines(): string[] {
@@ -1087,7 +1187,7 @@ export class Editor implements Component, Focusable {
 		return { line: this.state.cursorLine, col: this.state.cursorCol };
 	}
 
-	setText(text: string): void {
+	setText(text: string, options?: { pastedSpans?: Array<[number, number]> }): void {
 		this.cancelAutocomplete();
 		this.lastAction = null;
 		this.exitHistoryBrowsing();
@@ -1099,6 +1199,37 @@ export class Editor implements Component, Focusable {
 		this.pastes.clear();
 		this.pasteCounter = 0;
 		this.setTextInternal(normalized);
+		this.resetPasteRanges();
+		if (options?.pastedSpans && options.pastedSpans.length > 0) {
+			// `pastes` is empty, so the buffer text is its own marker text: spans only need mapping through the normalization.
+			const map = this.normalizedOffsets(text);
+			const last = map[map.length - 1] ?? 0;
+			this.shortPastes = normalizeSpans(
+				options.pastedSpans.map(
+					([a, b]): PastedSpan => [
+						map[Math.min(Math.max(a, 0), text.length)] ?? last,
+						map[Math.min(Math.max(b, 0), text.length)] ?? last,
+					],
+				),
+			);
+		}
+	}
+
+	/** For each offset of `text` (and its end), the offset in `normalizeText(text)`. */
+	private normalizedOffsets(text: string): number[] {
+		const map: number[] = [];
+		let pos = 0;
+		for (let i = 0; i < text.length; i++) {
+			map.push(pos);
+			const ch = text[i];
+			if (ch === "\r" && text[i + 1] === "\n") {
+				map.push(pos + 1); // the "\n" of "\r\n" is absorbed into the one newline
+				i++;
+				pos += 1;
+			} else pos += ch === "\t" ? 4 : 1;
+		}
+		map.push(pos);
+		return map;
 	}
 
 	/**
@@ -1113,6 +1244,27 @@ export class Editor implements Component, Focusable {
 		this.lastAction = null;
 		this.exitHistoryBrowsing();
 		this.insertTextAtCursorInternal(text);
+		this.syncPasteRanges();
+	}
+
+	/**
+	 * Like `insertTextAtCursor`, and the inserted text counts as pasted (the app's Ctrl+V clipboard paste). Unlike a
+	 * bracketed paste it never turns into a `[paste #n]` marker.
+	 */
+	insertPastedText(text: string): void {
+		if (!text) return;
+		this.cancelAutocomplete();
+		this.pushUndoSnapshot();
+		this.lastAction = null;
+		this.exitHistoryBrowsing();
+		this.syncPasteRanges();
+		const at = this.markerText(this.state.lines.join("\n").slice(0, this.cursorOffset())).length;
+		const before = this.syncedText.length;
+		this.insertTextAtCursorInternal(text);
+		const after = this.markerText();
+		const added = after.length - before;
+		this.shortPastes = normalizeSpans([...applyEdit(this.shortPastes, at, 0, added), [at, at + added]]);
+		this.syncedText = after;
 	}
 
 	/**
@@ -1270,6 +1422,10 @@ export class Editor implements Component, Focusable {
 			}
 		}
 
+		// Where the paste starts, in `markerText()` coordinates, with the ranges up to date.
+		this.syncPasteRanges();
+		const at = this.markerText(this.state.lines.join("\n").slice(0, this.cursorOffset())).length;
+
 		// Split into lines to check for large paste
 		const pastedLines = filteredText.split("\n");
 
@@ -1287,17 +1443,19 @@ export class Editor implements Component, Focusable {
 					? `[paste #${pasteId} +${pastedLines.length} lines]`
 					: `[paste #${pasteId} ${totalChars} chars]`;
 			this.insertTextAtCursorInternal(marker);
+			// The marker is one placeholder character, and a paste by itself: it needs no range of its own.
+			this.shortPastes = applyEdit(this.shortPastes, at, 0, 1);
+			this.syncedText = this.markerText();
 			return;
 		}
 
-		if (pastedLines.length === 1) {
-			// Single line - insert atomically (do not trigger autocomplete during paste)
-			this.insertTextAtCursorInternal(filteredText);
-			return;
-		}
-
-		// Multi-line paste - use direct state manipulation
+		// Single or multi-line paste: ordinary text, with a range of its own.
 		this.insertTextAtCursorInternal(filteredText);
+		this.shortPastes = normalizeSpans([
+			...applyEdit(this.shortPastes, at, 0, filteredText.length),
+			[at, at + filteredText.length],
+		]);
+		this.syncedText = this.markerText();
 	}
 
 	private addNewLine(): void {
@@ -1338,18 +1496,25 @@ export class Editor implements Component, Focusable {
 
 	private submitValue(): void {
 		this.cancelAutocomplete();
-		const result = this.expandPasteMarkers(this.state.lines.join("\n")).trim();
+		this.syncPasteRanges();
+		const expanded = this.expandWithSpans();
+		// Spans are computed on the string that is passed on, after the trim.
+		const { text: result, pastedSpans } = trimWithSpans(expanded.text, expanded.spans);
 
 		this.state = { lines: [""], cursorLine: 0, cursorCol: 0 };
 		this.pastes.clear();
 		this.pasteCounter = 0;
+		this.resetPasteRanges();
 		this.exitHistoryBrowsing();
 		this.scrollOffset = 0;
 		this.undoStack.clear();
 		this.lastAction = null;
 
 		if (this.onChange) this.onChange("");
-		if (this.onSubmit) this.onSubmit(result);
+		if (this.onSubmit) {
+			if (pastedSpans.length > 0) this.onSubmit(result, { pastedSpans });
+			else this.onSubmit(result);
+		}
 	}
 
 	private handleBackspace(): void {
@@ -1976,7 +2141,7 @@ export class Editor implements Component, Focusable {
 		this.pushUndoSnapshot();
 
 		const text = this.killRing.peek()!;
-		this.insertYankedText(text);
+		this.insertYankedAsPasted(text);
 
 		this.lastAction = "yank";
 	}
@@ -1999,9 +2164,24 @@ export class Editor implements Component, Focusable {
 
 		// Insert the new most recent entry (now at end after rotation)
 		const text = this.killRing.peek()!;
-		this.insertYankedText(text);
+		this.insertYankedAsPasted(text);
 
 		this.lastAction = "yank";
+	}
+
+	/**
+	 * Yanked text always counts as pasted: the kill ring does not remember where its text came from, so the conservative
+	 * choice is to treat every yank as a paste, even when the killed text was typed.
+	 */
+	private insertYankedAsPasted(text: string): void {
+		this.syncPasteRanges();
+		const at = this.markerText(this.state.lines.join("\n").slice(0, this.cursorOffset())).length;
+		const before = this.syncedText.length;
+		this.insertYankedText(text);
+		const after = this.markerText();
+		const added = after.length - before;
+		this.shortPastes = normalizeSpans([...applyEdit(this.shortPastes, at, 0, added), [at, at + added]]);
+		this.syncedText = after;
 	}
 
 	/**
@@ -2089,7 +2269,12 @@ export class Editor implements Component, Focusable {
 	}
 
 	private pushUndoSnapshot(): void {
-		this.undoStack.push({ state: this.state, pastes: this.pastes, pasteCounter: this.pasteCounter });
+		this.undoStack.push({
+			state: this.state,
+			pastes: this.pastes,
+			pasteCounter: this.pasteCounter,
+			shortPastes: this.shortPastes,
+		});
 	}
 
 	private undo(): void {
@@ -2099,6 +2284,8 @@ export class Editor implements Component, Focusable {
 		Object.assign(this.state, snapshot.state);
 		this.pastes = snapshot.pastes;
 		this.pasteCounter = snapshot.pasteCounter;
+		this.shortPastes = snapshot.shortPastes ?? [];
+		this.syncedText = this.markerText();
 		this.lastAction = null;
 		this.preferredVisualCol = null;
 		if (this.onChange) {

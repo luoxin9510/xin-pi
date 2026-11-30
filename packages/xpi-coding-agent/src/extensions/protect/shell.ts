@@ -19,6 +19,8 @@ export interface ShellAccess {
 	/** The construct: `redirect`, `tee`, `rm`, `cat`, ... */
 	via: string;
 	partial?: boolean;
+	/** Tested against the registered directories only, not the pattern rules (`.git/` and the like): see `git()`. */
+	dirsOnly?: boolean;
 }
 
 export interface ShellOptions {
@@ -116,6 +118,112 @@ const WRITERS: Record<string, Arity> = {
 	mkdir: { "-m": 1, "--mode": 1 },
 	truncate: { "-s": 1, "-r": 1, "--size": 1, "--reference": 1 },
 	shred: { "-n": 1, "-s": 1, "--iterations": 1, "--size": 1 },
+};
+
+/** Subcommands of `git` that only read. Every other one is read as a write (default deny). */
+const GIT_READ = new Set([
+	"status",
+	"log",
+	"show",
+	"diff",
+	"blame",
+	"rev-parse",
+	"rev-list",
+	"ls-files",
+	"ls-tree",
+	"cat-file",
+	"grep",
+	"shortlog",
+	"describe",
+	"show-ref",
+	"for-each-ref",
+	"name-rev",
+	"merge-base",
+	"diff-tree",
+	"diff-index",
+	"diff-files",
+	"whatchanged",
+	"version",
+	"help",
+	"ls-remote",
+	"check-ignore",
+	"check-attr",
+	"show-branch",
+	"count-objects",
+	"cherry",
+	"range-diff",
+	"var",
+]);
+/** Flags that make `branch`, `tag`, `remote`, `config` and `reflog` list instead of change. */
+const GIT_LIST_FLAGS = new Set(["-l", "--list", "-v", "-vv", "--verbose", "--show-current", "-a", "--all", "-r"]);
+/** Flags that make `branch` or `tag` change something (short ones may be bundled: `-dr`). Long ones match by prefix too. */
+const GIT_BRANCH_MUTATING = {
+	short: "dDmMcCfut",
+	long: [
+		"--delete",
+		"--move",
+		"--copy",
+		"--force",
+		"--set-upstream-to",
+		"--unset-upstream",
+		"--edit-description",
+		"--track",
+		"--no-track",
+		"--set-upstream",
+		"--create-reflog",
+	],
+};
+const GIT_TAG_MUTATING = {
+	short: "dasufmFe",
+	long: [
+		"--delete",
+		"--annotate",
+		"--sign",
+		"--local-user",
+		"--force",
+		"--message",
+		"--file",
+		"--edit",
+		"--no-sign",
+		"--cleanup",
+		"--create-reflog",
+	],
+};
+/** Global options of `git` that make it print something and exit: nothing to guard. */
+const GIT_INFO_OPTIONS = new Set(["--version", "--help", "--html-path", "--man-path", "--info-path"]);
+/** Variables and global options that name the repository itself (`.git`, an index, the object store). */
+const GIT_REPO_VARS = ["GIT_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY"];
+function changes(word: string, flags: { short: string; long: string[] }): boolean {
+	if (!word.startsWith("-") || word === "-" || word === "--") return false;
+	if (word.startsWith("--")) {
+		// git accepts an unambiguous prefix of a long option, so a prefix of a mutating one counts.
+		const name = word.split("=")[0] as string;
+		return name.length > 2 && flags.long.some((long) => long.startsWith(name));
+	}
+	return [...word.slice(1)].some((c) => flags.short.includes(c));
+}
+const GIT_CONFIG_SCOPE = new Set(["--global", "--local", "--system", "--worktree"]);
+const GIT_CLONE_ARITY: Arity = {
+	"-b": 1,
+	"--branch": 1,
+	"--depth": 1,
+	"-o": 1,
+	"--origin": 1,
+	"--reference": 1,
+	"--separate-git-dir": 1,
+	"-c": 1,
+	"--config": 1,
+	"--template": 1,
+	"-j": 1,
+	"--jobs": 1,
+	"--filter": 1,
+};
+const GIT_INIT_ARITY: Arity = {
+	"-b": 1,
+	"--initial-branch": 1,
+	"--template": 1,
+	"--separate-git-dir": 1,
+	"--object-format": 1,
 };
 
 const COPY_ARITY: Record<string, Arity> = {
@@ -882,6 +990,8 @@ class Analyser {
 	private readonly scan: Scanner;
 	private readonly text: string;
 	private readonly ctx: Ctx;
+	/** `NAME=value` words that apply to the one command being run: prefix assignments and those of `env`. */
+	private pendingAssigns = new Map<string, string>();
 
 	constructor(scan: Scanner, text: string) {
 		this.scan = scan;
@@ -934,12 +1044,13 @@ class Analyser {
 		return out;
 	}
 
-	private emit(w: Word, access: "write" | "read", via: string): void {
+	private emit(w: Word, access: "write" | "read", via: string, dirsOnly = false): void {
 		if (this.lit(w) === "-" && access === "read") return;
 		for (const p of this.paths(w)) {
 			if (DEV_SKIP.has(p.path) || p.path.startsWith("/dev/fd/")) continue;
 			const entry: ShellAccess = { path: p.path, access, command: this.text, via };
 			if (p.partial) entry.partial = true;
+			if (dirsOnly) entry.dirsOnly = true;
 			this.ctx.out.push(entry);
 		}
 	}
@@ -1111,7 +1222,18 @@ class Analyser {
 			for (const a of assigns) this.setVar(a.name, a.value);
 			return;
 		}
-		this.run(rest);
+		// Prefix assignments belong to the one command that follows (`GIT_DIR=x git commit`).
+		const saved = this.pendingAssigns;
+		this.pendingAssigns = new Map(saved);
+		for (const a of assigns) {
+			const value = this.lit(a.value);
+			if (value !== undefined) this.pendingAssigns.set(a.name, value);
+		}
+		try {
+			this.run(rest);
+		} finally {
+			this.pendingAssigns = saved;
+		}
 	}
 
 	private run(args: Word[]): void {
@@ -1120,6 +1242,10 @@ class Analyser {
 		if (full === undefined || full === "") return;
 		const name = full.includes("/") && full !== "." ? basename(full) : full;
 		const rest = args.slice(1);
+		if (name === "env") {
+			this.env(rest);
+			return;
+		}
 		if (Object.hasOwn(WRAPPERS, name)) {
 			const inner = this.unwrap(name, rest);
 			if (inner.length > 0) this.run(inner);
@@ -1141,6 +1267,9 @@ class Analyser {
 					const lit = this.lit(w);
 					if (lit) this.st.vars.delete(lit);
 				}
+				return;
+			case "git":
+				this.git(rest);
 				return;
 			case "cd":
 			case "pushd":
@@ -1315,6 +1444,224 @@ class Analyser {
 			new Scanner(text, ctx, cloneState(this.st)).parseList(false);
 		} finally {
 			ctx.depth--;
+		}
+	}
+
+	/**
+	 * `env [-i] [-u NAME] [-C dir] [NAME=value ...] command`: the assignments apply to the command, `-C` is a `cd` for it
+	 * alone (an unresolved directory leaves it unknown). `-S` takes a string that is not parsed.
+	 */
+	private env(args: Word[]): void {
+		const assigns = new Map<string, string>();
+		let chdir: string | undefined | null = null;
+		let i = 0;
+		for (; i < args.length; i++) {
+			const lit = this.lit(args[i] as Word);
+			if (lit === undefined) break;
+			if (lit === "--") {
+				i++;
+				break;
+			}
+			const a = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s.exec(lit);
+			if (a?.[1] !== undefined) {
+				assigns.set(a[1], a[2] ?? "");
+				continue;
+			}
+			if (!lit.startsWith("-") || lit === "-") break;
+			if (lit === "-C" || lit === "--chdir" || lit.startsWith("--chdir=")) {
+				const value = lit.startsWith("--chdir=") ? quotedWord(lit.slice("--chdir=".length)) : args[++i];
+				chdir = value === undefined ? undefined : this.dirOf(value);
+				continue;
+			}
+			if (lit.startsWith("-C") && lit.length > 2) {
+				chdir = this.dirOf(quotedWord(lit.slice(2)));
+				continue;
+			}
+			if (lit === "-u" || lit === "--unset" || lit === "-S" || lit === "--split-string" || lit === "-P") i++;
+		}
+		const inner = args.slice(i);
+		if (inner.length === 0) return;
+		const savedAssigns = this.pendingAssigns;
+		const savedDir = this.st.dir;
+		this.pendingAssigns = new Map([...savedAssigns, ...assigns]);
+		if (chdir !== null) this.st.dir = chdir;
+		try {
+			this.run(inner);
+		} finally {
+			this.pendingAssigns = savedAssigns;
+			this.st.dir = savedDir;
+		}
+	}
+
+	/** The single directory a word names (resolved against the tracked one), or undefined when it is not known. */
+	private dirOf(w: Word): string | undefined {
+		const r = this.paths(w);
+		return r.length !== 1 || r[0]?.partial ? undefined : (r[0] as PathRef).path;
+	}
+
+	/** A path word as an absolute path against `base`; undefined when the word or the base is unknown. */
+	private against(w: Word, base: string | undefined): string | undefined {
+		const lit = this.lit(w);
+		if (lit === undefined || lit === "") return undefined;
+		if (lit.startsWith("/")) return resolve(lit);
+		return base === undefined ? undefined : resolve(base, lit);
+	}
+
+	private writeAt(path: string | undefined, via: string, dirsOnly = false): void {
+		if (path !== undefined) this.emit(quotedWord(path), "write", via, dirsOnly);
+	}
+
+	/**
+	 * `git [global options] subcommand ...`: a subcommand that is not in the read-only table is read as a write to the
+	 * directory git runs in (the `-C` chain, else the tracked one), to every `--git-dir` and `--work-tree`, and to the
+	 * paths in `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE` and `GIT_OBJECT_DIRECTORY` (prefix, `env` or `export`).
+	 */
+	private git(args: Word[]): void {
+		const via = "git";
+		let dir: string | undefined = this.st.dir;
+		const gitDirs: (string | undefined)[] = [];
+		const workTrees: (string | undefined)[] = [];
+		const configWorkTrees: string[] = [];
+		let infoOnly = false;
+		let i = 0;
+		const takes = (): Word | undefined => {
+			if (i + 1 >= args.length) return undefined;
+			i++;
+			return args[i];
+		};
+		// A dedicated loop, not `parse`: `git commit -C HEAD` is not a global `-C`.
+		for (; i < args.length; i++) {
+			const lit = this.lit(args[i] as Word);
+			if (lit === undefined || !lit.startsWith("-") || lit === "-") break;
+			const eq = lit.indexOf("=");
+			const name = lit.startsWith("--") && eq >= 0 ? lit.slice(0, eq) : lit;
+			const inline = lit.startsWith("--") && eq >= 0 ? quotedWord(lit.slice(eq + 1)) : undefined;
+			if (name === "-C") {
+				const value = takes();
+				dir = value === undefined ? undefined : this.against(value, dir);
+			} else if (name === "--git-dir" || name === "--work-tree") {
+				const value = inline ?? takes();
+				(name === "--git-dir" ? gitDirs : workTrees).push(
+					value === undefined ? undefined : this.against(value, dir),
+				);
+			} else if (GIT_INFO_OPTIONS.has(name)) {
+				infoOnly = true;
+			} else if (name === "-c") {
+				const value = takes();
+				const text = value === undefined ? undefined : this.lit(value);
+				const m = text === undefined ? null : /^core\.worktree=(.+)$/is.exec(text);
+				if (m?.[1] !== undefined) configWorkTrees.push(m[1]);
+			} else if (
+				name === "--namespace" ||
+				name === "--exec-path" ||
+				name === "--super-prefix" ||
+				name === "--config-env"
+			) {
+				if (inline === undefined && name !== "--exec-path") takes();
+			}
+		}
+		const subWord = args[i];
+		const sub = subWord === undefined ? undefined : this.lit(subWord);
+		const rest = args.slice(i + 1);
+		if (sub !== undefined && GIT_READ.has(sub)) {
+			// `log --output=<file>` and `diff --output <file>` write the file.
+			for (let k = 0; k < rest.length; k++) {
+				const lit = this.lit(rest[k] as Word);
+				if (lit === "--output")
+					this.writeAt(rest[k + 1] === undefined ? undefined : this.against(rest[k + 1] as Word, dir), via);
+				else if (lit?.startsWith("--output="))
+					this.writeAt(this.against(quotedWord(lit.slice("--output=".length)), dir), via);
+			}
+		}
+		if (sub === undefined && infoOnly) return;
+		if (sub !== undefined && this.gitReads(sub, rest)) return;
+		// The values naming the repository itself (`.git`, an index file, the object store) are tested against registered
+		// directories only: a pattern like `.git/` must not block `git --git-dir=.git commit` in the project.
+		for (const p of gitDirs) this.writeAt(p, via, true);
+		for (const p of workTrees) this.writeAt(p, via);
+		for (const w of configWorkTrees) this.writeAt(this.against(quotedWord(w), dir), via);
+		for (const name of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY"]) {
+			const value = this.pendingAssigns.get(name) ?? this.st.vars.get(name);
+			if (value !== undefined && value !== "") {
+				this.writeAt(this.against(quotedWord(value), dir), via, GIT_REPO_VARS.includes(name));
+			}
+		}
+		this.writeAt(dir, via);
+		if (sub === undefined) return;
+		if (sub === "config") {
+			// `-f <file>` / `--file <file>` is the file the command writes.
+			for (let k = 0; k < rest.length; k++) {
+				const lit = this.lit(rest[k] as Word);
+				if (lit === "-f" || lit === "--file")
+					this.writeAt(rest[k + 1] === undefined ? undefined : this.against(rest[k + 1] as Word, dir), via);
+				else if (lit?.startsWith("--file="))
+					this.writeAt(this.against(quotedWord(lit.slice("--file=".length)), dir), via);
+			}
+		}
+		// Subcommands that name a path they create.
+		const operandsOf = (from: Word[], arity: Arity): Word[] => this.parse(from, arity).operands;
+		if (sub === "clone") {
+			const p = this.parse(rest, GIT_CLONE_ARITY);
+			this.writeAt(p.operands[1] === undefined ? undefined : this.against(p.operands[1], dir), via);
+			for (const w of p.vals.get("--separate-git-dir") ?? []) this.writeAt(this.against(w, dir), via);
+		} else if (sub === "init") {
+			const p = this.parse(rest, GIT_INIT_ARITY);
+			this.writeAt(p.operands[0] === undefined ? undefined : this.against(p.operands[0], dir), via);
+			for (const w of p.vals.get("--separate-git-dir") ?? []) this.writeAt(this.against(w, dir), via);
+		} else if (sub === "worktree" && this.lit(rest[0] as Word) === "add") {
+			const target = operandsOf(rest.slice(1), { "-b": 1, "-B": 1, "--reason": 1 })[0];
+			this.writeAt(target === undefined ? undefined : this.against(target, dir), via);
+		} else if (sub === "submodule" && this.lit(rest[0] as Word) === "add") {
+			const target = operandsOf(rest.slice(1), { "-b": 1, "--name": 1, "--reference": 1, "--depth": 1 })[1];
+			this.writeAt(target === undefined ? undefined : this.against(target, dir), via);
+		}
+	}
+
+	/** Whether `git <sub> <args>` only reads (the table of docs/protect.md); every other subcommand is a write. */
+	private gitReads(sub: string, args: Word[]): boolean {
+		if (GIT_READ.has(sub)) return true;
+		const lits = args.map((w) => this.lit(w));
+		if (lits.some((l) => l === undefined)) return false;
+		// Scope flags and `-f <file>` / `--file <file>` are not part of what the command does; the file is written
+		// (or only read) by the caller's own handling of `config -f`.
+		const words: string[] = [];
+		for (let k = 0; k < lits.length; k++) {
+			const w = lits[k] as string;
+			if (sub === "config" && GIT_CONFIG_SCOPE.has(w)) continue;
+			if (sub === "config" && (w === "-f" || w === "--file")) {
+				k++;
+				continue;
+			}
+			if (sub === "config" && w.startsWith("--file=")) continue;
+			words.push(w);
+		}
+		const listFlag = (w: string): boolean =>
+			(GIT_LIST_FLAGS.has(w) && !(sub === "tag" && w === "-a")) ||
+			w.startsWith("--get") ||
+			w.startsWith("--list") ||
+			w.startsWith("--show");
+		// Any flag that changes something makes it a write, whatever else the command lists.
+		const mutating = sub === "branch" ? GIT_BRANCH_MUTATING : sub === "tag" ? GIT_TAG_MUTATING : undefined;
+		if (mutating && words.some((w) => changes(w, mutating))) return false;
+		switch (sub) {
+			case "branch":
+			case "tag":
+			case "remote":
+			case "config":
+				// No arguments lists; `-l` / `--list` may be followed by a pattern; `remote show <name>`.
+				if (words.length === 0) return true;
+				if (words.some(listFlag) && (sub === "branch" || sub === "tag" || words.every(listFlag))) return true;
+				if (sub === "remote" && (words[0] === "show" || words[0] === "get-url")) return true;
+				if (sub === "config" && words.every((w) => listFlag(w) || !w.startsWith("-")) && words.some(listFlag))
+					return true;
+				return false;
+			case "reflog":
+				return words.length === 0 || words[0] === "show" || (words[0] ?? "").startsWith("-");
+			case "stash":
+			case "worktree":
+				return words[0] === "list" || (sub === "stash" && words[0] === "show");
+			default:
+				return false;
 		}
 	}
 

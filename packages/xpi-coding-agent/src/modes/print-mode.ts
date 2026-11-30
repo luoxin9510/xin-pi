@@ -26,6 +26,8 @@ export interface PrintModeOptions {
 	initialMessage?: string;
 	/** Images to attach to the initial message */
 	initialImages?: ImageContent[];
+	/** Ranges of `initialMessage` that came from stdin or `@file` arguments (see `InitialMessageResult`). */
+	initialPastedSpans?: Array<[number, number]>;
 }
 
 /**
@@ -33,7 +35,7 @@ export interface PrintModeOptions {
  * Sends prompts to the agent and outputs the result.
  */
 export async function runPrintMode(runtimeHost: AgentSessionRuntime, options: PrintModeOptions): Promise<number> {
-	const { mode, messages = [], initialMessage, initialImages } = options;
+	const { mode, messages = [], initialMessage, initialImages, initialPastedSpans } = options;
 	let exitCode = 0;
 	let session = runtimeHost.session;
 	let unsubscribe: (() => void) | undefined;
@@ -139,11 +141,15 @@ export async function runPrintMode(runtimeHost: AgentSessionRuntime, options: Pr
 		// `/continue` runs through continueRun() so print mode can tell when it did not run: it says why on stderr and
 		// exits 0, without the check of the last message below (an aborted reply would otherwise exit 1).
 		let continueSkipped = false;
-		const send = async (text: string, images?: ImageContent[]): Promise<void> => {
+		const send = async (
+			text: string,
+			images?: ImageContent[],
+			pastedSpans?: Array<[number, number]>,
+		): Promise<void> => {
 			continueSkipped = false;
 			const trimmed = text.trim();
 			if (trimmed !== CONTINUE_COMMAND && !trimmed.startsWith(`${CONTINUE_COMMAND} `)) {
-				if (images) await session.prompt(text, { images });
+				if (images || pastedSpans) await session.prompt(text, { images, pastedSpans });
 				else await session.prompt(text);
 				return;
 			}
@@ -156,7 +162,7 @@ export async function runPrintMode(runtimeHost: AgentSessionRuntime, options: Pr
 		};
 
 		if (initialMessage) {
-			await send(initialMessage, initialImages);
+			await send(initialMessage, initialImages, initialPastedSpans);
 		}
 
 		for (const message of messages) {
