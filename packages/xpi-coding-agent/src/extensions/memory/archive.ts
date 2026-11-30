@@ -4,28 +4,64 @@
 
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { CHECK_BUDGET, checkAnchors } from "./anchors.ts";
 import { parseMemory, renderIndex, renderMemory, type Stored } from "./format.ts";
 import { type GateEnv, GateError, todayLocal } from "./gate.ts";
 import { subjectOf } from "./git.ts";
 import { indexRel, type Layer, layerRel, memoryRel } from "./paths.ts";
-import { archiveDate, defaultReview, lastConfirmed, type ReviewSettings, reviewAfterFor } from "./review.ts";
+import {
+	archiveDate,
+	defaultReview,
+	hasStateWords,
+	lastConfirmed,
+	type ReviewSettings,
+	reviewAfterFor,
+} from "./review.ts";
 import { GuardError, type MemoryStore } from "./store.ts";
-import { readUsage, type UsageFile } from "./usage.ts";
+import { dropUsage, readUsage, type UsageFile } from "./usage.ts";
 
 export const archiveRel = (layer: Layer, key: string | undefined, name: string): string =>
 	`archive/${layerRel(layer, key)}/${name}.md`;
 
-/** The `observed` memories whose archive date is in the past, with that date. */
+/** How a candidate's anchors are `stat`ed on the spot (spec 04 section 6). */
+export interface AnchorProbe {
+	/** The top directory of this session's checkout; undefined outside a project (project memories are then not probed). */
+	root: string | undefined;
+	exists?: (path: string) => boolean;
+	home?: string;
+	budget?: number;
+}
+
+/**
+ * The `observed` memories whose archive date is in the past, with that date. A candidate that names paths is not archived on
+ * the strength of the stored `anchorPassed` alone (a lost `usage.json` would archive it): its anchors are `stat`ed now, and
+ * when every one exists it counts as passed today. The `stat`s share one budget.
+ */
 export function archiveCandidates(
 	memories: readonly Stored[],
 	review: ReviewSettings,
 	usage: UsageFile,
 	today: string,
+	probe?: AnchorProbe,
 ): Array<{ memory: Stored; date: string; since: string }> {
 	const out: Array<{ memory: Stored; date: string; since: string }> = [];
+	let budget = probe?.budget ?? CHECK_BUDGET;
 	for (const memory of memories) {
-		const anchorPassed = usage.memories[`${memory.layer}/${memory.name}`]?.anchorPassed;
-		const date = archiveDate(memory, review, anchorPassed);
+		let anchorPassed = usage.memories[`${memory.layer}/${memory.name}`]?.anchorPassed;
+		let date = archiveDate(memory, review, anchorPassed);
+		if (date === undefined || date >= today) continue;
+		if (probe && memory.anchors && memory.anchors.length > 0 && !hasStateWords(memory)) {
+			const check = checkAnchors(
+				[{ ref: `${memory.layer}/${memory.name}`, layer: memory.layer, anchors: memory.anchors }],
+				probe.root,
+				{ budget, ...(probe.exists ? { exists: probe.exists } : {}), ...(probe.home ? { home: probe.home } : {}) },
+			);
+			budget = Math.max(0, budget - check.checked);
+			if (check.passed.length > 0) {
+				anchorPassed = today;
+				date = archiveDate(memory, review, anchorPassed);
+			}
+		}
 		if (date !== undefined && date < today)
 			out.push({ memory, date, since: lastConfirmed(memory, anchorPassed) ?? date });
 	}
@@ -43,14 +79,29 @@ export interface ArchiveOutcome {
  */
 export async function archiveUnconfirmed(
 	store: MemoryStore,
-	options: { trusted: boolean; today: string; review: ReviewSettings; sessionId: string },
+	options: {
+		trusted: boolean;
+		today: string;
+		review: ReviewSettings;
+		sessionId: string;
+		/** For the anchor `stat`s; omitted: anchors are not probed. */
+		probe?: AnchorProbe;
+	},
 ): Promise<ArchiveOutcome> {
 	if (!store.isRepo()) return { names: [] };
 	const layers: Layer[] = store.key !== undefined && options.trusted ? ["global", "project"] : ["global"];
 	const usage = readUsage(store.root);
 	const found: ReturnType<typeof archiveCandidates> = [];
 	for (const layer of layers)
-		found.push(...archiveCandidates((await store.readLayer(layer)).memories, options.review, usage, options.today));
+		found.push(
+			...archiveCandidates(
+				(await store.readLayer(layer)).memories,
+				options.review,
+				usage,
+				options.today,
+				options.probe,
+			),
+		);
 	if (found.length === 0) return { names: [] };
 	const touched = new Set<string>();
 	for (const { memory } of found) {
@@ -67,9 +118,13 @@ export async function archiveUnconfirmed(
 				const memories = (await store.readLayer(layer)).memories;
 				mineNow.set(layer, memories);
 				moving.push(
-					...archiveCandidates(memories, options.review, readUsage(store.root), options.today).filter(
-						({ memory }) => touched.has(memoryRel(memory.layer, store.key, memory.name)),
-					),
+					...archiveCandidates(
+						memories,
+						options.review,
+						readUsage(store.root),
+						options.today,
+						options.probe,
+					).filter(({ memory }) => touched.has(memoryRel(memory.layer, store.key, memory.name))),
 				);
 			}
 			if (moving.length === 0) throw new NothingToArchive();
@@ -97,6 +152,7 @@ export async function archiveUnconfirmed(
 				result: names,
 			};
 		});
+		dropUsage(store.root, done.result);
 		return { names: done.result, commit: done.commit };
 	} catch (error) {
 		if (error instanceof GuardError || error instanceof NothingToArchive) return { names: [] };

@@ -37,8 +37,8 @@ export interface Runtime {
 	warnedOverride: boolean;
 	/** The read-only notice (protect off or absent) was shown in this session. */
 	warnedProtect: boolean;
-	/** `layer/name` of the memory files this session read already (spec 04 section 8): `sessionsRead` counts once. */
-	readThisSession: Set<string>;
+	/** The corrupt `usage.json` notice was shown in this session. */
+	warnedUsage: boolean;
 }
 
 export function newRuntime(pi: ExtensionAPI, settings: MemorySettings): Runtime {
@@ -52,7 +52,7 @@ export function newRuntime(pi: ExtensionAPI, settings: MemorySettings): Runtime 
 		contextFiles: undefined,
 		warnedOverride: false,
 		warnedProtect: false,
-		readThisSession: new Set(),
+		warnedUsage: false,
 	};
 }
 

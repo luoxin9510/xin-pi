@@ -29,7 +29,7 @@ import { refOf } from "./staleness.ts";
 import { reconcileForCommand } from "./startcheck.ts";
 import { GuardError, type MemoryStore } from "./store.ts";
 import { tidy } from "./tidy.ts";
-import { readUsage } from "./usage.ts";
+import { dropUsage, readUsage } from "./usage.ts";
 import { applyConfirm } from "./verdicts.ts";
 
 const USAGE =
@@ -433,6 +433,7 @@ async function purge(
 		return before.filter((commit) => !after.has(commit)).length;
 	});
 	const remote = (await store.run(["remote"])).stdout.trim();
+	dropUsage(store.root, [ref]);
 	const sessions = scanSessions(texts);
 	say(
 		ctx,
@@ -742,6 +743,7 @@ async function ownerRemove(pi: ExtensionAPI, rt: Runtime, ctx: ExtensionCommandC
 			result: undefined,
 		};
 	});
+	dropUsage(env.store.root, [`${found.layer}/${found.name}`]);
 	afterWrite(rt, ctx, {
 		op: "remove",
 		layer: found.layer,

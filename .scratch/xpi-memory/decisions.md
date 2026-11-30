@@ -153,3 +153,6 @@ are fixed as the review proposes.
 48. (review default) The no-model-check list has no commit cap (path-limited log).
 
 49. (Q47) No release before spec 04 (staleness) is in; specs 02–04 ship together.
+50. (Q48) In a tainted session, flagging a `told` memory goes to `pending/` as a held flag; it takes effect only when the owner accepts it in `/memory review`. Flagging `observed` memories stays allowed.
+51. (Q49) Directories, `/tmp` and paths under it, dotfiles in the home directory, and common file names (package.json, package-lock.json, README*, LICENSE*, CHANGELOG*, .gitignore, tsconfig.json, Cargo.toml, go.mod, pyproject.toml, Makefile, Dockerfile) are not anchors; only specific source-file paths are.
+52. (Q50) A `replaces` save whose body equals the replaced memory's body does not renew: no `updated`/`review_after` refresh, `suspect` kept; the refusal-free note points to `memory__confirm`.

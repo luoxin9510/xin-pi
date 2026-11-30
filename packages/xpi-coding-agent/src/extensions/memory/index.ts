@@ -31,7 +31,7 @@ import { staleReport } from "./staleness.ts";
 import { startCheck } from "./startcheck.ts";
 import { GuardError, MemoryStore } from "./store.ts";
 import { registerTaint } from "./taint.ts";
-import { noteAnchorPassed, noteSessionStart, readUsage } from "./usage.ts";
+import { noteAnchorPassed, noteSessionStart, readUsage, usageCorrupt, usagePath } from "./usage.ts";
 import { registerUsageHook } from "./usage-hook.ts";
 import { confirmMemory, flagMemory } from "./verdicts.ts";
 
@@ -336,7 +336,7 @@ async function startSession(pi: ExtensionAPI, rt: Runtime, ctx: ExtensionContext
 	rt.store = undefined;
 	rt.accepted = undefined;
 	rt.warnedProtect = false;
-	rt.readThisSession = new Set();
+	rt.warnedUsage = false;
 	if (!rt.settings.enabled || pi.getFlag("no-memory") === true) return;
 	if (!(await gitAvailable())) {
 		say(ctx, "git is not installed; memory is off", "warning");
@@ -419,6 +419,16 @@ export default function memoryExtension(pi: ExtensionAPI) {
 		const now = new Date();
 		const today = todayLocal(now);
 		const trusted = ctx.isProjectTrusted();
+		// The checkout's top directory: the archive and the staleness check both `stat` anchors against it.
+		const root = store.key !== undefined ? await gitToplevel(ctx.cwd) : undefined;
+		if (!rt.warnedUsage && usageCorrupt(store.root)) {
+			rt.warnedUsage = true;
+			say(
+				ctx,
+				`memory: ${usagePath(store.root)} cannot be read, so use counts are paused and nothing is archived on its word; remove the file to start counting again`,
+				"warning",
+			);
+		}
 		let sha = accepted?.loadNothing ? undefined : (accepted?.sha ?? store.readRecord()?.head);
 		// Spec 04 section 6: unconfirmed observed memories leave before anything is read, only when the store is as this
 		// program left it (the owner is asked about outside changes at the start check, not here) and the run may write.
@@ -428,6 +438,7 @@ export default function memoryExtension(pi: ExtensionAPI) {
 				today,
 				review: rt.settings.review,
 				sessionId: ctx.sessionManager.getSessionId(),
+				probe: { root },
 			}).catch(() => undefined);
 			if (archived?.commit) sha = await store.head();
 		}
@@ -436,7 +447,6 @@ export default function memoryExtension(pi: ExtensionAPI) {
 		const project =
 			sha && store.key !== undefined && trusted ? (await store.readLayer("project", sha, skip)).memories : [];
 		// Spec 04 section 3: `stat` the anchors once, now; the result is frozen in the text and never recomputed.
-		const root = store.key !== undefined ? await gitToplevel(ctx.cwd) : undefined;
 		const report = staleReport({
 			memories: [...global, ...project],
 			root,

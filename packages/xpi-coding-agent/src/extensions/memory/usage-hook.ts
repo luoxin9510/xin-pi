@@ -34,9 +34,7 @@ export function registerUsageHook(pi: ExtensionAPI, rt: Runtime, now: () => Date
 			if (typeof path !== "string") return undefined;
 			const ref = memoryRefOf(rt, path, ctx.cwd, ctx.isProjectTrusted());
 			if (ref === undefined) return undefined;
-			const first = !rt.readThisSession.has(ref);
-			rt.readThisSession.add(ref);
-			noteRead(rt.store.root, ref, first, now());
+			noteRead(rt.store.root, ref, ctx.sessionManager.getSessionId(), now());
 		} catch {}
 		return undefined;
 	});

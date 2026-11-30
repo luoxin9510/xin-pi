@@ -1,6 +1,7 @@
 // The store (spec 02 section 4 and 8): a git repository under `<agentDir>/memory`, one lock, atomic writes, one commit per
 // write, and the guard that refuses a write when the history moved outside this program (review 2, blocker B1-r).
 
+import { randomBytes } from "node:crypto";
 import {
 	closeSync,
 	existsSync,
@@ -70,18 +71,23 @@ function pidAlive(pid: number): boolean {
 
 export function atomicWrite(path: string, content: string, mode = 0o600): void {
 	mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-	const tmp = `${path}.tmp`;
-	try {
-		unlinkSync(tmp);
-	} catch {}
+	// A name of its own per call: two writers (two sessions, or a reload) never share or truncate one temp file.
+	const tmp = `${path}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
 	const fd = openSync(tmp, "wx", mode);
 	try {
-		writeSync(fd, content);
-		fsyncSync(fd);
-	} finally {
-		closeSync(fd);
+		try {
+			writeSync(fd, content);
+			fsyncSync(fd);
+		} finally {
+			closeSync(fd);
+		}
+		renameSync(tmp, path);
+	} catch (error) {
+		try {
+			unlinkSync(tmp);
+		} catch {}
+		throw error;
 	}
-	renameSync(tmp, path);
 }
 
 function readIfExists(path: string): string | null {

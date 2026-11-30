@@ -2,7 +2,7 @@
 // in temp directories, an injected clock everywhere (no test depends on the real date), no model.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -39,7 +39,7 @@ import {
 import { readMemorySettings } from "../src/extensions/memory/settings.ts";
 import { staleReport } from "../src/extensions/memory/staleness.ts";
 import { hasReviewStateWord } from "../src/extensions/memory/state-words.ts";
-import { MemoryStore } from "../src/extensions/memory/store.ts";
+import { atomicWrite, MemoryStore } from "../src/extensions/memory/store.ts";
 import {
 	leastUsedOrder,
 	neverRead,
@@ -47,6 +47,8 @@ import {
 	noteRead,
 	noteSessionStart,
 	readUsage,
+	usageCorrupt,
+	usagePath,
 } from "../src/extensions/memory/usage.ts";
 import { applyConfirm, confirmMemory, flagMemory } from "../src/extensions/memory/verdicts.ts";
 import { buildMemoryStore, daysAgo, type FixtureMemory, projectKeyOf } from "./memory/fixtures.ts";
@@ -346,7 +348,7 @@ describe("review: periods, state words and due dates", () => {
 		expect(dueDate(stored({ type: "user", reviewAfter: undefined }), review)).toBeUndefined();
 		// a read of the file: usage counts it and the date does not move
 		const root = temp();
-		noteRead(root, "project/m", true, at("2026-02-01"));
+		noteRead(root, "project/m", "s1", at("2026-02-01"));
 		expect(isDue(plain, review, "2026-03-02", readUsage(root).memories["project/m"]?.anchorPassed)).toBe(true);
 	});
 
@@ -601,6 +603,37 @@ describe("archive", () => {
 		expect(done.names).toEqual(["global/wip-note"]);
 	});
 
+	it("a lost usage.json does not archive a memory whose anchors still exist; a gone anchor does", async () => {
+		const { env, store, repo } = setup({ now: "2026-01-10" });
+		await saveMemory(env, observed());
+		expect(readUsage(store.root).memories).toEqual({});
+		const options = { trusted: true, today: "2026-05-11", review, sessionId: "s2", probe: { root: repo } };
+		// the stored record says nothing (it was deleted), the file is still there: the memory stays
+		expect((await archiveUnconfirmed(store, options)).names).toEqual([]);
+		expect(existsSync(join(store.root, "projects", KEY, "side-call-note.md"))).toBe(true);
+		// the anchor is gone: nothing vouches for it any more
+		rmSync(join(repo, "src", "core", "side-call.ts"));
+		expect((await archiveUnconfirmed(store, options)).names).toEqual(["project/side-call-note"]);
+	});
+
+	it("the candidates stat on the spot within the anchor budget, and a project memory with no root is not probed", async () => {
+		const { env, store, repo } = setup({ now: "2026-01-10" });
+		await saveMemory(env, observed());
+		const memories = (await store.readLayer("project")).memories;
+		const usage = readUsage(store.root);
+		const stats: string[] = [];
+		const exists = (path: string) => {
+			stats.push(path);
+			return true;
+		};
+		expect(archiveCandidates(memories, review, usage, "2026-05-11", { root: repo, exists })).toEqual([]);
+		expect(stats).toEqual([join(repo, "src/core/side-call.ts")]);
+		expect(archiveCandidates(memories, review, usage, "2026-05-11", { root: repo, exists, budget: 0 })).toHaveLength(
+			1,
+		);
+		expect(archiveCandidates(memories, review, usage, "2026-05-11", { root: undefined, exists })).toHaveLength(1);
+	});
+
 	it("restore brings it back, confirmed today, and refuses when the name is live again", async () => {
 		const { env, store } = await observedAt("2026-01-10");
 		await archiveUnconfirmed(store, { trusted: true, today: "2026-05-11", review, sessionId: "s2" });
@@ -637,11 +670,16 @@ describe("usage", () => {
 		await saveMemory(env, observed());
 		noteSessionStart(store.root, ["project/side-call-note"]);
 		noteSessionStart(store.root, ["project/side-call-note"]);
-		noteRead(store.root, "project/side-call-note", true, at("2026-01-11"));
-		noteRead(store.root, "project/side-call-note", false, at("2026-01-12"));
+		noteRead(store.root, "project/side-call-note", "s1", at("2026-01-11"));
+		noteRead(store.root, "project/side-call-note", "s1", at("2026-01-12"));
 		const usage = readUsage(store.root);
 		expect(usage.sessions).toBe(2);
-		expect(usage.memories["project/side-call-note"]).toMatchObject({ reads: 2, sessionsRead: 1, firstSession: 1 });
+		expect(usage.memories["project/side-call-note"]).toMatchObject({
+			reads: 2,
+			sessionsRead: 1,
+			firstSession: 1,
+			lastReadSession: 2,
+		});
 		expect(git(store.root, "status", "--porcelain")).toBe("");
 		expect(existsSync(join(store.root, "usage.json.tmp"))).toBe(false);
 		writeFileSync(join(store.root, "usage.json"), "not json");
@@ -681,7 +719,7 @@ describe("usage", () => {
 					small,
 					observed({ name: `note-${i}`, type: "user", description: `note ${i} ${"x".repeat(60)}`, body: "b\n" }),
 				);
-				if (i >= 5) noteRead(store.root, `global/note-${i}`, true, at("2026-01-11"));
+				if (i >= 5) noteRead(store.root, `global/note-${i}`, "s1", at("2026-01-11"));
 			} catch (error) {
 				const message = (error as Error).message;
 				expect(message).toMatch(/Least used: global\/note-0 /);
@@ -691,18 +729,69 @@ describe("usage", () => {
 		throw new Error("the cap never fired");
 	});
 
-	it("never read: only memories first seen at least N sessions ago", () => {
+	it("not read in the last N sessions: from the last read, or from the first session for one never read", () => {
 		const usage = {
 			sessions: 30,
 			memories: {
 				"global/old": { reads: 0, sessionsRead: 0, firstSession: 2 },
-				"global/read": { reads: 1, sessionsRead: 1, firstSession: 2 },
+				"global/read-long-ago": { reads: 1, sessionsRead: 1, firstSession: 2, lastReadSession: 5 },
+				"global/read-lately": { reads: 1, sessionsRead: 1, firstSession: 2, lastReadSession: 25 },
 				"global/new": { reads: 0, sessionsRead: 0, firstSession: 25 },
 			},
 		};
-		expect(neverRead(["global/old", "global/read", "global/new", "global/unseen"], usage, 20)).toEqual([
-			"global/old",
-		]);
+		const refs = ["global/old", "global/read-long-ago", "global/read-lately", "global/new", "global/unseen"];
+		expect(neverRead(refs, usage, 20)).toEqual(["global/old", "global/read-long-ago"]);
+		// the counter drives it end to end: a read at session 3 is "recent" until session 23
+		const root = temp();
+		for (let i = 0; i < 3; i++) noteSessionStart(root, ["global/a"]);
+		noteRead(root, "global/a", "s3", at("2026-01-11"));
+		for (let i = 0; i < 19; i++) noteSessionStart(root, ["global/a"]);
+		expect(neverRead(["global/a"], readUsage(root), 20)).toEqual([]);
+		noteSessionStart(root, ["global/a"]);
+		expect(neverRead(["global/a"], readUsage(root), 20)).toEqual(["global/a"]);
+	});
+
+	it("a /reload of the same session does not count sessionsRead twice; another session does", () => {
+		const root = temp();
+		noteSessionStart(root, ["global/a"]);
+		noteRead(root, "global/a", "same", at("2026-01-11"));
+		noteRead(root, "global/a", "same", at("2026-01-11"));
+		expect(readUsage(root).memories["global/a"]).toMatchObject({ reads: 2, sessionsRead: 1 });
+		noteRead(root, "global/a", "other", at("2026-01-12"));
+		expect(readUsage(root).memories["global/a"]).toMatchObject({ reads: 3, sessionsRead: 2 });
+	});
+
+	it("a corrupt usage.json is left alone and reported; a missing one is just empty", () => {
+		const root = temp();
+		expect(usageCorrupt(root)).toBe(false);
+		writeFileSync(usagePath(root), "{ half a file");
+		expect(usageCorrupt(root)).toBe(true);
+		noteSessionStart(root, ["global/a"]);
+		noteRead(root, "global/a", "s", at("2026-01-11"));
+		expect(readFileSync(usagePath(root), "utf8")).toBe("{ half a file");
+		rmSync(usagePath(root));
+		noteSessionStart(root, ["global/a"]);
+		expect(readUsage(root).sessions).toBe(1);
+	});
+
+	it("atomicWrite uses a temp file of its own: another writer's temp file is not truncated", () => {
+		const root = temp();
+		const path = join(root, "usage.json");
+		writeFileSync(`${path}.tmp`, "another writer, half way");
+		atomicWrite(path, "mine\n");
+		expect(readFileSync(path, "utf8")).toBe("mine\n");
+		expect(readFileSync(`${path}.tmp`, "utf8")).toBe("another writer, half way");
+		expect(readdirSync(root).filter((f) => f !== "usage.json" && f !== "usage.json.tmp")).toEqual([]);
+	});
+
+	it("removing a memory forgets its counts, so a new one of the same name starts from nothing", async () => {
+		const { env, store } = setup();
+		await saveMemory(env, observed());
+		noteSessionStart(store.root, ["project/side-call-note"]);
+		noteRead(store.root, "project/side-call-note", "s1", at("2026-01-11"));
+		expect(readUsage(store.root).memories["project/side-call-note"]?.reads).toBe(1);
+		await removeMemory(env, { name: "side-call-note", reason: "gone" });
+		expect(readUsage(store.root).memories["project/side-call-note"]).toBeUndefined();
 	});
 });
 

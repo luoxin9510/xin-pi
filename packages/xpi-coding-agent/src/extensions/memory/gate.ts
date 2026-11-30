@@ -30,7 +30,7 @@ import { gitToplevel, indexRel, type Layer, memoryRel, nameProblem, pendingRel }
 import { defaultReview, type ReviewSettings, reviewAfterFor } from "./review.ts";
 import { secretProblem } from "./secrets.ts";
 import type { MemoryStore, Plan } from "./store.ts";
-import { leastUsedOrder, readUsage } from "./usage.ts";
+import { dropUsage, leastUsedOrder, readUsage } from "./usage.ts";
 
 export { GateError };
 
@@ -528,6 +528,7 @@ export async function saveMemory(env: GateEnv, input: SaveInput, options: SaveOp
 			result: final,
 		};
 	});
+	if (replacedRef) dropUsage(env.store.root, [replacedRef]);
 	return {
 		pending: false,
 		layer: c.layer,
@@ -621,6 +622,7 @@ export async function removeMemory(env: GateEnv, input: RemoveInput): Promise<Re
 			result: undefined,
 		} satisfies Plan<undefined>;
 	});
+	dropUsage(env.store.root, [`${target.layer}/${target.name}`]);
 	return { layer: target.layer, name: target.name, commit: done.commit, memory: target };
 }
 
