@@ -35,7 +35,7 @@ New optional frontmatter fields (spec 02 section 3.1 keeps unknown keys, so olde
 | `confirmed` | `confirm`, `/memory review` "still true", `/memory edit` | `YYYY-MM-DD` of the last confirmation |
 | `anchors` | the gate at save (section 2) | a list of `path` (paths only; `contains` is cut from v1) |
 | `suspect` | `flag` | the reason, one line, 120 characters. Shown in the frozen text only when `suspect_from` is `owner` or `session` (decision 53); always by `/memory review` and `/memory show` |
-| `suspect_from` | every writer of `suspect` | `owner`, `session` (a session that read no outside content) or `tainted` (a tainted session, or an accepted held flag whose reason the owner did not rewrite). Absent reads as bare `(suspect)` |
+| `suspect_from` | every writer of `suspect` | `owner`, `session` (a session that read no outside content) or `tainted` (a tainted session, or an accepted held flag; the "edit reason" choice in `/memory review` writes the owner's own one-line reason with `owner`). Absent reads as bare `(suspect)` |
 
 Local state that is not history lives in `<store>/usage.json` (section 8) and is in the store's `.gitignore` (written by spec 02's `git init`, section 8.1: this spec adds no ignore rule), so a session
 that only reads never makes the store dirty (spec 02 section 8.3).

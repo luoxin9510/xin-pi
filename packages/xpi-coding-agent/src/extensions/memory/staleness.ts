@@ -46,7 +46,14 @@ export function suspectMark(memory: Stored): string {
 		.trim()
 		.replace(/[()]/g, "");
 	if (reason === "") return "(suspect)";
-	const capped = reason.length > SUSPECT_REASON_MAX ? `${reason.slice(0, SUSPECT_REASON_MAX - 1).trimEnd()}…` : reason;
+	const points = Array.from(reason);
+	const capped =
+		points.length > SUSPECT_REASON_MAX
+			? `${points
+					.slice(0, SUSPECT_REASON_MAX - 1)
+					.join("")
+					.trimEnd()}…`
+			: reason;
 	return `(suspect: ${capped})`;
 }
 

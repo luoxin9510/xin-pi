@@ -85,7 +85,9 @@ export function tidyPrompt(items: readonly TidyMemory[], id: string = randomByte
 			`origin: ${memory.origin}`,
 			`updated: ${memory.updated}`,
 			`marks: ${marks === "" ? "(none)" : marks}`,
-			...(memory.suspect !== undefined ? [`suspect reason: ${memory.suspect}`] : []),
+			...(memory.suspect !== undefined && (memory.suspectFrom === "owner" || memory.suspectFrom === "session")
+				? [`suspect reason: ${memory.suspect}`]
+				: []),
 			`reads: ${reads}, last read: ${lastRead ?? "never"}`,
 			`description: ${memory.description}`,
 			"body:",

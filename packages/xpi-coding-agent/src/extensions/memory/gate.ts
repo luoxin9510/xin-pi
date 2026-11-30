@@ -1,6 +1,7 @@
 // The gate (spec 02 section 5, decisions 2, 5, 10, 18, 22, 23, 26): a pipeline of stages that a save passes before one
 // atomic write and one commit. Cheap string stages first. Later specs insert stages at the marked seam with `insertAfter`.
 
+import { isAbsolute } from "node:path";
 import type { CompleteOptions, CompleteResult } from "../../core/side-call.ts";
 import { candidatePaths, checkAnchors, extractAnchors, MAX_ANCHORS, resolveAnchor } from "./anchors.ts";
 import { stageAudience } from "./audience.ts";
@@ -390,19 +391,39 @@ async function stageAnchors(c: SaveContext): Promise<void> {
 	c.notes.push(`anchors: ${all.length}`);
 }
 
-/** The target's stored anchors a `replaces` save keeps: gone now (or unchecked) and still named by the new words. */
+/**
+ * The target's stored anchors a `replaces` save keeps: gone now (or unchecked) and still named by the new words. A rewrite that
+ * moves the memory to the other layer keeps gone `~/` and absolute anchors; moving project to global resolves a relative
+ * anchor against the project root first (a global memory has no root).
+ */
 async function carriedAnchors(c: SaveContext, text: string, fresh: readonly string[]): Promise<string[]> {
 	const stored = c.target?.anchors;
-	if (!c.target || c.confirmed || c.target.layer !== c.layer || stored === undefined || stored.length === 0) return [];
+	if (!c.target || c.confirmed || stored === undefined || stored.length === 0) return [];
 	try {
-		const root = c.layer === "project" && c.env.projectRoot ? await gitToplevel(c.env.projectRoot) : undefined;
-		const gone = (await missingAnchors(c.env, c.layer, stored)) ?? stored;
+		const root = c.env.projectRoot ? await gitToplevel(c.env.projectRoot) : undefined;
+		const gone = (await missingAnchors(c.env, c.target.layer, stored)) ?? stored;
 		const tokens = candidatePaths(text);
-		const named = (anchor: string): boolean => {
-			const abs = resolveAnchor(anchor, root);
-			return tokens.some((t) => t === anchor || (abs !== undefined && resolveAnchor(t, root) === abs));
-		};
-		return stored.filter((a) => gone.includes(a) && !fresh.includes(a) && named(a));
+		const out: string[] = [];
+		for (const anchor of stored) {
+			if (!gone.includes(anchor)) continue;
+			let carried = anchor;
+			if (c.target.layer !== c.layer) {
+				const absolute = anchor.startsWith("~/") || isAbsolute(anchor);
+				if (!absolute) {
+					// project to global: a relative anchor becomes absolute; global to project holds no relative anchors
+					const resolved =
+						c.target.layer === "project" && c.layer === "global" ? resolveAnchor(anchor, root) : undefined;
+					if (resolved === undefined) continue;
+					carried = resolved;
+				}
+			}
+			const abs = resolveAnchor(carried, root);
+			const named = tokens.some(
+				(t) => t === anchor || t === carried || (abs !== undefined && resolveAnchor(t, root) === abs),
+			);
+			if (named && !fresh.includes(carried) && !out.includes(carried)) out.push(carried);
+		}
+		return out;
 	} catch {
 		return [];
 	}

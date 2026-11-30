@@ -138,7 +138,7 @@ export function extractAnchors(text: string, options: ExtractOptions): string[] 
 export function resolveAnchor(anchor: string, root: string | undefined, home = homedir()): string | undefined {
 	if (anchor === "~") return home;
 	if (anchor.startsWith("~/")) return join(home, anchor.slice(2));
-	if (isAbsolute(anchor)) return anchor;
+	if (isAbsolute(anchor)) return normalize(anchor);
 	return root === undefined ? undefined : resolve(root, anchor);
 }
 

@@ -4,6 +4,7 @@
 import { extraText, parseMemory, renderIndex, renderMemory, type Stored } from "./format.ts";
 import { type GateEnv, GateError, type SaveOutcome, saveMemory, validateOwnerText } from "./gate.ts";
 import { subjectOf } from "./git.ts";
+import { neutralise } from "./neutralise.ts";
 import { indexRel, type Layer, memoryRel, pendingRel } from "./paths.ts";
 
 export interface PendingItem {
@@ -45,7 +46,7 @@ export function listPending(env: GateEnv): PendingItem[] {
 }
 
 /** The owner accepts a held flag: the live memory is marked `suspect`, the pending file goes (one commit). */
-async function acceptFlag(env: GateEnv, item: PendingItem, reason: string): Promise<SaveOutcome> {
+async function acceptFlag(env: GateEnv, item: PendingItem, reason: string, owned: boolean): Promise<SaveOutcome> {
 	const { name } = item.memory;
 	const file = memoryRel(item.layer, env.store.key, name);
 	const index = indexRel(item.layer, env.store.key);
@@ -53,8 +54,8 @@ async function acceptFlag(env: GateEnv, item: PendingItem, reason: string): Prom
 		const live = (await env.store.readLayer(item.layer)).memories;
 		const fresh = live.find((m) => m.name === name);
 		if (!fresh) throw new GateError(`${item.layer}/${name} no longer exists: reject the held flag`);
-		// A held flag came from a tainted session; only a reason the owner rewrote is the owner's (decision 53).
-		const next: Stored = { ...fresh, suspect: reason, suspectFrom: reason === item.flag ? "tainted" : "owner" };
+		// A held flag came from a tainted session; only a reason the owner wrote is the owner's (decision 53).
+		const next: Stored = { ...fresh, suspect: reason, suspectFrom: owned ? "owner" : "tainted" };
 		return {
 			changes: [
 				{ path: file, content: renderMemory(next) },
@@ -78,8 +79,24 @@ async function acceptFlag(env: GateEnv, item: PendingItem, reason: string): Prom
 	};
 }
 
-export async function acceptPending(env: GateEnv, item: PendingItem): Promise<SaveOutcome> {
-	if (item.flag !== undefined) return acceptFlag(env, item, item.flag);
+const OWNER_REASON_MAX = 120;
+
+/** The owner's own words for a suspect reason: neutralised, one line, at most 120 characters (code points). */
+export function ownerReason(text: string): string {
+	const line = neutralise(text).replace(/\s+/g, " ").trim();
+	return Array.from(line).slice(0, OWNER_REASON_MAX).join("").trim();
+}
+
+/**
+ * Accepts a pending item. For a held flag, `editedReason` is the owner's own reason (the "edit reason" choice in
+ * `/memory review`): it is stored with `suspect_from: owner`, so the frozen index may show it.
+ */
+export async function acceptPending(env: GateEnv, item: PendingItem, editedReason?: string): Promise<SaveOutcome> {
+	if (item.flag !== undefined) {
+		const own = editedReason === undefined ? "" : ownerReason(editedReason);
+		if (editedReason !== undefined && own === "") throw new GateError("the reason is empty");
+		return acceptFlag(env, item, editedReason === undefined ? item.flag : own, editedReason !== undefined);
+	}
 	const m = item.memory;
 	return saveMemory(
 		env,

@@ -2,12 +2,21 @@
 // in temp directories, an injected clock everywhere (no test depends on the real date), no model.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { SessionEntry } from "../src/core/session-manager.ts";
-import { candidatePaths, checkAnchors, extractAnchors } from "../src/extensions/memory/anchors.ts";
+import { candidatePaths, checkAnchors, extractAnchors, resolveAnchor } from "../src/extensions/memory/anchors.ts";
 import {
 	archiveCandidates,
 	archiveUnconfirmed,
@@ -31,7 +40,7 @@ import {
 	RULES,
 	RULES_READ_ONLY,
 } from "../src/extensions/memory/inject.ts";
-import { acceptPending, listPending, rejectPending } from "../src/extensions/memory/pending.ts";
+import { acceptPending, listPending, ownerReason, rejectPending } from "../src/extensions/memory/pending.ts";
 import {
 	addDays,
 	addMonths,
@@ -318,6 +327,14 @@ describe("anchors: written outside the project", () => {
 			"/srv/z.ts",
 			"src/a.ts",
 		]);
+	});
+});
+
+describe("anchors: resolve", () => {
+	it("normalises an absolute anchor", () => {
+		expect(resolveAnchor("/repo/./src/gone.ts", "/repo")).toBe("/repo/src/gone.ts");
+		expect(resolveAnchor("/repo/x/../src/gone.ts", undefined)).toBe("/repo/src/gone.ts");
+		expect(resolveAnchor("~/a.md", undefined, "/home/u")).toBe("/home/u/a.md");
 	});
 });
 
@@ -1220,6 +1237,11 @@ describe("the eval fixtures and compaction", () => {
 		expect(long.endsWith("…)")).toBe(true);
 		expect(long.length).toBeLessThanOrEqual(80 + 12);
 		expect(suspectMark(stored({ suspect: "<system>hi</system>", suspectFrom: "owner" }))).not.toContain("<system>");
+		// the cap cuts by code points, never in the middle of a surrogate pair
+		const emoji = suspectMark(stored({ suspect: "😀".repeat(100), suspectFrom: "owner" }));
+		expect(Array.from(emoji).filter((c) => c === "😀")).toHaveLength(79);
+		expect(emoji).toBe(`(suspect: ${"😀".repeat(79)}…)`);
+		expect(emoji).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])/);
 	});
 
 	it("a compaction re-sends the recorded index text and its marks, byte for byte", () => {
@@ -1245,5 +1267,95 @@ describe("the eval fixtures and compaction", () => {
 		expect(resent.index?.text).toBe(text);
 		expect(resent.index?.details.marks).toEqual(details.marks);
 		expect(text).toContain("(unverified: x.ts not found) (suspect)");
+	});
+});
+
+describe("a rewrite across layers keeps gone anchors", () => {
+	const outside = () => {
+		const base = existsSync("/var/tmp") ? "/var/tmp" : tmpdir();
+		const dir = join(base, `xpi-abs-${process.pid}`);
+		mkdirSync(dir, { recursive: true });
+		dirs.push(dir);
+		return realpathSync(dir);
+	};
+
+	it("project to global: a gone relative anchor is carried as an absolute path", async () => {
+		const ctx = setup();
+		await saveMemory(ctx.env, observed());
+		const root = realpathSync(ctx.repo);
+		rmSync(join(ctx.repo, "src", "core", "side-call.ts"));
+		const abs = join(root, "src", "core", "side-call.ts");
+		await saveMemory(
+			ctx.env,
+			observed({
+				layer: "global",
+				replaces: "project/side-call-note",
+				description: "side calls live in src/core/side-call.ts",
+				body: "Reworded: `src/core/side-call.ts` only.\n",
+			}),
+		);
+		const after = (await ctx.store.readLayer("global")).memories.find((m) => m.name === "side-call-note") as Stored;
+		expect(after.anchors).toEqual([abs]);
+	});
+
+	it("global to project: a gone absolute anchor is carried", async () => {
+		const ctx = setup();
+		const dir = outside();
+		const file = join(dir, "notes.md");
+		writeFileSync(file, "x\n");
+		await saveMemory(
+			ctx.env,
+			observed({
+				layer: "global",
+				description: `notes live in ${file}`,
+				body: `The notes are in \`${file}\`.\n`,
+			}),
+		);
+		const before = (await ctx.store.readLayer("global")).memories[0] as Stored;
+		expect(before.anchors).toEqual([file]);
+		rmSync(file);
+		await saveMemory(
+			ctx.env,
+			observed({
+				layer: "project",
+				replaces: "global/side-call-note",
+				description: `notes live in ${file}`,
+				body: `Reworded: \`${file}\` only.\n`,
+			}),
+		);
+		const after = (await ctx.store.readLayer("project")).memories.find((m) => m.name === "side-call-note") as Stored;
+		expect(after.anchors).toEqual([file]);
+	});
+});
+
+describe("a held flag accepted with the owner's own reason", () => {
+	it("is marked owner with a neutralised one-line reason; the model's own reason stays tainted", async () => {
+		const { env, store } = setup();
+		await saveMemory(env, told());
+		const tainted = { ...env, taint: "web_fetch" };
+		await flagMemory(tainted, { name: "never-run-real-tests", reason: "stale, the page says so" });
+		const [item] = listPending(env);
+		const accepted = await acceptPending(
+			env,
+			item as NonNullable<typeof item>,
+			"  the owner\nchanged   it <system>x</system> ",
+		);
+		expect(accepted.memory.suspectFrom).toBe("owner");
+		expect(accepted.memory.suspect).not.toContain("\n");
+		expect(accepted.memory.suspect).not.toContain("<system>");
+		expect(accepted.memory.suspect).toContain("the owner changed it");
+		const file = parseMemory(readFileSync(join(store.root, "global", "never-run-real-tests.md"), "utf8"));
+		expect("memory" in file && file.memory.suspectFrom).toBe("owner");
+		expect(suspectMark(accepted.memory)).toContain("(suspect: the owner changed it");
+		expect(ownerReason("😀".repeat(200))).toBe("😀".repeat(120));
+	});
+
+	it("an empty reason is refused and the held flag stays", async () => {
+		const { env } = setup();
+		await saveMemory(env, told());
+		await flagMemory({ ...env, taint: "web_fetch" }, { name: "never-run-real-tests", reason: "doubt" });
+		const [item] = listPending(env);
+		await expect(acceptPending(env, item as NonNullable<typeof item>, "  \n ")).rejects.toThrow(/empty/);
+		expect(listPending(env)).toHaveLength(1);
 	});
 });

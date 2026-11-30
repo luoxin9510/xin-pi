@@ -548,11 +548,11 @@ async function review(pi: ExtensionAPI, rt: Runtime, ctx: ExtensionCommandContex
 	for (const item of items) {
 		const title =
 			item.flag !== undefined
-				? `memory review: held flag on ${item.layer}/${item.memory.name} (${item.reason}, since ${item.since})\nthe model doubts this memory of yours: ${neutralise(item.flag)}\n${neutralise(item.memory.description)}\n${neutralise(item.memory.body).slice(0, 600)}\naccept marks it (suspect); reject keeps it as it is`
+				? `memory review: held flag on ${item.layer}/${item.memory.name} (${item.reason}, since ${item.since})\nthe model doubts this memory of yours: ${neutralise(item.flag)}\n${neutralise(item.memory.description)}\n${neutralise(item.memory.body).slice(0, 600)}\naccept marks it (suspect); edit reason marks it with your own words; reject keeps it as it is`
 				: `memory review: ${item.layer}/${item.memory.name}${item.old ? " (old)" : ""} (${item.reason}, since ${item.since})\n${neutralise(item.memory.description)}\n${neutralise(item.memory.body).slice(0, 600)}\ncheck: ${neutralise(item.memory.check ?? "")}${item.replaces ? `\nreplaces: ${item.replaces}` : ""}`;
 		const choice = await ctx.ui.select(
 			title,
-			item.flag !== undefined ? ["accept", "reject", "skip"] : ["accept", "edit", "reject", "skip"],
+			item.flag !== undefined ? ["accept", "edit reason", "reject", "skip"] : ["accept", "edit", "reject", "skip"],
 		);
 		if (choice === undefined) {
 			stopped = true;
@@ -571,8 +571,14 @@ async function review(pi: ExtensionAPI, rt: Runtime, ctx: ExtensionCommandContex
 			break;
 		}
 		try {
-			if (choice === "accept") {
-				const outcome = await acceptPending(fresh, item);
+			if (choice === "accept" || choice === "edit reason") {
+				let reason: string | undefined;
+				if (choice === "edit reason") {
+					const typed = await ctx.ui.input?.("Reason (one line)", neutralise(item.flag ?? ""));
+					if (typed === undefined || typed.trim() === "") continue;
+					reason = typed;
+				}
+				const outcome = await acceptPending(fresh, item, reason);
 				afterWrite(rt, ctx, {
 					op: "accept",
 					layer: outcome.layer,

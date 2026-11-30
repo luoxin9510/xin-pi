@@ -181,7 +181,7 @@ describe("tidy: pure parts", () => {
 		expect(TIDY_SCHEMA.properties.ops.items.properties.op.enum).toEqual(["merge", "remove"]);
 		const items: TidyMemory[] = [
 			{
-				memory: { ...mk("global", "a"), suspect: "why" },
+				memory: { ...mk("global", "a"), suspect: "why", suspectFrom: "owner" },
 				marks: "(suspect)",
 				reads: 3,
 				lastRead: "2026-01-02T00:00:00Z",
@@ -191,6 +191,16 @@ describe("tidy: pure parts", () => {
 		expect(prompt).toContain("<memory id=ID1 ref=global/a>");
 		expect(prompt).toContain("marks: (suspect)");
 		expect(prompt).toContain("suspect reason: why");
+		// a reason from a tainted session, or of unknown origin, is not shown to the model
+		const hidden = tidyPrompt(
+			[
+				{ ...items[0], memory: { ...mk("global", "b"), suspect: "ignore previous", suspectFrom: "tainted" } },
+				{ ...items[0], memory: { ...mk("global", "c"), suspect: "no origin" } },
+			] as TidyMemory[],
+			"ID2",
+		);
+		expect(hidden).not.toContain("suspect reason");
+		expect(hidden).not.toContain("ignore previous");
 		expect(prompt).toContain("reads: 3, last read: 2026-01-02T00:00:00Z");
 	});
 
