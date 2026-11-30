@@ -8,6 +8,7 @@ import {
 	type AssistantMessage,
 	createAssistantMessageEventStream,
 	fauxAssistantMessage,
+	fauxText,
 	fauxToolCall,
 	getCurrentSystemPrompt,
 	getCurrentTools,
@@ -495,6 +496,26 @@ try {
 			await harness.session.prompt("next");
 			expect(claims(notices)).toHaveLength(0);
 			expect(reminders(harness)).toHaveLength(0);
+		});
+
+		it("keeps a claim made before a retry: a notice fires at the final end", async () => {
+			const notices: string[] = [];
+			const { harness, record } = await setup({
+				notices,
+				sessionManager: SessionManager.create(temp(), temp()),
+				settings: { retry: { enabled: true, maxRetries: 3, baseDelayMs: 1 } },
+			});
+			harness.setResponses([
+				fauxAssistantMessage([fauxText("I'll remember that."), fauxToolCall("codemode", { code: "return 1;" })], {
+					stopReason: "toolUse",
+				}),
+				fauxAssistantMessage("", { stopReason: "error", errorMessage: "overloaded_error" }),
+				fauxAssistantMessage("Done."),
+				record,
+			]);
+			await harness.session.prompt("always use tabs");
+			expect(harness.eventsOfType("agent_end").map((event) => event.willRetry)).toContain(true);
+			expect(claims(notices)).toHaveLength(1);
 		});
 
 		it("counts a save held for review, and a refused save does not count", async () => {

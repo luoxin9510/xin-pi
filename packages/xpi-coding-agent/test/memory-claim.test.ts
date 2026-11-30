@@ -17,6 +17,7 @@ describe("claimsToRemember", () => {
 		"我会记住的",
 		"记下了，以后都按你说的做",
 		"下次会先跑测试",
+		'The monitor is 27" wide.\nGot it, I\'ll remember that.\nSet "x" in config.',
 		"没问题我会记住这个。",
 		"I can't promise it, but I'll remember that.",
 		"我不保证；但我会记住。",
@@ -41,7 +42,7 @@ describe("claimsToRemember", () => {
 		"以后都按需加载模块，启动更快。",
 		"你记住了吗？",
 		"You said 'I'll remember this' earlier.",
-		'You wrote "first line\nI\'ll remember this" earlier.',
+		"下次会更好。",
 		"I can't say that, but I won't remember it.",
 		"Here is the plan.",
 	])("does not match %s", (text) => {

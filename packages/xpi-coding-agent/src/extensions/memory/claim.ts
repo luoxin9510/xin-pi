@@ -24,7 +24,7 @@ export const CLAIM_PATTERNS: readonly RegExp[] = [
 	/记下了/,
 	/(?:已经|已)记下/,
 	/以后(?:都|会)按(?:你|这个|照)/,
-	/下次会(?!议|话|被|在|是)/,
+	/下次会(?:先|直接|记得|按|用|改|注意)/,
 ];
 
 /** Words that contain a negator character but negate nothing ("没问题，我会记住" without the comma, "不客气"). */
@@ -42,7 +42,7 @@ function withoutQuotes(text: string): string {
 		.replace(/```[\s\S]*?```/g, " ")
 		.replace(/`[^`\n]*`/g, " ")
 		.replace(/^\s*>.*$/gm, " ")
-		.replace(/"[^"]{0,1000}"/g, " ")
+		.replace(/"[^"\n]{0,1000}"/g, " ")
 		.replace(/(?<!\w)'.*?'(?!\w)/g, " ")
 		.replace(/[“][^”\n]*[”]/g, " ")
 		.replace(/[「][^」\n]*[」]/g, " ")
@@ -78,19 +78,31 @@ export function registerClaimNotice(pi: ExtensionAPI, rt: Runtime): void {
 	// Once per owner prompt: a retry or stream recovery emits agent_start again, and a save before it still counts.
 	pi.on("before_agent_start", () => {
 		rt.savedThisRun = false;
+		rt.claimedThisRun = false;
+		return undefined;
+	});
+	// A retry continues with an empty message list, so a claim made before it is collected here, not at agent_end.
+	// A reply that stopped for any other reason (error, abort, truncation) may be discarded or retried and is not counted.
+	pi.on("message_end", (event) => {
+		const message = event.message;
+		if (message.role !== "assistant") return;
+		if (message.stopReason !== "stop" && message.stopReason !== "toolUse") return;
+		const text = assistantText(message);
+		if (text !== undefined && claimsToRemember(text)) rt.claimedThisRun = true;
 		return undefined;
 	});
 	pi.on("agent_end", (event, ctx) => {
 		// An end that will be retried is not the end of the prompt.
 		if (event.willRetry) return;
-		if (!rt.active || rt.savedThisRun) return;
+		if (!rt.active || rt.savedThisRun || !rt.claimedThisRun) return;
+		// willRetry does not cover compaction retry; a truncated final reply may be compacted and retried, so stay quiet.
 		const last = event.messages.at(-1);
-		if (last?.role === "assistant" && (last.stopReason === "aborted" || last.stopReason === "error")) return;
-		const claimed = event.messages.some((message) => {
-			const text = assistantText(message);
-			return text !== undefined && claimsToRemember(text);
-		});
-		if (!claimed) return;
+		if (
+			last?.role === "assistant" &&
+			(last.stopReason === "aborted" || last.stopReason === "error" || last.stopReason === "length")
+		)
+			return;
+		rt.claimedThisRun = false;
 		if (!rt.writable || !isProtectEnforcing()) {
 			say(
 				ctx,

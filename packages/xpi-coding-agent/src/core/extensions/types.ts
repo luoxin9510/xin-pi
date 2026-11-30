@@ -1102,7 +1102,8 @@ export interface AgentStartEvent {
 export interface AgentEndEvent {
 	type: "agent_end";
 	messages: AgentMessage[];
-	/** True when this end will be followed by an automatic retry or stream recovery, so it is not the end of the prompt. */
+	/** True when this end will be followed by an automatic retry or stream recovery, so it is not the end of the prompt.
+	 * It does not cover a compaction retry after a truncated or overflowing reply, or queued follow-up work that starts a new segment. */
 	willRetry?: boolean;
 }
 

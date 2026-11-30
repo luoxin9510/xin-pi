@@ -41,6 +41,8 @@ export interface Runtime {
 	warnedUsage: boolean;
 	/** A `memory__save` succeeded (saved or held for review) since the run began; the claim notice looks at it. */
 	savedThisRun: boolean;
+	/** An assistant reply that finished normally said it will remember something since the run began. */
+	claimedThisRun: boolean;
 }
 
 export function newRuntime(pi: ExtensionAPI, settings: MemorySettings): Runtime {
@@ -56,6 +58,7 @@ export function newRuntime(pi: ExtensionAPI, settings: MemorySettings): Runtime 
 		warnedProtect: false,
 		warnedUsage: false,
 		savedThisRun: false,
+		claimedThisRun: false,
 	};
 }
 
