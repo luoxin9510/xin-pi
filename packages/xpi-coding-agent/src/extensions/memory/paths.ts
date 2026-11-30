@@ -23,7 +23,7 @@ const RESERVED = new Set([
 /** The reason a memory name is refused, or undefined when it is fine. */
 export function nameProblem(name: string): string | undefined {
 	if (!NAME_RE.test(name))
-		return `name "${name.slice(0, 80)}" is not valid: use 1 to 64 characters of a-z, 0-9 and "-", starting with a letter or digit`;
+		return `name is not valid: use 1 to 64 characters of a-z, 0-9 and "-", starting with a letter or digit`;
 	if (RESERVED.has(name)) return `name "${name}" is reserved: choose another`;
 	return undefined;
 }

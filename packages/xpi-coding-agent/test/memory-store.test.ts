@@ -282,6 +282,17 @@ describe("the store and the gate", () => {
 		expect(items.find((item) => item.memory.name === "x-two")?.replaces).toBe("base-note");
 	});
 
+	it("refuses a held save under the name of an item that already waits, and keeps the first item", async () => {
+		const { env, store } = setup({ taint: "web_fetch" });
+		await saveMemory(env, observed);
+		const before = readFileSync(join(store.root, "pending", "projects", KEY, "build-uses-make.md"), "utf8");
+		await expect(saveMemory(env, { ...observed, description: "a different wording" })).rejects.toThrow(
+			/already waits for the owner/,
+		);
+		expect(readFileSync(join(store.root, "pending", "projects", KEY, "build-uses-make.md"), "utf8")).toBe(before);
+		expect(git(store.root, "status", "--porcelain")).toBe("");
+	});
+
 	it("accepts a pending item with one commit that moves it, and rejects another", async () => {
 		const { env, store } = setup({ taint: "mcp__fetch__get" });
 		await saveMemory(env, observed);
@@ -500,7 +511,10 @@ console.log("released");
 			// a fresh lock held by a live process is waited on and then reported
 			writeFileSync(store.lockFile, JSON.stringify({ pid: process.pid, at: Date.now() }));
 			await expect(store.withLock(async () => undefined)).rejects.toThrow(/another session/);
-			rmSync(store.lockFile);
+			// a lock older than the absolute cap is stale even when its pid is alive (the pid may belong to another program)
+			writeFileSync(store.lockFile, JSON.stringify({ pid: process.pid, at: Date.now() - 11 * 60_000 }));
+			await store.withLock(async () => undefined);
+			expect(existsSync(store.lockFile)).toBe(false);
 		} finally {
 			child.kill();
 		}

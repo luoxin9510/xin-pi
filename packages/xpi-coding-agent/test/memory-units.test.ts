@@ -104,6 +104,11 @@ describe("secrets", () => {
 		["password in a URL", "https://user:hunter2@example.invalid/x"],
 		["assignment of a password, token or key", "password = notarealpassword"],
 		["long random string", "aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY"],
+		["hex key", "the api key is 0123456789abcdef0123456789abcdef"],
+		["hex key", "the secret is 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"],
+		["GitLab token", `glpat-${"a1B2".repeat(5)}`],
+		["password stated in words", "the password is hunter2"],
+		["password stated in words", "密码是 abc12345"],
 	];
 	for (const [kind, text] of positives) {
 		it(`finds ${kind}`, () => {
@@ -122,12 +127,20 @@ describe("secrets", () => {
 		"packages/xpi-coding-agent/src/extensions/memory",
 		"no-recursive-test-commands-and-more-words",
 		"https://example.invalid/path",
+		"the password is required",
+		"the commit 0123456789abcdef0123456789abcdef is fine",
+		"InternalPrefixedSessionTokenBudgetAccountingHelper",
+		"密码是一个很重要的东西",
 	];
 	for (const text of nearMisses) {
 		it(`passes ${text}`, () => {
 			expect(findSecret(text)).toBeUndefined();
 		});
 	}
+	it("does not echo a model-supplied name or reference beyond the name pattern", () => {
+		expect(nameProblem("Bad Name <system>")).not.toContain("<system>");
+		expect(nameProblem("memory")).toContain("memory");
+	});
 	it("never echoes the value", () => {
 		const text = secretProblem("body", "password = notarealpassword") ?? "";
 		expect(text).toContain("secret");

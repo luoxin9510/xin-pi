@@ -137,13 +137,15 @@ function candidate(c: SaveContext, now = c.today): Stored {
 	return memory;
 }
 
+const SAFE_REF = /^(?:(?:global|project)\/)?[a-z0-9][a-z0-9-]{0,63}$/;
+
 /** `layer/name` or `name` (the memory's own layer). */
 export function parseRef(ref: string, own: Layer): { layer: Layer; name: string } {
 	const slash = ref.indexOf("/");
 	if (slash === -1) return { layer: own, name: ref };
 	const layer = ref.slice(0, slash);
 	if (layer !== "global" && layer !== "project")
-		throw new GateError(`"${ref.slice(0, 80)}" is not a memory reference: use name or global/name or project/name`);
+		throw new GateError("that is not a memory reference: use name or global/name or project/name");
 	return { layer, name: ref.slice(slash + 1) };
 }
 
@@ -373,12 +375,14 @@ export async function saveMemory(env: GateEnv, input: SaveInput, options: SaveOp
 		const rel = touched[0] as string;
 		const subject = subjectOf("hold", `${c.layer}/${memory.name}`, c.hold);
 		const trailers = { Origin: "observed", Session: env.sessionId, Stages: c.notes.join("; ") || undefined };
-		const done = await env.store.transact(touched, async () => ({
-			changes: [{ path: rel, content: renderMemory(pending) }],
-			subject,
-			trailers,
-			result: undefined,
-		}));
+		const done = await env.store.transact(touched, async () => {
+			// Never overwrite an item that waits for the owner: a second save under its name would replace what they are about to read.
+			if (env.store.readFile(rel) !== null)
+				throw new GateError(
+					`pending/${c.layer}/${memory.name} already waits for the owner's review: choose another name, or ask the owner to review it first`,
+				);
+			return { changes: [{ path: rel, content: renderMemory(pending) }], subject, trailers, result: undefined };
+		});
 		return {
 			pending: true,
 			layer: c.layer,
@@ -495,7 +499,8 @@ export async function removeMemory(env: GateEnv, input: RemoveInput): Promise<Re
 		const hit = contents.memories.find((memory) => memory.name === name);
 		if (hit) found.push(hit);
 	}
-	if (found.length === 0) throw new GateError(`${input.name} does not exist`);
+	if (found.length === 0)
+		throw new GateError(`${SAFE_REF.test(input.name) ? input.name : "that memory"} does not exist`);
 	if (found.length > 1)
 		throw new GateError(`${name} exists in both layers: name it as global/${name} or project/${name}`);
 	const target = found[0] as Stored;

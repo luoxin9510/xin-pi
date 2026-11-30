@@ -1379,7 +1379,8 @@ export interface InputEvent {
 	/**
 	 * `[start, end)` ranges of `text` (UTF-16 offsets) that the user pasted in the interactive editor (short or long
 	 * pastes), or that came from stdin or an `@file` argument of the command line. Absent when there are none, and always
-	 * for `rpc` and `extension` input. Dropped for handlers that run after one transformed the text.
+	 * for `rpc` and `extension` input. When an earlier handler transformed the text, the ranges move along with the edit and
+	 * the text it inserted counts as pasted too (an extension's text is not the owner's).
 	 */
 	pasted?: Array<[number, number]>;
 }

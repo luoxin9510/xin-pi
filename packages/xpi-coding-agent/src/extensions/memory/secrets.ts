@@ -11,6 +11,7 @@ const PATTERNS: Array<[string, RegExp]> = [
 	["API key (sk-ant-)", /\bsk-ant-[A-Za-z0-9_-]{8,}/],
 	["API key (sk-)", /\bsk-[A-Za-z0-9_-]{20,}/],
 	["Slack token", /\bxox[abprs]-[A-Za-z0-9-]{8,}/],
+	["GitLab token", /\bglpat-[A-Za-z0-9_-]{20,}/],
 	["Google API key", /\bAIza[0-9A-Za-z_-]{35}/],
 	["JSON web token", /\beyJ[A-Za-z0-9_-]{5,}\.eyJ[A-Za-z0-9_-]{5,}\./],
 	["bearer token", /\bBearer\s+[A-Za-z0-9._~+/=-]{20,}/],
@@ -19,6 +20,10 @@ const PATTERNS: Array<[string, RegExp]> = [
 
 const ASSIGNMENT =
 	/\b(?:password|passwd|secret|token|api[_-]?key|credential)[A-Za-z0-9_]*["']?\s*[:=]\s*["']?([^\s"']{8,})/gi;
+// A 32 to 64 digit hex string is a hash unless the words around it call it a key, a token or a secret.
+const HEX_KEY = /(?:key|token|secret|密钥|令牌)[^\n]{0,24}?(?<![0-9a-fA-F])[0-9a-f]{32,64}(?![0-9a-fA-F])/i;
+// "the password is hunter2", "密码是 abc12345": a value after the word, with a digit, mixed case or a symbol in it.
+const PROSE = /(?:password|passwd|passcode|口令|密码)\s*(?:is|was|:|：|是|为)\s*["'“]?([^\s"'”,;，。]{6,})/gi;
 const LONG_RUN = /[A-Za-z0-9+/=_-]{32,}/g;
 
 function entropy(text: string): number {
@@ -43,12 +48,23 @@ export function findSecret(text: string): string | undefined {
 	for (const match of text.matchAll(ASSIGNMENT)) {
 		if (!PLACEHOLDER.test(match[1] ?? "")) return "assignment of a password, token or key";
 	}
+	if (HEX_KEY.test(text)) return "hex key";
+	for (const match of text.matchAll(PROSE)) {
+		const value = match[1] ?? "";
+		if (PLACEHOLDER.test(value)) continue;
+		if (
+			/[0-9]/.test(value) ||
+			(/[a-z]/.test(value) && /[A-Z]/.test(value)) ||
+			/[^A-Za-z0-9\u4e00-\u9fff]/.test(value)
+		)
+			return "password stated in words";
+	}
 	for (const match of text.matchAll(LONG_RUN)) {
 		const token = match[0];
 		if (/^[0-9a-f]{40}$|^[0-9a-f]{64}$/.test(token) || looksLikePath(token)) continue;
-		// A random secret mixes classes; an identifier written in one case (kebab-case, snake_case) is not one.
-		const classes = [/[a-z]/, /[A-Z]/, /[0-9]/].filter((re) => re.test(token)).length;
-		if (classes >= 2 && entropy(token) > 4.0) return "long random string";
+		// A random secret holds digits among its letters; an identifier of letters only (kebab-case, snake_case, a long
+		// CamelCase name) is not one.
+		if (/[0-9]/.test(token) && /[A-Za-z]/.test(token) && entropy(token) > 4.0) return "long random string";
 	}
 	return undefined;
 }

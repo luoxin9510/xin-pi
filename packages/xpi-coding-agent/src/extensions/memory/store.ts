@@ -53,6 +53,8 @@ export interface HeadRecord {
 
 const LOCK_WAIT_MS = 3000;
 const LOCK_STALE_MS = 30_000;
+/** A lock this old is stale whatever the process: the pid may have been given to another program. */
+const LOCK_MAX_MS = 10 * 60_000;
 const IGNORE_LINES = [".lock", "*.tmp", "usage.json"];
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -194,7 +196,8 @@ export class MemoryStore {
 		try {
 			const value = JSON.parse(raw) as { pid?: number; at?: number };
 			if (typeof value.at !== "number" || typeof value.pid !== "number") return true;
-			return Date.now() - value.at > LOCK_STALE_MS && !pidAlive(value.pid);
+			const age = Date.now() - value.at;
+			return age > LOCK_MAX_MS || (age > LOCK_STALE_MS && !pidAlive(value.pid));
 		} catch {
 			return true;
 		}
