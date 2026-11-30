@@ -1,10 +1,10 @@
 // The `pending/` inbox (spec 02 section 16.4 and 16.5): `observed` memories from a session that read outside content wait
 // for the owner. The files are read and written here with plain `fs`; protect hides the directory from the model.
 
-import { extraText, parseMemory, renderMemory, type Stored } from "./format.ts";
+import { extraText, parseMemory, renderIndex, renderMemory, type Stored } from "./format.ts";
 import { type GateEnv, GateError, type SaveOutcome, saveMemory, validateOwnerText } from "./gate.ts";
 import { subjectOf } from "./git.ts";
-import { type Layer, pendingRel } from "./paths.ts";
+import { indexRel, type Layer, memoryRel, pendingRel } from "./paths.ts";
 
 export interface PendingItem {
 	layer: Layer;
@@ -13,6 +13,8 @@ export interface PendingItem {
 	since: string;
 	reason: string;
 	replaces?: string;
+	/** A held flag (decision 50): accepting it marks the live memory `suspect` with this reason. */
+	flag?: string;
 	old: boolean;
 }
 
@@ -25,6 +27,7 @@ export function listPending(env: GateEnv): PendingItem[] {
 		for (const memory of env.store.readPending(layer).memories) {
 			const since = extraText(memory, "pending_since") ?? memory.created;
 			const replaces = extraText(memory, "replaces");
+			const flag = extraText(memory, "pending_kind") === "flag" ? memory.suspect : undefined;
 			const age = (now - Date.parse(`${since}T00:00:00`)) / 86_400_000;
 			items.push({
 				layer,
@@ -33,6 +36,7 @@ export function listPending(env: GateEnv): PendingItem[] {
 				since,
 				reason: extraText(memory, "pending_reason") ?? "",
 				...(replaces !== undefined ? { replaces } : {}),
+				...(flag !== undefined ? { flag } : {}),
 				old: age > OLD_DAYS,
 			});
 		}
@@ -40,7 +44,41 @@ export function listPending(env: GateEnv): PendingItem[] {
 	return items.sort((a, b) => (a.since < b.since ? -1 : a.since > b.since ? 1 : 0));
 }
 
+/** The owner accepts a held flag: the live memory is marked `suspect`, the pending file goes (one commit). */
+async function acceptFlag(env: GateEnv, item: PendingItem, reason: string): Promise<SaveOutcome> {
+	const { name } = item.memory;
+	const file = memoryRel(item.layer, env.store.key, name);
+	const index = indexRel(item.layer, env.store.key);
+	const done = await env.store.transact([file, index, item.rel], async () => {
+		const live = (await env.store.readLayer(item.layer)).memories;
+		const fresh = live.find((m) => m.name === name);
+		if (!fresh) throw new GateError(`${item.layer}/${name} no longer exists: reject the held flag`);
+		const next: Stored = { ...fresh, suspect: reason };
+		return {
+			changes: [
+				{ path: file, content: renderMemory(next) },
+				{ path: index, content: renderIndex(live.map((m) => (m.name === name ? next : m))) },
+				{ path: item.rel, content: null },
+			],
+			subject: subjectOf("accept", `${item.layer}/${name}`, `flag: ${reason}`),
+			trailers: { Origin: "owner", Session: env.sessionId, "Confirmed-By": "owner" },
+			result: next,
+		};
+	});
+	return {
+		pending: false,
+		layer: item.layer,
+		name,
+		saved: `${item.layer}/${name}`,
+		commit: done.commit,
+		notes: [],
+		memory: done.result,
+		op: "update",
+	};
+}
+
 export async function acceptPending(env: GateEnv, item: PendingItem): Promise<SaveOutcome> {
+	if (item.flag !== undefined) return acceptFlag(env, item, item.flag);
 	const m = item.memory;
 	return saveMemory(
 		env,

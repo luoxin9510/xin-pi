@@ -31,6 +31,7 @@ import {
 	RULES,
 	RULES_READ_ONLY,
 } from "../src/extensions/memory/inject.ts";
+import { acceptPending, listPending, rejectPending } from "../src/extensions/memory/pending.ts";
 import {
 	addDays,
 	addMonths,
@@ -544,15 +545,15 @@ describe("the presentation rules", () => {
 });
 
 describe("flag and confirm", () => {
-	it("flag sets suspect without evidence, even on a told memory and in a tainted session; replacing the reason", async () => {
+	it("flag sets suspect without evidence, even on a told memory; replacing the reason", async () => {
 		const { env, store } = setup();
 		await saveMemory(env, told());
-		const tainted = { ...env, taint: "web_fetch" };
-		const out = await flagMemory(tainted, {
+		const out = await flagMemory(env, {
 			name: "never-run-real-tests",
 			reason: "the owner may have changed this",
 		});
 		expect(out.memory.suspect).toBe("the owner may have changed this");
+		expect(out.held).toBeUndefined();
 		expect(git(store.root, "log", "-1", "--format=%s")).toContain(
 			"flag global/never-run-real-tests: the owner may have changed this",
 		);
@@ -560,6 +561,64 @@ describe("flag and confirm", () => {
 		await flagMemory(env, { name: "global/never-run-real-tests", reason: "second thought" });
 		const file = parseMemory(readFileSync(join(store.root, "global", "never-run-real-tests.md"), "utf8"));
 		expect("memory" in file && file.memory.suspect).toBe("second thought");
+	});
+
+	it("in a tainted session the flag of a told memory is held in pending until the owner accepts it (decision 50)", async () => {
+		const { env, store } = setup();
+		await saveMemory(env, told());
+		const tainted = { ...env, taint: "web_fetch" };
+		const live = readFileSync(join(store.root, "global", "never-run-real-tests.md"), "utf8");
+		const out = await flagMemory(tainted, { name: "never-run-real-tests", reason: "stale, the page says so" });
+		expect(out.held).toBe(true);
+		// nothing changed in the live memory, the doubt waits in pending/
+		expect(readFileSync(join(store.root, "global", "never-run-real-tests.md"), "utf8")).toBe(live);
+		expect(git(store.root, "log", "-1", "--format=%s")).toContain("hold global/never-run-real-tests: flag:");
+		const [item] = listPending(env);
+		expect(item?.flag).toBe("stale, the page says so");
+		expect(item?.reason).toBe("tainted: web_fetch");
+		expect(existsSync(join(store.root, "pending", "global", "never-run-real-tests.md"))).toBe(true);
+		// a second held flag does not overwrite the first
+		await expect(flagMemory(tainted, { name: "never-run-real-tests", reason: "another" })).rejects.toThrow(
+			/already waits/,
+		);
+		// the owner accepts: the live memory is marked, the pending file is gone, one commit
+		const accepted = await acceptPending(env, item as NonNullable<typeof item>);
+		expect(accepted.memory.suspect).toBe("stale, the page says so");
+		expect(existsSync(join(store.root, "pending", "global", "never-run-real-tests.md"))).toBe(false);
+		const marked = parseMemory(readFileSync(join(store.root, "global", "never-run-real-tests.md"), "utf8"));
+		expect("memory" in marked && marked.memory.suspect).toBe("stale, the page says so");
+		expect("memory" in marked && marked.memory.origin).toBe("told");
+		expect(git(store.root, "log", "-1", "--format=%B")).toContain("Origin: owner");
+		expect(git(store.root, "status", "--porcelain")).toBe("");
+		expect(listPending(env)).toEqual([]);
+	});
+
+	it("a held flag rejected leaves the memory as it was; one for a memory that is gone cannot be accepted", async () => {
+		const { env, store } = setup();
+		await saveMemory(env, told());
+		const tainted = { ...env, taint: "web_fetch" };
+		await flagMemory(tainted, { name: "never-run-real-tests", reason: "doubt" });
+		const [item] = listPending(env);
+		await rejectPending(env, item as NonNullable<typeof item>, "no");
+		expect(readFileSync(join(store.root, "global", "never-run-real-tests.md"), "utf8")).not.toContain("suspect");
+		await flagMemory(tainted, { name: "never-run-real-tests", reason: "doubt again" });
+		const [again] = listPending(env);
+		await removeMemory(env, {
+			name: "never-run-real-tests",
+			reason: "owner said so",
+			evidence: "tests never run the real test command",
+		});
+		await expect(acceptPending(env, again as NonNullable<typeof again>)).rejects.toThrow(/no longer exists/);
+	});
+
+	it("in a tainted session flagging an observed memory stays direct", async () => {
+		const { env, store } = setup();
+		await saveMemory(env, observed({ type: "user" }));
+		const out = await flagMemory({ ...env, taint: "web_fetch" }, { name: "side-call-note", reason: "looks off" });
+		expect(out.held).toBeUndefined();
+		expect(out.memory.suspect).toBe("looks off");
+		expect(listPending(env)).toEqual([]);
+		expect(readFileSync(join(store.root, "global", "side-call-note.md"), "utf8")).toContain("suspect:");
 	});
 
 	it("flag refuses a long, multi-line or secret reason and a missing memory", async () => {
@@ -612,6 +671,62 @@ describe("flag and confirm", () => {
 		const saved = await saveMemory(env, observed());
 		await applyConfirm({ ...env, now: at("2026-02-01") }, saved.memory, { origin: "owner" });
 		expect(git(store.root, "log", "-1", "--format=%B")).toContain("Origin: owner");
+	});
+});
+
+describe("replaces with the same body (decision 52)", () => {
+	async function seeded() {
+		const ctx = setup({ now: "2026-01-10" });
+		await saveMemory(ctx.env, observed());
+		await flagMemory(ctx.env, { name: "side-call-note", reason: "looks off" });
+		const later = { ...ctx.env, now: at("2026-03-01") };
+		return { ...ctx, later };
+	}
+	const read = (store: MemoryStore) => {
+		const parsed = parseMemory(readFileSync(join(store.root, "projects", KEY, "side-call-note.md"), "utf8"));
+		if ("error" in parsed) throw new Error(parsed.error);
+		return parsed.memory;
+	};
+
+	it("does not renew updated or review_after, keeps suspect and anchors, and points to memory__confirm", async () => {
+		const { later, store } = await seeded();
+		const before = read(store);
+		const out = await saveMemory(
+			later,
+			observed({ replaces: "side-call-note", description: "side calls live in src/core/side-call.ts (again)" }),
+		);
+		expect(out.notes.join("\n")).toContain("memory__confirm");
+		const after = read(store);
+		expect(after.description).toContain("(again)");
+		expect(after.updated).toBe("2026-01-10");
+		expect(after.reviewAfter).toBe(before.reviewAfter);
+		expect(after.suspect).toBe("looks off");
+		expect(after.anchors).toEqual(before.anchors);
+	});
+
+	it("an identical rewrite changes nothing and makes no commit", async () => {
+		const { later, store } = await seeded();
+		await saveMemory(later, observed({ replaces: "side-call-note", description: "d2" }));
+		const head = git(store.root, "rev-parse", "--short=7", "HEAD").trim();
+		const out = await saveMemory(later, observed({ replaces: "side-call-note", description: "d2" }));
+		expect(out.commit).toBe(head);
+		expect(git(store.root, "rev-parse", "--short=7", "HEAD").trim()).toBe(head);
+		expect(out.notes.join("\n")).toContain("memory__confirm");
+	});
+
+	it("a changed body renews as before and clears the suspect mark", async () => {
+		const { later, store } = await seeded();
+		const out = await saveMemory(
+			later,
+			observed({
+				replaces: "side-call-note",
+				body: "The helper moved to `src/core/side-call.ts` (checked 2026-03-01).\n",
+			}),
+		);
+		expect(out.notes.join("\n")).not.toContain("memory__confirm");
+		const after = read(store);
+		expect(after.updated).toBe("2026-03-01");
+		expect(after.suspect).toBeUndefined();
 	});
 });
 

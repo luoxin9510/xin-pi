@@ -531,7 +531,7 @@ async function review(pi: ExtensionAPI, rt: Runtime, ctx: ExtensionCommandContex
 		if (items.length > 0) {
 			const lines = items.map(
 				(item) =>
-					`${item.layer}/${item.memory.name} (${item.reason}, since ${item.since})${item.old ? " (old)" : ""}: ${neutralise(item.memory.description)}`,
+					`${item.layer}/${item.memory.name} (${item.flag !== undefined ? "held flag, " : ""}${item.reason}, since ${item.since})${item.old ? " (old)" : ""}: ${neutralise(item.memory.description)}${item.flag !== undefined ? ` [flag: ${neutralise(item.flag)}]` : ""}`,
 			);
 			out.push(`${items.length} pending (review in an interactive session):\n${lines.join("\n")}`);
 		}
@@ -545,8 +545,14 @@ async function review(pi: ExtensionAPI, rt: Runtime, ctx: ExtensionCommandContex
 	}
 	let stopped = false;
 	for (const item of items) {
-		const title = `memory review: ${item.layer}/${item.memory.name}${item.old ? " (old)" : ""} (${item.reason}, since ${item.since})\n${neutralise(item.memory.description)}\n${neutralise(item.memory.body).slice(0, 600)}\ncheck: ${neutralise(item.memory.check ?? "")}${item.replaces ? `\nreplaces: ${item.replaces}` : ""}`;
-		const choice = await ctx.ui.select(title, ["accept", "edit", "reject", "skip"]);
+		const title =
+			item.flag !== undefined
+				? `memory review: held flag on ${item.layer}/${item.memory.name} (${item.reason}, since ${item.since})\nthe model doubts this memory of yours: ${neutralise(item.flag)}\n${neutralise(item.memory.description)}\n${neutralise(item.memory.body).slice(0, 600)}\naccept marks it (suspect); reject keeps it as it is`
+				: `memory review: ${item.layer}/${item.memory.name}${item.old ? " (old)" : ""} (${item.reason}, since ${item.since})\n${neutralise(item.memory.description)}\n${neutralise(item.memory.body).slice(0, 600)}\ncheck: ${neutralise(item.memory.check ?? "")}${item.replaces ? `\nreplaces: ${item.replaces}` : ""}`;
+		const choice = await ctx.ui.select(
+			title,
+			item.flag !== undefined ? ["accept", "reject", "skip"] : ["accept", "edit", "reject", "skip"],
+		);
 		if (choice === undefined) {
 			stopped = true;
 			break;

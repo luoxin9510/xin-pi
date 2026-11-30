@@ -2,11 +2,11 @@
 // memory and does not know the right value, `confirm` when it checked and the memory holds. Both are files-and-commits like
 // every write; the owner's "still true" in `/memory review` shares the confirm code.
 
-import { renderMemory, type Stored } from "./format.ts";
+import { renderMemory, type Stored, setExtra } from "./format.ts";
 import { type GateEnv, GateError, locateMemory, refreshAnchors, todayLocal } from "./gate.ts";
 import { subjectOf } from "./git.ts";
 import { textProblem } from "./neutralise.ts";
-import { memoryRel } from "./paths.ts";
+import { memoryRel, pendingRel } from "./paths.ts";
 import { defaultReview, reviewAfterFor } from "./review.ts";
 import { secretProblem } from "./secrets.ts";
 
@@ -34,12 +34,22 @@ export interface VerdictOutcome {
 	name: string;
 	commit: string;
 	memory: Stored;
+	/** The flag went to `pending/` and takes effect when the owner accepts it (a told memory, in a tainted session). */
+	held?: boolean;
 }
 
-/** `suspect: <reason>` and a commit. No evidence (it removes nothing); allowed in a tainted session. */
+/** The `pending/` file kind of a held flag (the memory as it is, with the doubt in `suspect`). */
+export const PENDING_FLAG = "flag";
+
+/**
+ * `suspect: <reason>` and a commit. No evidence (it removes nothing). In a session that read outside content the flag of a
+ * `told` memory is held in `pending/` until the owner accepts it (decision 50): hostile content must not mark the owner's own
+ * words as doubtful. Flagging an `observed` memory stays direct.
+ */
 export async function flagMemory(env: GateEnv, input: { name: string; reason: string }): Promise<VerdictOutcome> {
 	const reason = oneLine("reason", input.reason, 1, FLAG_REASON_MAX);
 	const target = await locateMemory(env, input.name);
+	if (env.taint !== undefined && target.origin === "told") return holdFlag(env, target, reason);
 	const file = memoryRel(target.layer, env.store.key, target.name);
 	const done = await env.store.transact([file], async () => {
 		const fresh = (await env.store.readLayer(target.layer)).memories.find((m) => m.name === target.name);
@@ -53,6 +63,29 @@ export async function flagMemory(env: GateEnv, input: { name: string; reason: st
 		};
 	});
 	return { layer: target.layer, name: target.name, commit: done.commit, memory: done.result };
+}
+
+async function holdFlag(env: GateEnv, target: Stored, reason: string): Promise<VerdictOutcome> {
+	const rel = pendingRel(target.layer, env.store.key, target.name);
+	const done = await env.store.transact([rel], async () => {
+		// Never overwrite an item that waits for the owner.
+		if (env.store.readFile(rel) !== null)
+			throw new GateError(
+				`pending/${target.layer}/${target.name} already waits for the owner's review: tell the owner instead`,
+			);
+		const held: Stored = { ...target, suspect: reason, extra: [...target.extra] };
+		setExtra(held, "pending_kind", JSON.stringify(PENDING_FLAG));
+		setExtra(held, "pending_since", todayLocal(env.now));
+		setExtra(held, "pending_reason", JSON.stringify(`tainted: ${env.taint}`));
+		setExtra(held, "pending_session", JSON.stringify(env.sessionId));
+		return {
+			changes: [{ path: rel, content: renderMemory(held) }],
+			subject: subjectOf("hold", `${target.layer}/${target.name}`, `flag: ${reason}`),
+			trailers: { Origin: "model", Session: env.sessionId },
+			result: held,
+		};
+	});
+	return { layer: target.layer, name: target.name, commit: done.commit, memory: done.result, held: true };
 }
 
 /** Sets `confirmed`, renews `review_after` and clears `suspect` in one commit. `how` is the model's check, absent for the owner. */

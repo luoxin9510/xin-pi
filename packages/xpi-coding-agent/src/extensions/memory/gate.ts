@@ -123,7 +123,12 @@ export interface SaveContext {
 	reviewAfter?: string;
 	/** The memory is confirmed by this write (the owner accepted it out of `pending/`). */
 	confirmed?: boolean;
+	/** A `replaces` save of the same name with the same body: it renews nothing (decision 52). */
+	sameBody?: boolean;
 }
+
+export const SAME_BODY_NOTE =
+	"body unchanged: the review date was not renewed and a suspect mark stays; to say it still holds, call memory__confirm";
 
 export interface GateStage {
 	name: string;
@@ -153,6 +158,7 @@ function fieldsOf(input: SaveInput): Array<[string, string | undefined]> {
 }
 
 function candidate(c: SaveContext, now = c.today): Stored {
+	const same = c.sameBody ? c.existing : undefined;
 	const memory: Stored = {
 		layer: c.layer,
 		name: c.input.name,
@@ -161,12 +167,20 @@ function candidate(c: SaveContext, now = c.today): Stored {
 		origin: c.input.origin,
 		session: c.env.sessionId,
 		created: c.existing?.created ?? now,
-		updated: now,
+		updated: same?.updated ?? now,
 		extra: c.existing && c.existing.origin === c.input.origin ? [...c.existing.extra] : [],
 		body: c.input.body,
 	};
 	if (c.input.evidence !== undefined) memory.evidence = c.input.evidence;
 	if (c.input.check !== undefined) memory.check = c.input.check;
+	if (same) {
+		// Saying the same thing again vouches for nothing: dates, the suspect mark and the anchors stay as they were.
+		if (same.reviewAfter !== undefined) memory.reviewAfter = same.reviewAfter;
+		if (same.confirmed !== undefined) memory.confirmed = same.confirmed;
+		if (same.suspect !== undefined) memory.suspect = same.suspect;
+		if (same.anchors !== undefined) memory.anchors = same.anchors;
+		return memory;
+	}
 	if (c.reviewAfter !== undefined) memory.reviewAfter = c.reviewAfter;
 	if (c.confirmed) memory.confirmed = now;
 	if (c.anchors !== undefined && c.anchors.length > 0) memory.anchors = c.anchors;
@@ -292,6 +306,16 @@ function replaceRules(
 			);
 	}
 	if (c.target && !c.existing && c.target.layer === c.layer && c.target.name === input.name) c.existing = c.target;
+	// Decision 52: rewriting a memory with its own body is not a confirmation.
+	c.sameBody =
+		c.target !== undefined &&
+		c.existing !== undefined &&
+		c.existing.name === c.target.name &&
+		c.existing.layer === c.target.layer &&
+		c.existing.origin === input.origin &&
+		c.existing.body.trimEnd() === input.body.trimEnd() &&
+		!c.confirmed;
+	if (c.sameBody && !c.notes.includes(SAME_BODY_NOTE)) c.notes.push(SAME_BODY_NOTE);
 }
 
 function stageLint(c: SaveContext): void {
@@ -486,6 +510,23 @@ export async function saveMemory(env: GateEnv, input: SaveInput, options: SaveOp
 			notes: c.notes,
 			memory,
 			op: "hold",
+		};
+	}
+	if (
+		c.sameBody &&
+		c.existing &&
+		renderMemory({ ...memory, session: c.existing.session }) === renderMemory(c.existing)
+	) {
+		// Nothing would change: no commit (git has nothing to commit), the note says why.
+		return {
+			pending: false,
+			layer: c.layer,
+			name: memory.name,
+			saved: `${c.layer}/${memory.name}`,
+			commit: ((await env.store.head()) ?? "").slice(0, 7),
+			notes: c.notes,
+			memory: c.existing,
+			op: "update",
 		};
 	}
 	const file = memoryRel(c.layer, key, memory.name);

@@ -240,15 +240,21 @@ function registerTools(pi: ExtensionAPI, rt: Runtime): void {
 				return failure(error);
 			}
 			afterWrite(rt, ctx, {
-				op: "flag",
-				layer: outcome.layer,
+				op: outcome.held ? "hold" : "flag",
+				layer: outcome.held ? `pending/${outcome.layer}` : outcome.layer,
 				name: outcome.name,
 				commit: outcome.commit,
 				origin: outcome.memory.origin,
 				by: "model",
 				reason: params.reason,
 			});
-			const result = { flagged: `${outcome.layer}/${outcome.name}`, commit: outcome.commit };
+			const result = outcome.held
+				? {
+						held: `pending/${outcome.layer}/${outcome.name}`,
+						pending: true,
+						message: `Held for the owner's review (this session read outside content: ${gateEnv(rt, ctx).taint ?? "outside content"}). The memory is the owner's own words, so the flag takes effect only when the owner accepts it with /memory review.`,
+					}
+				: { flagged: `${outcome.layer}/${outcome.name}`, commit: outcome.commit };
 			return {
 				content: [{ type: "text", text: JSON.stringify(result) }],
 				details: result,
