@@ -62,7 +62,14 @@ beforeEach(() => {
 	for (const d of [join(agentDir, "extensions"), work, home]) mkdirSync(d, { recursive: true });
 	writeFileSync(
 		join(agentDir, "settings.json"),
-		JSON.stringify({ quietStartup: true, defaultProvider: "faux", defaultModel: "echo", theme: "dark" }),
+		// Memory off: the echo model answers with the last user-role message, which would be the memory index.
+		JSON.stringify({
+			quietStartup: true,
+			defaultProvider: "faux",
+			defaultModel: "echo",
+			theme: "dark",
+			extensions: ["-builtin:memory"],
+		}),
 	);
 	writeFileSync(join(agentDir, "extensions", "faux.js"), FAUX);
 	env = {

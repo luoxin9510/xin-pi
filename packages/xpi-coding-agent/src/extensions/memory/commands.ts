@@ -207,6 +207,28 @@ async function edit(
 	const parsed = parseMemory(edited);
 	if ("error" in parsed) return say(ctx, `not saved: ${parsed.error}`, "warning");
 	const memory = { ...parsed.memory, updated: todayLocal() };
+	// Stage 10 of the owner-edit stages: the frozen text may not grow over the cap.
+	const [globalNow, projectNow] = await Promise.all([env.store.readLayer("global"), env.store.readLayer("project")]);
+	const swap = (list: readonly Stored[], layer: Layer) =>
+		layer === found.layer ? [...list.filter((m) => m.name !== found.name), { ...memory, layer }] : list;
+	const tokens = estimateTextTokens(
+		buildFrozenText({
+			global: swap(globalNow.memories, "global"),
+			project: swap(projectNow.memories, "project"),
+			...(env.store.key !== undefined
+				? { projectName: projectNameOf(env.store.key), projectKey: env.store.key }
+				: {}),
+			storePath: env.store.root,
+			readOnly: false,
+			now: new Date(),
+		}),
+	);
+	if (tokens > rt.settings.maxIndexTokens)
+		return say(
+			ctx,
+			`not saved: the memory index would be about ${tokens} tokens; the limit is ${rt.settings.maxIndexTokens}`,
+			"warning",
+		);
 	const done = await env.store.transact([file, index], async () => {
 		const others = (await env.store.readLayer(found.layer)).memories.filter((m) => m.name !== found.name);
 		return {
