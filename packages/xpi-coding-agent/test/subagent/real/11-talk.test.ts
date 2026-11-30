@@ -50,7 +50,7 @@ test("a user message and main's resume of one subagent run one after the other, 
 	const byId = new Map(entries.map((e) => [e.id, e]));
 	const messageParent = (e: (typeof entries)[number]) => {
 		let p = e.parentId ? byId.get(e.parentId) : undefined;
-		while (p && p.type === "custom") p = p.parentId ? byId.get(p.parentId) : undefined;
+		while (p && p.type === "custom" && p.customType === "xpi.run") p = p.parentId ? byId.get(p.parentId) : undefined;
 		return p;
 	};
 	msgs

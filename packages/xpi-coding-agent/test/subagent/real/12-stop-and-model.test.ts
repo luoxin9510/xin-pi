@@ -63,7 +63,7 @@ test("/stop on a running subagent: the Agent call resolves failed 'stopped by us
 	assert.match(
 		JSON.stringify(
 			sessionEntries(t.sessionDir!, id)
-				.filter((e) => e.type === "message")
+				.filter((e) => e.type === "message" && e.message.role === "assistant")
 				.at(-1),
 		),
 		/TYPED/,

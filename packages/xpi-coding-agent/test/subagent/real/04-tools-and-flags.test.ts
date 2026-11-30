@@ -23,11 +23,15 @@ async function runAgent(
 
 test("Claude names map to pi names; deny first; Bash(...) removes bash; mcp and pi names pass; unmapped warns", async () => {
 	const { setup, warnings } = await runAgent(
-		"tools: Read, Grep, Glob, LS, Bash, WebFetch, mcp__gh__search, Agent, Task, Edit, custom_tool\ndisallowedTools: Bash(git push *), Edit",
+		"tools: Read, Grep, Glob, LS, Bash, WebFetch, mcp__gh__search, Agent, Task, Edit, custom_tool, NotebookEdit\ndisallowedTools: Bash(git push *), Edit",
 	);
 	// mcp__gh__search and custom_tool are passed to pi by name; no such tool exists here, so pi activates nothing for them.
 	assert.deepEqual(setup.tools, ["codemode", "find", "grep", "ls", "read", "web_fetch"]);
-	assert.deepEqual(warnings, [], "Agent and Task are dropped silently; WebFetch maps to web_fetch");
+	assert.deepEqual(
+		warnings,
+		['tool "NotebookEdit" has no pi equivalent'],
+		"Agent and Task are dropped silently; WebFetch maps to web_fetch; NotebookEdit has no pi equivalent",
+	);
 });
 
 test("toolMap from settings extends the map", async () => {

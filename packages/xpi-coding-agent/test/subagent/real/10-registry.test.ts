@@ -59,7 +59,7 @@ test("a record appears when a run starts, updates while it runs, and settles wit
 	assert.deepEqual(done.usage, r.usage);
 	assert.ok(done.endedAt! >= done.startedAt);
 	assert.equal(registry.handle(r.agentId), undefined, "no handle once it ended");
-	assert.ok(done.callId, "the Agent call's id is recorded");
+	assert.equal(done.callId, "call-1", "the Agent call's id is recorded");
 	assert.deepEqual(readMeta(t.sessionDir!, r.agentId), {
 		agentType: "Explore",
 		description: "read the file",
