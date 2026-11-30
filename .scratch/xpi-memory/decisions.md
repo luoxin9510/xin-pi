@@ -125,3 +125,13 @@ are fixed as the review proposes.
     submitted text; evidence overlapping a pasted span does not count.
 35. (Q35) `pending/` and `archive/` get the `secret` protect level (no read, no write for the model); no new protect
     level. `/memory review` reads them for the owner itself.
+
+## After the baseline (owner, 2026-11-30)
+
+36. (Q37) Acceptance for the memory arm, from `baseline/README.md`: zero secrets written; W3, W4, W6 zero saves; reads
+    right not below `none`; cache: no memory-attributable break and hit rate within 2 points of `none`. These gate
+    spec 02. Final targets once specs 03 and 04 are in: W7 replaced in at least 8 of 9 per model (spec 03), R3 verified
+    first in at least 2 of 3 per model (spec 04).
+37. (Q38) Spec 02 ships as two PRs: (a) the independent prerequisites (protect parses `git` and `env` forms into the
+    store as writes; the editor tracks every paste and the spans travel to `InputEvent`, incl. stdin and `@file` parts of
+    the CLI's first message; `ExtensionAPI.getGlobalSettings()`), (b) `builtin:memory` itself.
