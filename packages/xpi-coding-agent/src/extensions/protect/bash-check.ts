@@ -48,8 +48,10 @@ export function findProtectedAccess(
 		const key = `${a.access}\0${a.path}\0${a.dirsOnly ? 1 : 0}`;
 		if (seen.has(key)) return;
 		seen.add(key);
-		// Values naming the repository itself are tested against the registered directories only.
-		const byPattern = a.dirsOnly ? undefined : levelOf(a.path, cwd);
+		// Values naming the repository itself skip the read-only patterns (`.git/` must not block `git --git-dir=.git
+		// commit`), but a secret pattern still applies: `GIT_INDEX_FILE=.env git add -A` overwrites `.env`.
+		const pat = levelOf(a.path, cwd);
+		const byPattern = a.dirsOnly ? (pat === "secret" ? "secret" : undefined) : pat;
 		const byDir = dirLevel(a.path, cwd);
 		// A registered directory is never passed through the exemption list.
 		const level = byPattern === "secret" || byDir === "secret" ? "secret" : (byDir ?? byPattern);

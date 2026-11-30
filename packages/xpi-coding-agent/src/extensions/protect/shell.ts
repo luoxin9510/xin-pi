@@ -1622,7 +1622,19 @@ class Analyser {
 		if (GIT_READ.has(sub)) return true;
 		const lits = args.map((w) => this.lit(w));
 		if (lits.some((l) => l === undefined)) return false;
-		const words = (lits as string[]).filter((w) => !(sub === "config" && GIT_CONFIG_SCOPE.has(w)));
+		// Scope flags and `-f <file>` / `--file <file>` are not part of what the command does; the file is written
+		// (or only read) by the caller's own handling of `config -f`.
+		const words: string[] = [];
+		for (let k = 0; k < lits.length; k++) {
+			const w = lits[k] as string;
+			if (sub === "config" && GIT_CONFIG_SCOPE.has(w)) continue;
+			if (sub === "config" && (w === "-f" || w === "--file")) {
+				k++;
+				continue;
+			}
+			if (sub === "config" && w.startsWith("--file=")) continue;
+			words.push(w);
+		}
 		const listFlag = (w: string): boolean =>
 			(GIT_LIST_FLAGS.has(w) && !(sub === "tag" && w === "-a")) ||
 			w.startsWith("--get") ||

@@ -26,6 +26,22 @@ const reason = (command: string, list: readonly unknown[] = exempt): string | un
 };
 
 describe("findProtectedAccess", () => {
+	it("applies secret patterns to values naming the repository itself", () => {
+		for (const c of [
+			"GIT_INDEX_FILE=.env git add -A",
+			"GIT_INDEX_FILE=server.key git read-tree HEAD",
+			"git --git-dir=.env init",
+		])
+			expect(reason(c), c).toContain("(secret)");
+		expect(reason("git --git-dir=.git commit -m x")).toBeUndefined();
+	});
+
+	it("treats git config -f with a read flag as a read", () => {
+		expect(reason("git config -f .git/config --get k")).toBeUndefined();
+		expect(reason("git config --file .git/config --list")).toBeUndefined();
+		expect(reason("git config -f .git/config k v")).toContain("writes `.git/config`");
+	});
+
 	it("blocks writes at both levels and reads at the secret level only", () => {
 		expect(reason("echo x > .git/config")).toContain("writes `.git/config`");
 		expect(reason("cp .env.example .env")).toBe(
