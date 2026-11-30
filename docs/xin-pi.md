@@ -120,7 +120,11 @@ relative to the repo root; `coding-agent/` stands for `packages/xpi-coding-agent
     walked with `readdirSync` and `minimatch`, braces with `brace-expansion`; step-counted, an unterminated quote parses to
     nothing, an unclosed heredoc runs to the end) and `bash-check.ts` matches each access with `protectLevel`: writes at both
     levels, reads at `secret` only; `protect.bashExempt` (default `node_modules/`) lifts `readOnly` for bash writes, never
-    `secret`; `protect.bash: false` skips the whole check. `powershell` and codemode `exec` are not parsed. Core change:
+    `secret`; `protect.bash: false` skips the pattern rules and the exemption list, not the registered directories.
+    `dirs.ts` is a registry (`registerProtectedDirs({ readOnlyDirs, secretDirs })`) of absolute directories guarded by
+    real path with the same two levels; settings and `bashExempt` cannot lift them. `shell.ts` reads `git` (global options
+    `-C`/`--git-dir`/`--work-tree`/`-c`, default-deny subcommands, `GIT_DIR` and friends from prefix assignments, `env` and
+    `export`) and unwraps `env NAME=v` and `env -C dir`. `powershell` and codemode `exec` are not parsed. Core change:
     `mergeProtect` in `settings-manager.ts` concatenates the three lists across layers. Loads in subagents. User docs:
     [protect.md](../packages/xpi-coding-agent/docs/protect.md). Tests: `test/protect-match.test.ts`,
     `test/protect-shell.test.ts`, `test/protect-bash-check.test.ts`, `test/suite/protect.test.ts` (faux provider, nested

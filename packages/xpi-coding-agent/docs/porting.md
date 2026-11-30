@@ -71,6 +71,7 @@ graph TD
 | [waits](#waits) | wait, codemode | the two core hooks of the entry (`ctx.runTool`, `continue_request`) and `blocked` on a tool call's outcome; a nested `terminate`; the `agent_before_settle` boundary with `custom` drafts; `input`, `session_start`, `agent_settled`, `pi.sendMessage` with `triggerTurn`, `pi.registerCommand` | `-builtin:wait` |
 | [checks](#checks) | checks | tool effects on `tool_call`, the `turn_end` boundary with `custom_message` drafts and its `terminated` field (core change, see the entry), `registerMessageRenderer`, `ctx.signal`, `ui.setStatus` | nothing to turn off but the `checks.commands` setting |
 | [protect](#protect) | protect | tool effects, `toolName` and `input` on `tool_call` with `{ block, reason }` (for the bash check, the `command` input of the bash tool), `pi.getSettings()`, `pi.registerCommand`, `ctx.ui.notify`; a settings layer merge that concatenates the `protect` lists (core change, see the entry); `minimatch` and `brace-expansion` for the bash check | the two `protect` lists emptied, `protect.bash: false` or the `shell.ts` and `bash-check.ts` files and the `bash` branch left out for file tools only, or the wiring line left out |
+| [pasted spans](#pasted-spans) | core change (editor, session, runner) | `xpi-tui`'s editor or an editor of your own that can record ranges, the `input` event, a first message built from stdin and files | nothing to turn off: spans are absent when nothing was pasted |
 | [web](#web) | web (`xpi-web`) | tool registration with `effect`, `outputSchema` and `structuredContent`, `pi.appendEntry` with `session_start` and `session_tree`, a settings reader that gives the user's and the project's files apart, undici as the HTTP client, optionally a model registry for OpenAI and Kimi search, and for GitHub URLs `git` and `gh` on the `PATH` | `-builtin:web`; Jina Reader by `web.fetch.jinaReader`; each provider by leaving its key out; GitHub URLs by not having `git` and `gh` (the page is fetched) |
 | [roost session side](#roost-session-side), [hub](#roost-hub) | roost, roost adapter | extension events, flags and commands; a TUI library like `xpi-tui` for the hub | `/agents` and the hub, by removing their registrations |
 
@@ -505,15 +506,19 @@ The options below come with the unit. Each says how to turn it off.
   ways of writing a file (redirections, `tee`, `cp`, `mv`, `rm`, `sed -i`, ...) and, for secrets, of reading one (`cat`,
   `grep`, `source`, ...), and a call with a protected target is blocked; `protect.bash` switches that part off and
   `protect.bashExempt` (default `node_modules/`) lets bash write read-only paths. A guard against mistakes, not a security
-  boundary. See [Protected paths](protect.md).
+  boundary. `git` is read too (a subcommand that is not known to only read counts as a write to the directory git runs
+  in, to `--git-dir`/`--work-tree` values and to `GIT_DIR` and friends, also through `env` and `export`), and another
+  extension can register whole directories with `registerProtectedDirs` that the settings cannot lift. See
+  [Protected paths](protect.md).
 - **Depends on**: no other unit. The extension API: `tool_call` events carrying `effect`, `toolName` and `input` (the
   bash tool's string `command`) and returning `{ block: true, reason }`, `session_start`, `pi.getSettings()`,
   `pi.registerCommand`, `ctx.ui.notify`. One core change in `core/settings-manager.ts`: `deepMergeSettings` concatenates
   the `protect.secret`, `protect.readOnly` and `protect.bashExempt` lists of the user and project layers (user first)
   instead of the project replacing the user's list (`mergeProtect`, like `mergeDefaultTools`). Without it a project's
   list would drop the user's.
-- **Copy (one unit)**: `coding-agent/src/extensions/protect/` (`index.ts`, `match.ts`, and for the bash check `shell.ts`
-  and `bash-check.ts`). It imports `core/settings-defaults.ts` (the default lists), `core/tools/path-utils.ts`
+- **Copy (one unit)**: `coding-agent/src/extensions/protect/` (`index.ts`, `match.ts`, `dirs.ts` (the registry of protected
+  directories: leave it out and drop the three lines of `readRules`, `directoryRules` and `/protect` that use it if no
+  extension registers directories), and for the bash check `shell.ts` and `bash-check.ts`). It imports `core/settings-defaults.ts` (the default lists), `core/tools/path-utils.ts`
   (`resolveToCwd`) and the `ignore`, `minimatch` and `brace-expansion` packages. Leave `shell.ts`, `bash-check.ts`, the
   `bash` branch of the `tool_call` handler and the `protect.bash*` settings out to port the file-tool protection alone.
 - **Rewrite**: the settings namespace `protect.*` (`core/settings-schema.ts`, `core/settings-defaults.ts`). If your shell
@@ -526,6 +531,17 @@ The options below come with the unit. Each says how to turn it off.
   case-insensitive; drive, UNC and `\\?\` paths are rewritten to `/` paths without a colon before matching; the `bash` tool
   runs Git Bash there and is read the same way, `powershell` is not read.
 - **Guide**: this entry and [Protected paths](protect.md); there is no separate protect porting guide.
+
+## pasted spans
+
+- **Gives**: an extension's `input` handler can tell what the user typed from what they pasted. The editor records the range of every paste (short or long), the ranges follow edits and undo, and they travel with the message on every way of sending it (Enter, Alt+Enter, queued during streaming or compaction) as `PromptOptions.pastedSpans` to `InputEvent.pasted`; the first message of the command line marks its stdin and `@file` parts the same way. `pi.getGlobalSettings()` gives the user-level settings only, for a setting a repository must not change. See [Extensions](extensions.md#input).
+- **Depends on**: no other unit. A core change, not an extension: the editor (`xpi-tui` `Editor`), the session and the extension runner.
+- **Copy (core change)**: `xpi-tui/src/paste-spans.ts` (span arithmetic) and the paste tracking in `xpi-tui/src/components/editor.ts` (`shortPastes`, `syncPasteRanges`, `expandWithSpans`, `getExpandedSubmission`, the `onSubmit(text, { pastedSpans })` call and the snapshots of undo); `onSubmit` and `getExpandedSubmission` in `xpi-tui/src/editor-component.ts`; in `core/agent-session.ts` `PromptOptions.pastedSpans`, the `pastedSpans` argument of `_runInputHandlers` and the options of `steer()`/`followUp()`; in `core/extensions/runner.ts` the `pasted` argument of `emitInput`; `InputEvent.pasted` and `getGlobalSettings` (types, `loader.ts`, `runner.ts`, `agent-session.ts` action wiring) in `core/extensions/`; in `modes/interactive/interactive-mode.ts` the submit handler (`trimWithSpans`), `handleFollowUp`, the compaction queue and `getUserSubmission`; `cli/initial-message.ts` and the first-message wiring in `main.ts` and `modes/print-mode.ts`.
+- **Rewrite**: how your editor records ranges (any structure works that keeps ranges through edits, undo and the submit trim), and the submit paths of your front end.
+- **Verify**: `packages/xpi-tui/test/editor-paste-spans.test.ts` (`node:test`), `test/interactive-mode-pasted-spans.test.ts`, `test/suite/pasted-spans-session.test.ts` (which also covers `getGlobalSettings`), `test/initial-message.test.ts`, `test/print-mode.test.ts` (vitest, singly).
+- **Linux**: no platform difference. **macOS**: the same.
+- **Known limit**: a draft moved out of the editor and back (external editor, restoring queued messages, replacing the editor component) loses its ranges; rpc and SDK callers set `pastedSpans` themselves.
+- **Guide**: this entry and [Extensions](extensions.md#input); there is no separate porting guide.
 
 ## web
 

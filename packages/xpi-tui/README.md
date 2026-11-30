@@ -452,7 +452,7 @@ interface EditorOptions {
 }
 
 const editor = new Editor(tui, theme, options?);  // tui is required for height-aware scrolling
-editor.onSubmit = (text) => console.log(text);
+editor.onSubmit = (text, options) => console.log(text, options?.pastedSpans);  // spans: see below
 editor.onChange = (text) => console.log("Changed:", text);
 editor.disableSubmit = true; // Disable submit temporarily
 editor.setAutocompleteProvider(provider);
@@ -467,6 +467,7 @@ editor.getPaddingX();  // Get current padding
 - Slash command autocomplete (type `/`)
 - File path autocomplete (press `Tab`)
 - Large paste handling (>10 lines creates `[paste #1 +50 lines]` marker)
+- Paste ranges: the editor records the range of every paste, short or long. `onSubmit(text, { pastedSpans })` receives the `[start, end)` ranges of the submitted `text` (expanded markers, after the trim) that were pasted; `pastedSpans` is omitted when nothing was pasted. Ranges follow inserts and deletes before them, text typed inside a range stays in it, text typed beside it does not, a range deleted entirely is dropped, and undo restores them. `getExpandedSubmission()` returns the expanded text with its ranges without submitting; `trimWithSpans(text, spans)` trims both together. A draft that is moved out and back (`getText()`/`setText()`) loses its ranges
 - Horizontal lines above/below editor
 - Fake cursor rendering (hidden real cursor)
 

@@ -1235,6 +1235,8 @@ pi.on("input", async (event, ctx) => {
   // event.streamingBehavior - "steer" | "followUp" | undefined
   //   undefined when idle, "steer" for mid-stream interrupts,
   //   "followUp" for messages queued until the agent finishes
+  // event.pasted - [start, end) ranges of event.text that were pasted, or undefined
+  //   (see "Pasted text" below)
 
   // Transform: rewrite input before expansion
   if (event.text.startsWith("?quick "))
@@ -1262,6 +1264,15 @@ pi.on("input", async (event, ctx) => {
 - `continue` - pass through unchanged (default if handler returns nothing)
 - `transform` - modify text/images, then continue to expansion
 - `handled` - skip agent entirely (first handler to return this wins)
+
+**Pasted text.** `event.pasted` is an array of `[start, end)` UTF-16 ranges of `event.text` that the user did not type:
+
+- In the interactive editor, every paste: a long paste (over 10 lines or 1000 characters, shown as a `[paste #N ...]` marker in the editor) and a short one alike. The ranges are computed on the submitted text, after its trim, and follow the text through edits and undo: text typed inside a pasted range stays in it, text typed beside it is not in it, a range deleted entirely is gone. They are passed on every way a message is sent: Enter, Alt+Enter, a message queued while the agent streams (steer or follow-up) or while compaction runs.
+- In the first message of the command line, the part from piped stdin and from `@file` arguments. The words typed on the command line itself are not in a range.
+- Never for `rpc` or `extension` input (there is no paste there; an rpc client's text counts as typed), and not when the draft left the editor and came back (external editor, restoring queued messages with `app.message.dequeue`, a replaced editor component) or a custom editor component does not pass `{ pastedSpans }` to `onSubmit`.
+- Absent when there are none. Handlers that run after another handler transformed the text get no `pasted`: the ranges belong to the text as received.
+
+SDK callers set the ranges with `PromptOptions.pastedSpans` (`session.prompt(text, { pastedSpans })`) and the `pastedSpans` option of `session.steer()` and `session.followUp()`. A custom editor component calls `onSubmit(text, { pastedSpans })`, and may implement `getExpandedSubmission()` (the expanded text with its ranges) for the Alt+Enter follow-up, which does not go through `onSubmit` while the agent runs.
 
 Transforms chain across handlers. See [input-transform.ts](../examples/extensions/input-transform.ts) and [input-transform-streaming.ts](../examples/extensions/input-transform-streaming.ts) for `streamingBehavior`-aware routing.
 
@@ -2372,6 +2383,10 @@ pi.registerToolRenderer((toolName, next) => {
 ### pi.getSettings()
 
 Return a copy of the effective settings, with global and project settings merged and overrides applied.
+
+### pi.getGlobalSettings()
+
+Return a copy of the user-level settings only (`~/.pi/agent/settings.json`): no project settings, no CLI or session overrides. Use it for a setting a repository must not be able to change, such as a safety gate: a trusted project's `.pi/settings.json` is part of `getSettings()` but not of this.
 
 <a id="persist-state"></a>
 
