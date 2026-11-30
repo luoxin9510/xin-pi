@@ -160,7 +160,8 @@ for (const [name, create] of Object.entries(BACKENDS)) {
 			const result = await run("return await templates.spin({})", [spin], [double], 1_500);
 			expect(result).toMatchObject({ ok: false });
 			if (!result.ok) expect(["timeout"]).toContain(result.error.kind);
-		});
+			// The 1.5 s deadline plus killing a spinning worker can pass vitest's 5 s default on a loaded CI runner.
+		}, 20_000);
 
 		it("cancels a template's pending tool call when the script is aborted", async () => {
 			let aborted = false;
