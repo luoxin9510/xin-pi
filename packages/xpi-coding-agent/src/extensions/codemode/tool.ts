@@ -923,9 +923,18 @@ function createLoadoutPreparer(
 				const known = options.getKnownTemplates?.();
 				if (known) {
 					// The branch recorded what the text counted and what was announced since: a template that is gone
-					// now is announced as removed. An `mcp__` template may only wait for its server to connect.
+					// now is announced as removed. The templates of an `mcp__` server that is neither registered nor
+					// pending yet may only be waiting for it to connect: they count as removed once it has been seen.
 					state.templateNames = new Set(known);
-					state.seenTemplates = new Set(known.filter((name) => !name.startsWith("mcp__")));
+					const present = new Set([
+						...listedTools(loadout).map((entry) =>
+							toCodemodeIdentifier(loadout.getNamespace(entry.name)?.name ?? entry.name),
+						),
+						...(options.getPendingNamespaces?.() ?? []).map((entry) => toCodemodeIdentifier(entry.name)),
+					]);
+					state.seenTemplates = new Set(
+						known.filter((name) => !name.startsWith("mcp__") || present.has(name.slice(0, name.indexOf(".")))),
+					);
 				} else {
 					state.templateNames = templatesInText(
 						recorded,

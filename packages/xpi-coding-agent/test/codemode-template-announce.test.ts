@@ -149,6 +149,130 @@ describe("a template that appears after the description was committed", () => {
 	});
 });
 
+describe("a resumed session and its templates", () => {
+	/** One process of a session: its own definition and announcer, writing to and reading from the shared branch. */
+	function process(branch: Record<string, unknown>[], current: () => ReturnType<typeof template>[]) {
+		const pi = {
+			sendMessage: (message: { customType: string; details: unknown }) => {
+				branch.push({ type: "custom_message", ...message });
+				return Promise.resolve();
+			},
+			appendEntry: (customType: string, data: unknown) => {
+				branch.push({ type: "custom", customType, data });
+			},
+		} as unknown as ExtensionAPI;
+		const announcer = createAnnouncer(pi);
+		announcer.load(branch as never);
+		const definition = createCodemodeToolDefinition({
+			getSessionId: () => "s1",
+			getTemplates: current,
+			getKnownTemplates: () => announcer.knownTemplates(),
+			getAnnouncedTemplates: () => announcer.templateNames(),
+			recordTemplates: (names) => announcer.recordCounted(names),
+			onTemplatesCovered: (names) => announcer.covered(names),
+			onTemplatesChanged: (change) => announcer.notifyTemplates(change),
+		});
+		return { announcer, definition };
+	}
+
+	const frozenTemplates = () => [
+		template("mcp__tickets", "triage"),
+		template("mcp__tickets", "triage_open"),
+		// A directory named after an alias counts on the line of the server.
+		template("tickets", "from_alias"),
+		template(undefined, "mine"),
+	];
+
+	it("announces a template removed while the session was closed, and not the alias directory again", () => {
+		const branch: Record<string, unknown>[] = [];
+		const first = process(branch, frozenTemplates);
+		const frozen = first.definition.prepareLoadout?.(loadout(true))?.descriptions?.codemode ?? "";
+		expect(frozen).toContain("(1 tool, 3 templates)");
+		expect(branch).toContainEqual({
+			type: "custom",
+			customType: "codemode-templates-counted",
+			data: { names: ["mcp__tickets.triage", "mcp__tickets.triage_open", "mine", "tickets.from_alias"] },
+		});
+
+		// Resume: the text is the recorded one; `triage_open` was deleted on disk meanwhile.
+		const remaining = () => [
+			template("mcp__tickets", "triage"),
+			template("tickets", "from_alias"),
+			template(undefined, "mine"),
+		];
+		const second = process(branch, remaining);
+		const withRecord = (beforeRequest: boolean): ToolLoadout => ({
+			...loadout(beforeRequest),
+			recorded: new Map([["codemode", frozen]]),
+		});
+		second.definition.prepareLoadout?.(withRecord(true));
+		const messages = branch.filter((entry) => entry.type === "custom_message");
+		expect(messages).toHaveLength(1);
+		expect(messages[0].details).toEqual({
+			added: [],
+			removed: [],
+			templates: { added: [], removed: ["mcp__tickets.triage_open"] },
+		});
+		expect(renderNamespacesMessage("t", messages[0].details as never)).toContain(
+			"Templates no longer available: mcp__tickets.triage_open.",
+		);
+		// Nothing new on the next request.
+		second.definition.prepareLoadout?.(withRecord(false));
+		expect(branch.filter((entry) => entry.type === "custom_message")).toHaveLength(1);
+
+		// A third process knows the removal from the branch: nothing again.
+		const third = process(branch, remaining);
+		third.definition.prepareLoadout?.(withRecord(true));
+		expect(branch.filter((entry) => entry.type === "custom_message")).toHaveLength(1);
+	});
+
+	it("announces only what is new after a resume, and remembers it for the next one", () => {
+		const branch: Record<string, unknown>[] = [];
+		const first = process(branch, frozenTemplates);
+		const frozen = first.definition.prepareLoadout?.(loadout(true))?.descriptions?.codemode ?? "";
+		const grown = () => [...frozenTemplates(), template("mcp__tickets", "brand_new")];
+		const withRecord = (): ToolLoadout => ({ ...loadout(true), recorded: new Map([["codemode", frozen]]) });
+		process(branch, grown).definition.prepareLoadout?.(withRecord());
+		const messages = branch.filter((entry) => entry.type === "custom_message");
+		expect(messages.map((entry) => entry.details)).toEqual([
+			{ added: [], removed: [], templates: { added: ["mcp__tickets.brand_new"], removed: [] } },
+		]);
+		process(branch, grown).definition.prepareLoadout?.(withRecord());
+		expect(branch.filter((entry) => entry.type === "custom_message")).toHaveLength(1);
+	});
+
+	it("does not call a server's templates removed while the server has not shown up yet", () => {
+		const branch: Record<string, unknown>[] = [];
+		const first = process(branch, frozenTemplates);
+		const frozen = first.definition.prepareLoadout?.(loadout(true))?.descriptions?.codemode ?? "";
+		// The resumed process has no `mcp__tickets` tool and no pending entry yet: its templates are filtered out.
+		const bare: ToolLoadout = {
+			...loadout(true),
+			callable: [],
+			registered: [],
+			recorded: new Map([["codemode", frozen]]),
+		};
+		process(branch, () => [template(undefined, "mine")]).definition.prepareLoadout?.(bare);
+		const messages = branch.filter((entry) => entry.type === "custom_message");
+		expect(messages.map((entry) => entry.details)).toEqual([
+			{ added: [], removed: [], templates: { added: [], removed: ["tickets.from_alias"] } },
+		]);
+	});
+
+	it("falls back to the counts of the text for a branch without a record", () => {
+		const branch: Record<string, unknown>[] = [];
+		const first = process(branch, frozenTemplates);
+		const frozen = first.definition.prepareLoadout?.(loadout(true))?.descriptions?.codemode ?? "";
+		const oldBranch = branch.filter((entry) => entry.type !== "custom");
+		process(oldBranch, frozenTemplates).definition.prepareLoadout?.({
+			...loadout(true),
+			recorded: new Map([["codemode", frozen]]),
+		});
+		// The alias directory's template is counted by the line, so it is not announced as new.
+		expect(oldBranch.filter((entry) => entry.type === "custom_message")).toEqual([]);
+	});
+});
+
 describe("which tools a script may reach", () => {
 	const callsTool = parseTemplate({
 		text: "/**\n * Calls a server.\n *\n * @param {string} params.x - Input.\n */\nexport default async function (params) { return tools.mcp__billing__charge(params); }\n",

@@ -72,7 +72,7 @@ All four use the same layout and file format. A subdirectory of any of them atta
 
 Directories are scanned when a session starts, on `/reload`, and after `/codemode-template save`. A directory an extension registers later triggers a scan too. A change on disk during a session applies at the next of these. Scripts, lookups and `templateSource` all use the result of the last scan. Diagnostics (skipped files, shadowed names) are shown with a notification in the TUI and on stderr without one.
 
-The `codemode` tool description does not change after it is first sent, so its template counts can go stale. A template that appears later (or one that is removed) is announced by a `codemode-namespaces` message at the end of the conversation, for example `- mcp__tickets: 1 new template (triage_open)`. A template whose content changed is not announced; its signature in a lookup is current. See [The description is frozen](codemode.md#the-description-is-frozen).
+The `codemode` tool description does not change after it is first sent, so its template counts can go stale. A template that appears later (or one that is removed) is announced by a `codemode-namespaces` message at the end of the conversation, for example `- mcp__tickets: 1 new template (triage_open)`. A template whose content changed is not announced; its signature in a lookup is current. The same holds after a resume: a template deleted while the session was closed is announced as removed. See [The description is frozen](codemode.md#the-description-is-frozen).
 
 ## Trust
 
