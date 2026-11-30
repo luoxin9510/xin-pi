@@ -23,11 +23,15 @@ async function runAgent(
 
 test("Claude names map to pi names; deny first; Bash(...) removes bash; mcp and pi names pass; unmapped warns", async () => {
 	const { setup, warnings } = await runAgent(
-		"tools: Read, Grep, Glob, LS, Bash, WebFetch, mcp__gh__search, Agent, Task, Edit, custom_tool\ndisallowedTools: Bash(git push *), Edit",
+		"tools: Read, Grep, Glob, LS, Bash, WebFetch, mcp__gh__search, Agent, Task, Edit, custom_tool, NotebookEdit\ndisallowedTools: Bash(git push *), Edit",
 	);
 	// mcp__gh__search and custom_tool are passed to pi by name; no such tool exists here, so pi activates nothing for them.
-	assert.deepEqual(setup.tools, ["codemode", "find", "grep", "ls", "read"]);
-	assert.deepEqual(warnings, ['tool "WebFetch" has no pi equivalent'], "Agent and Task are dropped silently");
+	assert.deepEqual(setup.tools, ["codemode", "find", "grep", "ls", "read", "web_fetch"]);
+	assert.deepEqual(
+		warnings,
+		['tool "NotebookEdit" has no pi equivalent'],
+		"Agent and Task are dropped silently; WebFetch maps to web_fetch; NotebookEdit has no pi equivalent",
+	);
 });
 
 test("toolMap from settings extends the map", async () => {
@@ -52,7 +56,7 @@ test("a read-only agent cannot change files", async () => {
 
 test("a tools list that ends up empty throws", async () => {
 	const s = sandbox();
-	for (const fields of ["tools: Bash\ndisallowedTools: Bash", "tools: WebFetch"]) {
+	for (const fields of ["tools: Bash\ndisallowedTools: Bash", "tools: NoSuchClaudeTool"]) {
 		s.write(join(s.repo, ".pi/agents/x.md"), agentFile(`name: x\ndescription: d\n${fields}`));
 		const t = await loadTool({}, { cwd: s.repo });
 		await assert.rejects(t.run({ subagent_type: "x" }), /agent "x" has no usable tools/);

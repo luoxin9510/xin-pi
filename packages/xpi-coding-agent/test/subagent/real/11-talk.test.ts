@@ -46,7 +46,16 @@ test("a user message and main's resume of one subagent run one after the other, 
 		msgs.map((e) => e.message.role),
 		["user", "assistant", "user", "assistant", "user", "assistant"],
 	);
-	msgs.slice(1).forEach((e, i) => assert.equal(e.parentId, msgs[i]!.id, "no branch: nobody wrote at the same time"));
+	// custom entries (xpi.run start/end) sit between messages: skip over them when following parentId
+	const byId = new Map(entries.map((e) => [e.id, e]));
+	const messageParent = (e: (typeof entries)[number]) => {
+		let p = e.parentId ? byId.get(e.parentId) : undefined;
+		while (p && p.type === "custom" && p.customType === "xpi.run") p = p.parentId ? byId.get(p.parentId) : undefined;
+		return p;
+	};
+	msgs
+		.slice(1)
+		.forEach((e, i) => assert.equal(messageParent(e)?.id, msgs[i]!.id, "no branch: nobody wrote at the same time"));
 	assert.deepEqual(userTexts(t.sessionDir!, id), [reply("ONE"), reply("USERREPLY"), reply("MAINREPLY")]);
 	assert.match(textOf(assistantMessages(entries)[1]), /USERREPLY/);
 	assert.ok(

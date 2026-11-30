@@ -60,7 +60,14 @@ test("/stop on a running subagent: the Agent call resolves failed 'stopped by us
 	await t.say(id, reply("TYPED"));
 	await registry.drained(id);
 	assert.equal(registry.get(id)!.status, "completed");
-	assert.match(JSON.stringify(sessionEntries(t.sessionDir!, id).at(-1)), /TYPED/);
+	assert.match(
+		JSON.stringify(
+			sessionEntries(t.sessionDir!, id)
+				.filter((e) => e.type === "message" && e.message.role === "assistant")
+				.at(-1),
+		),
+		/TYPED/,
+	);
 });
 
 test("/model on a finished subagent is stored in its meta and used by the next exchange; unknown models change nothing", async () => {

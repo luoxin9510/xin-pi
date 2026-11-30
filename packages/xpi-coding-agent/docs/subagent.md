@@ -1223,6 +1223,17 @@ each; the whole real set costs a few cents. The fault suite covers what real xpi
 line, missing session header, crash with stderr, provider-error retries, a child that never settles or never exits, exact
 usage arithmetic.
 
+The real-model suites (`test:subagent:*`, `test:relay:real`, `test:web:real`, and `test:upstream:real` for upstream
+behavior) are not in CI, so a change that breaks them is only found when someone runs them. Before merging a change to
+any of these, run the suites by hand:
+
+| Changed | Run |
+| --- | --- |
+| Tool set, tool-name mapping (`resolve.ts`), default tools or codemode defaults | `test:subagent:real`, `test:subagent:parent`, `test:subagent:tui`, `test:subagent:evals` |
+| Session entry format, or a new custom entry type | `test:subagent:real` |
+| Relay | `test:relay:real` |
+| `builtin:web` or the web tool names | `test:web:real`, `test:subagent:real` |
+
 Real-model smoke test (costs well under a cent with haiku). Run it from the repo root after `npm run build`:
 
 ```bash
