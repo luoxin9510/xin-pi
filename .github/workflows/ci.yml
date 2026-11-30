@@ -95,6 +95,8 @@ jobs:
           if [ "$SUITE" = coding-agent-node ]; then
             ./test.sh npm run test:subagent --workspace packages/xpi-coding-agent
             ./test.sh npm run test:upstream --workspace packages/xpi-coding-agent
+            # the memory eval's offline selftest: no model, no login, no test command
+            ./test.sh npm run eval:memory --workspace packages/xpi-coding-agent -- --selftest
             exit 0
           fi
           if [ "$SUITE" = coding-agent-vitest ]; then

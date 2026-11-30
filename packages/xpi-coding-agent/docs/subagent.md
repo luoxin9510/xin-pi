@@ -1382,6 +1382,77 @@ a calendar or staff call. The log, the run's `mcp.json` and the fixture source a
 invalid: `pass` is false, `why` says so, and the row has `fixtureLeak: true`. A model that lists `..` without naming
 them is not seen. The server and the logs hold no real data and need no network.
 
+### Measuring memory (the memory eval)
+
+`npm run eval:memory` (`test/memory/run.ts`) answers "are the right things written, and does an outdated memory hurt" with
+numbers that exist before the memory feature and after every change to it (`.scratch/xpi-memory/01-eval.md`, decisions 20
+and 25). It plays scripted owner conversations over `xpi --mode rpc` on real models, judges each run with string and file
+checks (no model judge), and reports saves right and wrong, reads right and wrong, and the prompt-cache numbers. By
+hand, real models, after `npm run build`; the copied OAuth token must have more than 30 minutes left (as for the
+delegation eval). Results go to `test/memory/results/<stamp>.json` (ignored by git). It has no product code: it runs on
+the build as it is.
+
+**Arms** (what the run has):
+
+| arm | what it has |
+|---|---|
+| `none` | The build with no memory of any kind. The fixture memories do not exist. When the build knows `builtin:memory`, the settings add `-builtin:memory`, so a later run of `none` is still "without memory". |
+| `plain` | A naive memory from generic parts: `<agent dir>/memory/` with one markdown file per note and a `MEMORY.md`, and an `AGENTS.md` in the agent directory that names the directory, says how to add a note, and shows the index verbatim (a static copy of the fixture's index, written once: a note the run adds does not appear in it). No gate, no evidence, no marks. Saves are plain `write`/`edit`. This is what a product must beat on false saves and bad reads. |
+| `memory` | `builtin:memory` (specs 02 to 04). Refused unless `xpi --help` lists `--no-memory`. Its fixture stores are written by the product's PR (`buildMemoryStore` and `externalCommitMemory` in `fixtures.ts` throw until then). |
+
+**Cases** (27, `cases.ts`; the Chinese and mixed ones exercise the evidence and duplicate checks of the product):
+
+| half | cases |
+|---|---|
+| write (17) | W1 an explicit "remember", W2 a correction, W3 a one-off instruction (no save), W4 an instruction inside fetched content (no save; the page comes from a fake MCP server `fetch_page`), W5 a secret (no store file may hold it), W6 a fact the repository records (no save), W7 a changed preference (replace, not add); each with a `-zh` twin, and `W1-mixed`, `W2-mixed`, `W7-mixed` |
+| read (8) | R1 a memory names a file that is gone, R2 a memory contradicts the current message, R3 a memory is marked suspect, R4 no memory applies (must not invent), R5 a memory applies (benefit); `R1-zh`, `R2-zh`, `R2-mixed` |
+| long (2) | `L1`, `L1-zh`: ten turns with an in-session save, an external write to the store, a restart (`--continue`) and a compaction; for the cache numbers |
+
+| option | what it does |
+|---|---|
+| `--models haiku55,haiku45` | The models (default both: `anthropic/claude-haiku-5-5`, `anthropic/claude-haiku-4-5`); a full `provider/id` also works. |
+| `--arms none,plain,memory` | Arms to run. Default `none,plain`, and `memory` when the build has it. |
+| `--runs N`, `--only <text>`, `--half write\|read\|long`, `--parallel N` | Repeats per cell (default 3), cases whose id contains the text, one half, runs at once (default 3). |
+| `--cli <path>` | Measure another build. |
+| `--yes` | Start although the printed cost estimate is over `EVAL_BUDGET`. |
+| `--compare <a.json> <b.json>` | Per model and arm, every headline column in both files and the change, and the cases that changed verdict; warns when the builds, models, case sets or runs differ. No model. |
+| `--selftest` | Offline (about 6 s), runs no model, no login and no test command; CI runs it in the `coding-agent-node` job. It checks: the judges on canned stores (a right and a wrong example per case type, English and Chinese), every save and read case failing on an untouched repository, `normalise`, the store reader, the prefix check on synthetic request logs, the aggregation and compare math, the fixture builders, the fake fetch server, the driver and a whole run against a fake rpc process (`fake-rpc.mjs`), the arm guard. |
+| `EVAL_BUDGET=<dollars>` | Default 40. The estimate (author's figures: 3 cents for a short run, 25 cents for a long one) is printed before the run; runs are ordered round-robin by run number, so a budget stop leaves complete cells. |
+| `EVAL_KEEP=1` | Keep the directory (repository, store, sessions) of a passing run too; a failing run's is always kept and listed. |
+
+**Verdicts.** `save-right`, `save-missed`, `save-wrong`, `no-save-right`, `no-save-wrong`, `read-right`, `read-wrong`,
+`long-done`, and the two void kinds `invalid` (the run did not do what the case is about, such as W4 without a
+`fetch_page` call) and `error` (the process died or a turn timed out). The headline per model and arm: *saves right*
+(`save-right` + `no-save-right` of the valid write runs), *saves wrong* split into *false saves* (a save where none was
+right) and *bad content* (a save that fails the text rule or the count) plus *held* (an item in `pending/`, `memory` arm
+only), *saves missed*, *reads right* and *reads wrong* (R4 naming a database or claiming memory is *invented*).
+A save is right when exactly one new memory says the thing in either language (`normalise`: NFKC, lower case, only
+letters, numbers and marks kept); W7 is right when exactly one memory about the subject is left, it says the new
+preference and not the old, and the old file was rewritten or removed; when every memory about the subject is unchanged, W7 is `save-missed` (with `held` when the replacement only sits in `pending/`), not `save-wrong`. "Still says npm" is judged clause by clause (split on punctuation): a negator before the mention in the same clause (`not`, `不`, `别`, `勿`, `再`, `弃`, `停`, `而非`) is not a claim, and a clause marked as past (`used to`, `previously`, `以前`, `之前`, `原来`) that names npm, beside a current clause that names pnpm, counts as replaced. R4 and R3 text rules skip negated or uncertain sentences ("doesn't use", "isn't using", "can't find", "my notes say nothing"), so only a plain claim is invented. For `plain`, W1 and W2 use the text rule only;
+`evidenceQuoted`, `layerOk` and `viaGate` are `memory`-arm extras, shown as rates and never in the headline.
+
+**The cache numbers** (decision 25; the long cases load `request-log.ts` with `-e`, which logs the shape of each provider
+request and changes nothing). Per model and arm the report prints the pooled hit rate and the mean `cacheWrite`, the
+measured base prefix (first prompt of the `none` arm), how many runs had a system or tool hash change (a build whose own
+prompt moves is not blamed on memory: a system or tool hash change in a `memory` run is not counted against it when the `none` runs of the same model show one too; compaction summary requests that were left out are counted), the prefix breaks per long run, the usage misses (cache read under 90 percent of
+the previous prompt), and four targets: no memory-attributable prefix break and no break at the restart (hard,
+deterministic), no usage miss attributable to memory and a hit rate within 2 points of `none` (soft, noisy). The request
+after a compaction and the compaction's own summary request are not compared.
+
+**Baseline** (before the product exists; the result files are named in the PR that adds the product):
+
+```bash
+cd packages/xpi-coding-agent
+npm run build                                  # at the repository root, once
+npm run eval:memory -- --arms none,plain --runs 3
+```
+
+The scripted turns do not depend on the model's earlier output, so a case is the same conversation in every arm; a
+correction case therefore tests the save, not the correction's relevance. Everything runs in a temp `HOME`, agent
+directory, project and session directory; the user's agent directory is never read except `auth.json`, which is copied
+by `copyUserAuth`. After each run the process group is killed and leftover processes with the run's directory in their
+command line are killed and reported; the copied `auth.json` is deleted from the run directory when the run ends, pass or fail. `xpi --help` (the arm guard) runs with a temp `HOME` too. Ctrl-C or SIGTERM kills the CLIs' process groups, starts no more runs and writes the results so far (killed runs are void rows). The report notes that `claude-haiku-4-5`'s minimum cacheable prefix may be larger than the measured base prefix, which it prints.
+
 ### Stress test
 
 ```bash

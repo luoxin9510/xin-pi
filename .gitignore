@@ -34,6 +34,7 @@ tui-debug.log
 compaction-results/
 packages/xpi-coding-agent/test/subagent/evals/results/
 packages/xpi-coding-agent/test/delegation/results/
+packages/xpi-coding-agent/test/memory/results/
 .opencode/
 syntax.jsonl
 out.jsonl

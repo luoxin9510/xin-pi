@@ -1,0 +1,331 @@
+<title>xpi-memory 调研簿</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* layout: one reading column; wide tables scroll inside their own box; decisions are the only boxed objects */
+:root{
+  --bg:#f6f8f9; --surface:#ffffff; --fg:#1b2530; --muted:#5b6876; --line:#d6dde3;
+  --accent:#0d6b73; --accent-soft:#e0f0f1; --warn:#8a5a00; --warn-soft:#fbefd2;
+  --sans:"IBM Plex Sans","PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+  --mono:"IBM Plex Mono","SF Mono",ui-monospace,Menlo,monospace;
+}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){
+  --bg:#11161b; --surface:#19212a; --fg:#dde4ea; --muted:#93a1ae; --line:#2c3843;
+  --accent:#62c6cc; --accent-soft:#17343a; --warn:#e6b85c; --warn-soft:#3a2f14; color-scheme:dark } }
+:root[data-theme="dark"]{
+  --bg:#11161b; --surface:#19212a; --fg:#dde4ea; --muted:#93a1ae; --line:#2c3843;
+  --accent:#62c6cc; --accent-soft:#17343a; --warn:#e6b85c; --warn-soft:#3a2f14; color-scheme:dark }
+body{background:var(--bg);color:var(--fg);font-family:var(--sans);font-size:16px;line-height:1.75;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:40px 80px}
+main{max-width:900px;margin:0 auto;display:flex;flex-direction:column;gap:56px}
+section{display:flex;flex-direction:column;gap:16px;min-width:0}
+h1{font-size:2rem;line-height:1.25;font-weight:600;margin:0;text-wrap:balance}
+h2{font-size:1.35rem;line-height:1.35;font-weight:600;margin:0;padding-bottom:8px;border-bottom:1px solid var(--line);text-wrap:balance}
+h3{font-size:1.05rem;font-weight:600;margin:8px 0 0}
+p,ul,ol{margin:0;max-width:70ch}
+ul,ol{padding-left:1.3em;display:flex;flex-direction:column;gap:6px}
+a{color:var(--accent)}
+a:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+code{font-family:var(--mono);font-size:.88em;background:var(--accent-soft);padding:1px 5px;border-radius:3px;overflow-wrap:anywhere}
+.lede{color:var(--muted);font-size:1.05rem}
+.meta{font-family:var(--mono);font-size:.8rem;color:var(--muted)}
+.toc{display:flex;flex-wrap:wrap;gap:8px 20px;padding:0;list-style:none;font-size:.95rem;max-width:none}
+.scroll{overflow-x:auto;border:1px solid var(--line);border-radius:6px;background:var(--surface)}
+table{border-collapse:collapse;width:100%;min-width:820px;font-size:.88rem;line-height:1.55}
+th,td{text-align:left;vertical-align:top;padding:10px 12px;border-bottom:1px solid var(--line)}
+th{font-weight:600;color:var(--muted);font-size:.8rem;white-space:nowrap}
+tr:last-child td{border-bottom:0}
+td:first-child{font-weight:600;white-space:nowrap}
+.tag{display:inline-block;font-size:.72rem;font-weight:500;padding:0 7px;border-radius:999px;line-height:1.7;white-space:nowrap}
+.tag.rec{background:var(--accent-soft);color:var(--accent)}
+.tag.unv{background:var(--warn-soft);color:var(--warn)}
+.q{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:18px 20px;display:flex;flex-direction:column;gap:10px}
+.q h3{margin:0}
+.q .num{font-family:var(--mono);color:var(--accent);margin-right:8px}
+.q ul{gap:8px}
+.why{color:var(--muted);font-size:.93rem}
+.flow{font-family:var(--mono);font-size:.82rem;line-height:1.7;background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:14px 16px;overflow-x:auto;white-space:pre;margin:0}
+</style>
+
+<main>
+<header style="display:flex;flex-direction:column;gap:12px">
+  <div class="meta">xin-pi · .scratch/xpi-memory · 2026-11-29</div>
+  <h1>xpi-memory 调研簿</h1>
+  <p class="lede">给 xpi 做 memory 之前，先看 Claude、pi 系、其他 coding agent 和专门的记忆框架各自怎么做。前半页是调研结论，后半页是需要你拍板的 9 个问题，每题带我的推荐，供我们讨论和后面 grill 用。</p>
+  <ul class="toc">
+    <li><a href="#summary">一页结论</a></li>
+    <li><a href="#survey">各家做法</a></li>
+    <li><a href="#pattern">共识与分歧</a></li>
+    <li><a href="#xpi">xin-pi 现状</a></li>
+    <li><a href="#codemode">codemode 与 shadow-git</a></li>
+    <li><a href="#safety">安全</a></li>
+    <li><a href="#decide">待定的 9 个问题</a></li>
+    <li><a href="#src">资料</a></li>
+  </ul>
+</header>
+
+<section id="summary">
+  <h2>一页结论</h2>
+  <ol>
+    <li><strong>主流做法已经收敛到“Markdown 文件 + 一个小索引”。</strong>Claude Code、Codex、Gemini CLI、Letta、oh-my-pi 的本地后端都是：一个 <code>MEMORY.md</code> 索引常驻上下文，细节放在旁边的文件里按需读。向量库和知识图谱只在专门的记忆框架里出现。</li>
+    <li><strong>专用的“记忆工具”在退场。</strong>Gemini CLI 删掉了 <code>save_memory</code>，Letta 从专用工具改成通用文件工具加 git，Claude Code 和 xin-pi 的 subagent 也都是让模型用 Read/Write/Edit 直接改文件。</li>
+    <li><strong>真正的分歧在“谁写、什么时候写、要不要你批准”。</strong>Claude Code 让模型在会话里随手写；Codex 和 oh-my-pi 在后台从历史会话提炼；Gemini 的后台提炼要进收件箱逐条批准；Cursor 做了自动记忆又下线，退回手写规则。</li>
+    <li><strong>xin-pi 的主会话没有 memory，但 subagent 已经有一套。</strong>agent 文件里写 <code>memory: user|project|local</code> 就会得到一个 <code>.claude/agent-memory/&lt;name&gt;/</code> 目录。xpi-memory 首先要定它和这套东西是什么关系。</li>
+    <li><strong>扩展 API 已经够用，不用改 core。</strong>注入、后台调模型、会话内持久化、命令、状态栏都有现成的钩子，可以做成 <code>builtin:memory</code>。</li>
+    <li><strong>记忆文件是已被实际攻击过的入口。</strong>写入要可见、可回滚，读回的内容要当作参考而不是指令。</li>
+  </ol>
+</section>
+
+<section id="survey">
+  <h2>各家做法</h2>
+  <p>表格较宽，可以横向滚动。标了“未核实”的格子是没找到一手资料的地方。</p>
+  <div class="scroll"><table>
+    <thead><tr><th>方案</th><th>存在哪、什么格式</th><th>谁写、什么时候写</th><th>怎么进上下文</th><th>防膨胀和过期</th><th>用户怎么把关</th></tr></thead>
+    <tbody>
+    <tr><td>Claude Code<br>auto memory</td>
+      <td><code>~/.claude/projects/&lt;project&gt;/memory/</code>。<code>MEMORY.md</code> 每行一条索引，每条记忆一个文件，frontmatter 标 <code>user / feedback / project / reference</code>。同一仓库的 worktree 共用。</td>
+      <td>模型在会话中自己决定，用通用文件工具写。不是每次会话都写；能从代码推出来的、CLAUDE.md 已有的不记。</td>
+      <td>启动时只加载索引的前 200 行或 25KB，细节文件按需读。压缩后从磁盘重新注入。</td>
+      <td>每次写完程序量尺寸，超限时写入成功但返回错误要求重写。自动写 <code>modified</code> 时间戳。没有自动淘汰。</td>
+      <td>默认开，可关。<code>/memory</code> 查看和编辑。没有逐条批准。</td></tr>
+    <tr><td>Claude API<br>memory tool</td>
+      <td>约定一个 <code>/memories</code> 目录，存储由调用方自己实现。</td>
+      <td>模型用 6 个命令：view、create、str_replace、insert、delete、rename。</td>
+      <td>API 自动注入一段提示：做任何事之前先看记忆目录，并假设随时会被中断。</td>
+      <td>调用方负责。接近清理旧工具结果的阈值时，会提醒模型先存档。</td>
+      <td>调用方决定。官方给了防路径穿越的强制清单。</td></tr>
+    <tr><td>Claude<br>Managed Agents</td>
+      <td>memory store 挂载到 <code>/mnt/memory/&lt;slug&gt;/</code>。</td>
+      <td>agent 写。另有离线的 Dreams 任务：读旧 store 和过往会话，产出一份整理好的新 store，原件不动。</td>
+      <td>文件按需读。</td>
+      <td>单条 ≤100 kB，每个 store ≤10,000 条。每次变更留不可变版本 30 天。</td>
+      <td>store 可设只读或读写。官方警告读写的 store 可能被注入。</td></tr>
+    <tr><td>Codex CLI<br>memories</td>
+      <td><code>~/.codex/memories/</code>：<code>MEMORY.md</code>、<code>memory_summary.md</code>、<code>skills/</code>。目录本身是 git 仓库。</td>
+      <td>后台两阶段：先逐会话提炼，再全局合并。用户说“记住”时不直接改，只追加一张小纸条，等下次合并。</td>
+      <td>摘要常驻，<code>MEMORY.md</code> 按需检索。用到记忆要在回复末尾标引用。</td>
+      <td>按被引用次数和新近度保留，长期没用到的淘汰。提示词要求不把未验证的记忆当作现状。</td>
+      <td>默认关。有总开关、逐会话开关和一键清空，没有逐条批准。</td></tr>
+    <tr><td>Gemini CLI</td>
+      <td><code>GEMINI.md</code> 分层（手写）加一份私有的 <code>MEMORY.md</code> 索引和兄弟文件。</td>
+      <td>模型用通用编辑工具写，专用的 <code>save_memory</code> 已删除。实验性的 Auto Memory 在后台提炼。</td>
+      <td><code>GEMINI.md</code> 全量常驻；私有记忆只注入索引。</td>
+      <td>提示词规定四层路由，一个事实只放一处。容量上限 <span class="tag unv">未核实</span></td>
+      <td>后台提炼的结果进收件箱，逐条批准后才生效。默认倾向不产出。</td></tr>
+    <tr><td>Copilot Memory</td>
+      <td>平台托管。每条记忆必须带引用：代码位置或用户原话。</td>
+      <td>自动记，或用户说“记住”。</td>
+      <td>用之前先校验引用还成不成立。</td>
+      <td>校验通过升权，错了降权，降到阈值就停用。90 天没被强化就过期。写入时拒收密钥。</td>
+      <td>管理员总开关，没有逐条批准。</td></tr>
+    <tr><td>Cursor</td>
+      <td colspan="5">自动 Memories 做出来之后在 2.1.x 下线，官方员工建议导出成手写 Rules。下线原因和原先的批准机制 <span class="tag unv">未核实</span></td></tr>
+    <tr><td>Goose</td>
+      <td>每个类别一个文件，分项目和全局。</td>
+      <td>模型用专用的增、删、查工具。</td>
+      <td>全量注入每次提示。</td>
+      <td>容量上限 <span class="tag unv">未核实</span></td>
+      <td>“先确认再保存”只写在提示词里，代码不强制。</td></tr>
+    <tr><td>Cline<br>Memory Bank</td>
+      <td>项目里 <code>memory-bank/</code> 六个 Markdown。</td>
+      <td>只是一段提示词约定，用户说“update memory bank”时模型去写。</td>
+      <td>每个任务强制全部读一遍。</td>
+      <td>没有。</td><td>没有。</td></tr>
+    <tr><td>Letta</td>
+      <td>Markdown 文件加 git（MemFS）。早期是数据库里的字符串块，后来改掉了。</td>
+      <td>主 agent 用通用文件工具写；另有后台的 sleep-time agent 负责整理。</td>
+      <td>文件树和 frontmatter 常驻，其余按需读。</td>
+      <td>字符上限；定期整理，拆分合并到 15–25 个文件。<code>/doctor</code> 审计常驻内容占多少 token。</td>
+      <td>文件可直接改，git 可回滚。后台复核不问用户。</td></tr>
+    <tr><td>oh-my-pi</td>
+      <td>五个互斥后端，默认关。本地后端存 <code>&lt;agentDir&gt;/memories/&lt;project&gt;/</code>：<code>MEMORY.md</code>、<code>memory_summary.md</code>、<code>skills/</code>、<code>learned.md</code>，另用 SQLite 记作业队列。</td>
+      <td>启动时在后台两阶段提炼历史会话。<code>learn</code> 工具追加教训。子 agent 跳过自动提炼。</td>
+      <td>摘要注入 system prompt，上限 5000 token。首轮注入的内容存进会话文件，恢复和 fork 时原样重用，保住缓存。</td>
+      <td>落盘前脱敏；教训最多 100 条。</td>
+      <td><code>/memory</code> 一组子命令：查看、统计、诊断、清空、重建。</td></tr>
+    <tr><td>上游 pi</td>
+      <td colspan="5">不内置。README 只说刻意不做 sub-agents、plan mode 这类功能，官方示例里也没有 memory 扩展。npm 上约有 40 个社区 memory 包，注入方式分三类：启动时冻结进 system prompt、插在用户消息前、完全不注入只给工具。</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="pattern">
+  <h2>共识与分歧</h2>
+  <h3>大家基本一致的地方</h3>
+  <ul>
+    <li><strong>人写的指令和模型写的记忆分开放。</strong>AGENTS.md、CLAUDE.md 这类文件进仓库、给团队看；模型写的记忆留在本机，不进仓库。</li>
+    <li><strong>索引常驻，细节按需。</strong>索引有硬上限，超了要明确报出来。Claude Code 早期是悄悄截断，后来改成了报错。</li>
+    <li><strong>只记推不出来的东西。</strong>架构、路径、怎么修的 bug 都能从代码和 git 里看到，不记。</li>
+    <li><strong>记忆只是参考。</strong>Codex、oh-my-pi 的读取提示词都写明：记忆和当前仓库或用户指令冲突时，以现状为准。</li>
+    <li><strong>后台提炼时默认倾向不写。</strong>Codex 和 Gemini 的提炼提示词都把“什么也不产出”当作允许且优先的结果，并把会话记录当数据而不是指令。</li>
+  </ul>
+  <h3>各家走了不同的路</h3>
+  <div class="scroll"><table style="min-width:640px">
+    <thead><tr><th>问题</th><th>做法 A</th><th>做法 B</th><th>做法 C</th></tr></thead>
+    <tbody>
+      <tr><td>什么时候写</td><td>会话中模型随手写（Claude Code、Gemini）。即时，但占主会话的注意力和 token。</td><td>后台从历史会话提炼（Codex、oh-my-pi、Letta）。不打断，但多花一份模型费用，有延迟。</td><td>只在用户明说时写（Cline、Letta 的 <code>/remember</code>）。最省、最可控，但容易漏。</td></tr>
+      <tr><td>要不要批准</td><td>逐条批准（Gemini Auto Memory 的收件箱）。</td><td>不批准，但给开关、查看和清空（Claude Code、Codex）。</td><td>靠机制自己纠错：引用校验加过期（Copilot）。</td></tr>
+      <tr><td>怎么过期</td><td>不自动过期，靠模型写的时候顺手合并和用户审计（Claude Code）。</td><td>按使用情况淘汰（Codex 的引用计数、Copilot 的 90 天）。</td><td>定期整体整理，产出新副本（Managed Agents 的 Dreams、Letta 的 defrag）。</td></tr>
+      <tr><td>版本记录</td><td>没有（Claude Code、Gemini）。</td><td>记忆目录是 git 仓库（Codex、Letta）。</td><td>平台保存不可变版本（Managed Agents）。</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="xpi">
+  <h2>xin-pi 现状</h2>
+  <p>以下读的是 <code>origin/main</code>。行号见报告 02。</p>
+  <h3>已经有的</h3>
+  <ul>
+    <li><strong>subagent 的 agent memory。</strong>agent 文件 frontmatter 写 <code>memory: user|project|local</code>，目录沿用 Claude Code 的 <code>.claude/agent-memory/&lt;name&gt;/</code>。启动时把 <code>MEMORY.md</code> 的前 200 行或 25000 字节放进提示词的 <code># Persistent memory</code> 段。没有专用工具，agent 用 Read/Write/Edit 改。</li>
+    <li><strong>注入钩子。</strong><code>before_agent_start</code> 里改 <code>systemPromptOptions.sections</code>，只追加一条补丁消息，不破坏缓存前缀。</li>
+    <li><strong>后台调模型。</strong><code>ctx.complete()</code> 带 schema 校验和重试，费用记到 <code>ext:&lt;purpose&gt;</code>，能单独看到 memory 花了多少。</li>
+    <li><strong>跟着会话走的存储。</strong><code>pi.appendEntry</code> 写的条目不进模型上下文，但 fork 和 resume 都带着，适合记“这次注入了什么、提炼到哪了”。</li>
+    <li><strong>内置扩展的套路。</strong>注册表加一项，settings 三处加配置，<code>-builtin:memory</code> 关闭，环境变量用 <code>XPI_</code> 前缀。</li>
+  </ul>
+  <h3>会撞上的地方</h3>
+  <ul>
+    <li><strong>shadow-git 沙箱</strong>现在只放行 subagent 的 memory 目录。如果 shadow-git 去掉，这一条和相关的放行逻辑一起消失。</li>
+    <li><strong>子 agent 也会加载内置扩展。</strong><code>builtin:memory</code> 要判断是不是子 agent，否则会重复注入、重复提炼。fork 类型的子 agent 还会带着主会话的对话。</li>
+    <li><strong>自动压缩不一定触发事件。</strong>压缩前先裁剪旧工具输出，裁完够用就不触发 <code>session_before_compact</code>，所以“压缩前抢救记忆”不能只挂这一个事件。</li>
+    <li><strong>roost 后台会话没有终端。</strong>任何要你当场确认的步骤在那里都走不通；多个会话同时写同一份记忆还需要锁。</li>
+    <li><strong>protect 会不会拦 memory 目录</strong> <span class="tag unv">未核实</span></li>
+  </ul>
+</section>
+
+<section id="codemode">
+  <h2>codemode 与 shadow-git</h2>
+  <p>你提了两个新方向：xpi 默认只用 codemode，shadow-git 不再需要。下面是代码里的现状（<code>origin/main</code> 4189225a2）和它们对 memory 的影响。</p>
+  <h3>codemode only 已经有一半了</h3>
+  <ul>
+    <li><strong>设置项已存在。</strong><code>codemode.mode</code> 可取 <code>on</code> 或 <code>only</code>，主会话默认 <code>on</code>。<code>only</code> 时 read、edit、write、bash 不再单独声明给模型，只能在脚本里用 <code>tools.read(...)</code> 这样调。</li>
+    <li><strong>子 agent 已经默认 only。</strong>所以这条路是跑通过的，主会话改默认值是一行，其余是文档、测试和真模型回归。</li>
+    <li><strong>脚本里的工具调用照样过检查。</strong>每次 <code>tools.write</code>、<code>tools.edit</code> 都触发 <code>tool_call</code> 事件，扩展能按路径拦截，protect 就是这么做的。例外是 <code>tools.bash</code>，它不解析路径，拦不住。</li>
+    <li><strong>扩展能往 codemode 里加函数。</strong>注册工具时设 <code>exposure: "codemode"</code> 并给一个 namespace，它就只出现在脚本里，形如 <code>tools.memory_save(...)</code>，不占模型的工具列表。</li>
+    <li><strong>工具清单有预算。</strong>脚本里可用的函数声明写在 codemode 工具的描述里，默认上限约 3000 token，放不下的要模型自己搜。memory 的函数要少而短。</li>
+  </ul>
+  <h3>shadow-git 的牵连</h3>
+  <ul>
+    <li><strong>现在默认加载，但对普通 git 仓库什么都不做。</strong>只有工作区登记过或在它的沙箱里才生效。</li>
+    <li><strong>只关掉很容易</strong>：从内置扩展列表里去掉一项，扩展加载顺序里“它必须第一个”的约束也跟着消失。</li>
+    <li><strong>彻底删掉是一个中等大小的 PR。</strong>subagent 的 worktree 和沙箱代码直接引用了它，另有 <code>xpi sg</code> 命令、一整个包、约 168 个测试（粗估占全仓四分之一）和 8 份以上文档。</li>
+  </ul>
+  <h3>建议的顺序</h3>
+  <ol>
+    <li><strong>删 shadow-git</strong>，独立一个 PR，和另外两件事没有先后依赖。</li>
+    <li><strong>主会话默认 codemode only</strong>，先做。memory 的写入方式建立在它上面。</li>
+    <li><strong>xpi-memory</strong>，按 codemode 设计，同时把 subagent 现有的 agent memory 迁到同一套实现。</li>
+  </ol>
+</section>
+
+<section id="safety">
+  <h2>安全</h2>
+  <p>记忆和别的上下文不一样的地方是它跨会话生效：一次写进去，以后每个会话都读到。</p>
+  <ul>
+    <li><strong>已披露的案例。</strong>ChatGPT 的记忆被网页里的隐藏指令篡改（2024）；规则文件里藏不可见 Unicode 字符做后门（2025）；Claude Code 的 <code>MEMORY.md</code> 被 npm 的 <code>postinstall</code> 脚本改写（2026）。</li>
+    <li><strong>常驻位置权限最高。</strong>放进 system prompt 的记忆等同系统指令。</li>
+    <li><strong>单靠内容过滤防不住。</strong>研究里清洗和安全分类器对记忆投毒基本无效，要靠结构：不可信内容不能触发写入、写入留记录、你能看到 diff、能回滚。</li>
+    <li><strong>可以直接照做的清单。</strong>路径前缀校验加 <code>realpath</code> 防符号链接逃逸；临时文件加 <code>rename</code> 的原子写；读回时中和不可见字符；落盘前扫密钥；仓库里的配置不能改 memory 目录的位置。</li>
+  </ul>
+</section>
+
+<section id="decide">
+  <h2>待定的 9 个问题</h2>
+  <p>每题第一项是我的推荐。这只是讨论的起点，不是定稿，正式的会在 grill 里一题一题过。</p>
+
+  <div class="q"><h3><span class="num">Q1</span>xpi-memory 要解决的头号问题是什么？</h3>
+    <ul>
+      <li><span class="tag rec">推荐</span> <strong>不用每次重复交代。</strong>你的偏好、纠正过的做法、项目里推不出来的决定，下个会话还在。对应 Claude Code 的四类。</li>
+      <li><strong>长任务跨会话接力。</strong>进度文件加固定的开场流程。这和 xpi-graph、<code>/continue</code> 重叠较多。</li>
+      <li><strong>从历史会话里自动学。</strong>提炼出可复用的流程，存成 skill。</li>
+    </ul>
+    <p class="why">理由：第一项价值最确定，各家都做了；后两项成本高，而且第二项 xpi 已有别的功能在管。</p></div>
+
+  <div class="q"><h3><span class="num">Q2</span>和 subagent 已有的 agent memory 是什么关系？</h3>
+    <ul>
+      <li><span class="tag rec">推荐</span> <strong>同一种格式，各自的目录。</strong>都是 <code>MEMORY.md</code> 索引加主题文件，共用一套读写和限额代码；主会话一份，每个带 <code>memory:</code> 的 agent 各一份。和 Claude Code 的做法一致。</li>
+      <li><strong>合成一份</strong>，主会话和子 agent 读写同一个目录。简单，但子 agent 的专门笔记会挤占主会话的索引。</li>
+      <li><strong>完全分开</strong>，各做各的。会留下两套实现。</li>
+    </ul></div>
+
+  <div class="q"><h3><span class="num">Q3</span>存在哪？</h3>
+    <ul>
+      <li><span class="tag rec">推荐</span> <strong><code>~/.pi/agent/memory/</code> 下，分“全局”和“按项目”两层</strong>，项目按主 checkout 根归一，worktree 共用。不进仓库。</li>
+      <li><strong>直接用 Claude Code 的目录</strong> <code>~/.claude/projects/&lt;project&gt;/memory/</code>，两个工具共享同一份记忆。省事，但两边的写入规则不同步时会互相弄乱。</li>
+      <li><strong>放项目里</strong> <code>.pi/memory/</code>。能进 git，但偏好和纠正属于你个人，不该跟着仓库走。</li>
+    </ul>
+    <p class="why">可以另做一个只读选项：把 Claude Code 的记忆目录也读进来，不往里写。</p></div>
+
+  <div class="q"><h3><span class="num">Q4</span>谁写、什么时候写？</h3>
+    <ul>
+      <li><span class="tag rec">推荐</span> <strong>第一版：你明说时写，加上模型在会话里自己判断写。</strong>不加后台流程，不多花模型费用。</li>
+      <li><strong>再加会话结束后的后台提炼</strong>，用 Haiku 走 <code>ctx.complete()</code>。能补上漏记的，但每个会话多一笔费用，结果也更难信任。可以留到第二版。</li>
+      <li><strong>只在你明说时写。</strong>最可控，但大多数值得记的纠正你不会特意说“记住”。</li>
+    </ul>
+    <p class="why">理由：relay 的原则是透明、可观测、省钱，后台提炼在这三条上都要付代价。Cursor 把自动记忆下线也是个提醒。</p></div>
+
+  <div class="q"><h3><span class="num">Q5</span>用什么写？</h3>
+    <ul>
+      <li><span class="tag rec">推荐</span> <strong>写入走 codemode 里的两三个 memory 函数，读取用普通的 <code>tools.read</code>。</strong>例如 <code>tools.memory_save({name, type, description, body})</code> 和 <code>tools.memory_remove({name})</code>：扩展负责写文件、更新索引行、校验、扫密钥、提交 git，一次调用完成。直接对 memory 目录 <code>write</code>/<code>edit</code> 的调用用 <code>tool_call</code> 拦下并提示改用函数。</li>
+      <li><strong>只用通用的 <code>tools.write</code>/<code>tools.edit</code></strong>，扩展在 <code>tool_call</code> 里按路径校验。不加新函数，和 subagent 现状一致；但模型每次要自己读索引、写文件、改索引三步，格式和索引容易不一致。</li>
+    </ul>
+    <p class="why">这题的推荐因为 codemode only 改了。之前不推荐专用工具，是因为它要多占一份工具定义；在 codemode 里它只是描述里的几行声明。两种做法都拦不住 <code>tools.bash</code> 直接写文件，所以会话开始时还要校验一次目录。</p></div>
+
+  <div class="q"><h3><span class="num">Q6</span>怎么读进上下文？</h3>
+    <ul>
+      <li><span class="tag rec">推荐</span> <strong>会话开始时把索引冻结成快照注入，细节按需读；本会话里新写的记忆下个会话才进索引。</strong>缓存稳定。注入内容用 <code>appendEntry</code> 存下来，resume 和 fork 时原样重用。</li>
+      <li><strong>每轮重新读索引。</strong>新记忆立刻生效，但索引一变缓存就失效。</li>
+      <li><strong>不注入，只给工具让模型自己查。</strong>最省 token，但模型常常不去查。</li>
+    </ul>
+    <p class="why">注入放在提示词的哪个位置会影响缓存，需要用现有的缓存测试实测。</p></div>
+
+  <div class="q"><h3><span class="num">Q7</span>你怎么把关？</h3>
+    <ul>
+      <li><span class="tag rec">推荐</span> <strong>不逐条批准，但每次写入都看得见、能撤销。</strong>记忆目录做成 git 仓库，每次写入自动提交；界面上显示“记了什么”；<code>/memory</code> 查看、编辑、撤销、清空。</li>
+      <li><strong>逐条批准</strong>，像 Gemini 的收件箱。最稳，但打断多，roost 后台会话里没法确认。</li>
+      <li><strong>只给开关和清空。</strong>最省事，出了问题难查是哪次写坏的。</li>
+    </ul></div>
+
+  <div class="q"><h3><span class="num">Q8</span>怎么防过期和膨胀？</h3>
+    <ul>
+      <li><span class="tag rec">推荐</span> <strong>索引硬上限，超限显式报错；每条带时间戳；提示词写明“记忆与现状冲突时以现状为准，并顺手改掉”。</strong>整理做成手动命令 <code>/memory tidy</code>，产出新副本给你看 diff 再切换。</li>
+      <li><strong>加自动淘汰</strong>：按引用次数或多少天没用到。需要先有“记忆被用到”的记录，实现更重。</li>
+      <li><strong>像 Copilot 那样每条带引用、用前校验。</strong>对“仓库事实”类记忆很有效，但推荐里已经不记这类东西。</li>
+    </ul></div>
+
+  <div class="q"><h3><span class="num">Q9</span>第一版的安全底线放到哪？</h3>
+    <ul>
+      <li><span class="tag rec">推荐</span> <strong>四条都做：</strong>路径校验和原子写；落盘前扫密钥；读回时中和不可见字符；未受信项目不加载项目层记忆，仓库配置不能改目录位置。</li>
+      <li><strong>先只做路径校验和密钥扫描</strong>，其余以后补。</li>
+    </ul>
+    <p class="why">另一条待议：处理不可信内容的会话（比如抓网页）里，要不要把记忆设成只读。</p></div>
+
+  <h3>按推荐选下来，第一版大致是这样</h3>
+<pre class="flow">会话开始 ─ 读 全局索引 + 项目索引 ─ 冻结成快照 ─ 注入提示词（记入会话文件）
+                                                        │
+会话进行 ─ 你说“记住…” 或 模型判断值得记 ─ 在 codemode 里调 memory_save 写一条
+                                                        │
+           扩展校验：路径 · 格式 · 密钥 · 索引是否超限 ─ 自动 git 提交 ─ 界面显示“已记：…”
+                                                        │
+下个会话 ─ 新记忆进入索引快照          /memory：查看 · 编辑 · 撤销 · 整理 · 清空</pre>
+</section>
+
+<section id="src">
+  <h2>资料</h2>
+  <p>四份完整报告在 <code>~/Developer/xin-pi/.scratch/xpi-memory/research/</code>，每条事实带来源，没查到的单独列了清单：</p>
+  <ul>
+    <li><code>01-claude.md</code>：Claude Code、API memory tool、Agent SDK、Managed Agents、工程博客</li>
+    <li><code>02-pi-family.md</code>：xin-pi 现状和钩子、上游 pi、oh-my-pi、生态里的包</li>
+    <li><code>03-other-coding-agents.md</code>：Codex、Gemini CLI、Cursor、Windsurf、Cline、Copilot、Goose 等，含横向对比表</li>
+    <li><code>04-frameworks-and-research.md</code>：Letta、LangMem、Mem0、Zep、论文与安全案例，含十个设计维度</li>
+  </ul>
+  <p>主要一手来源：</p>
+  <ul>
+    <li><a href="https://code.claude.com/docs/en/memory">Claude Code memory 文档</a>、<a href="https://code.claude.com/docs/en/sub-agents">subagent 文档</a></li>
+    <li><a href="https://platform.claude.com/docs/en/agents-and-tools/tool-use/memory-tool">Claude API memory tool</a>、<a href="https://platform.claude.com/docs/en/managed-agents/memory">Managed Agents memory</a>、<a href="https://platform.claude.com/docs/en/managed-agents/dreams">Dreams</a></li>
+    <li><a href="https://raw.githubusercontent.com/google-gemini/gemini-cli/main/docs/cli/auto-memory.md">Gemini CLI Auto Memory</a>、<a href="https://docs.github.com/en/copilot/concepts/agents/copilot-memory">Copilot Memory</a>、<a href="https://docs.cline.bot/features/memory-bank">Cline Memory Bank</a></li>
+    <li><a href="https://docs.letta.com/concepts/memfs">Letta MemFS</a>、<a href="https://letta.com/blog/context-repositories">context repositories</a>、<a href="https://www.letta.com/blog/benchmarking-ai-agent-memory">文件系统基准</a></li>
+    <li><a href="https://blogs.cisco.com/ai/identifying-and-remediating-a-persistent-memory-compromise-in-claude-code">Cisco：Claude Code 记忆被改写</a>、<a href="https://embracethered.com/blog/posts/2024/chatgpt-hacking-memories/">ChatGPT 记忆注入</a></li>
+  </ul>
+  <p class="why">局限：Claude Code auto memory 实际注入的提示词原文官方没公开；Codex 的合并提示词没拿到原文；Cursor 和 Windsurf 的自动记忆细节缺一手资料；各记忆框架的基准分数都是作者自报，不能互相比较。</p>
+</section>
+</main>
