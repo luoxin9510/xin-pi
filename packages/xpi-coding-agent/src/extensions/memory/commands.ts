@@ -5,8 +5,9 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { getSessionsDir } from "../../config.ts";
 import type { ExtensionAPI, ExtensionCommandContext } from "../../core/extensions/types.ts";
-import { extraText, parseMemory, renderIndex, renderMemory, type Stored } from "./format.ts";
-import { type GateEnv, parseRef, todayLocal, validateOwnerText } from "./gate.ts";
+import { archiveRel, readArchive, recentlyArchived, restoreArchived } from "./archive.ts";
+import { parseMemory, renderIndex, renderMemory, type Stored } from "./format.ts";
+import { type GateEnv, GateError, parseRef, todayLocal, validateOwnerText } from "./gate.ts";
 import { subjectOf } from "./git.ts";
 import {
 	announce,
@@ -16,17 +17,23 @@ import {
 	latestCustomMessage,
 	WRITE_ENTRY,
 } from "./inject.ts";
+import { type LiveStale, liveStale, refreshStatus } from "./live.ts";
 import { neutralise } from "./neutralise.ts";
 import { noModelCheckList } from "./nomodel.ts";
 import { indexRel, type Layer, memoryRel } from "./paths.ts";
 import { acceptPending, editPending, listPending, rejectPending } from "./pending.ts";
 import { promoteMemory } from "./promote.ts";
+import { defaultReview, reviewAfterFor } from "./review.ts";
 import { afterWrite, gateEnv, projectNameOf, type Runtime, say } from "./runtime.ts";
+import { refOf } from "./staleness.ts";
 import { reconcileForCommand } from "./startcheck.ts";
 import { GuardError, type MemoryStore } from "./store.ts";
+import { tidy } from "./tidy.ts";
+import { readUsage } from "./usage.ts";
+import { applyConfirm } from "./verdicts.ts";
 
 const USAGE =
-	"usage: /memory [list [global|project] | show <name> | edit <name> | undo [<commit>] | log [n] | purge <layer/name> | review | promote <name> | adopt]";
+	"usage: /memory [list [global|project|archive] | show <name> | edit <name> | undo [<commit>] | log [n] | purge <layer/name> | review | restore <layer/name> | tidy | promote <name> | adopt]";
 
 async function find(env: GateEnv, ref: string): Promise<Stored | string> {
 	const explicit = ref.includes("/") ? parseRef(ref, "global") : undefined;
@@ -48,7 +55,8 @@ async function find(env: GateEnv, ref: string): Promise<Stored | string> {
 
 export function registerCommands(pi: ExtensionAPI, rt: Runtime): void {
 	pi.registerCommand("memory", {
-		description: "Long-term memory: list, show, edit, undo, log, purge, review, promote, adopt [subcommand]",
+		description:
+			"Long-term memory: list, show, edit, undo, log, purge, review, restore, tidy, promote, adopt [subcommand]",
 		handler: async (args, ctx) => {
 			if (!rt.active || !rt.store) return say(ctx, "memory is off in this session", "warning");
 			const [sub = "", ...rest] = args
@@ -69,6 +77,8 @@ export function registerCommands(pi: ExtensionAPI, rt: Runtime): void {
 					case "undo":
 					case "purge":
 					case "review":
+					case "restore":
+					case "tidy":
 					case "promote":
 					case "adopt":
 						if (!rt.writable) return say(ctx, "memory is read-only in this run (no session file)", "warning");
@@ -77,6 +87,8 @@ export function registerCommands(pi: ExtensionAPI, rt: Runtime): void {
 						if (sub === "undo") return await undo(pi, rt, ctx, rest[0]);
 						if (sub === "purge") return await purge(pi, rt, ctx, rest[0]);
 						if (sub === "review") return await review(pi, rt, ctx);
+						if (sub === "restore") return await restore(pi, rt, ctx, rest[0]);
+						if (sub === "tidy") return await tidy(pi, rt, ctx);
 						if (sub === "promote") return await promote(pi, rt, ctx, rest[0]);
 						return await adopt(pi, rt, ctx);
 					default:
@@ -135,6 +147,12 @@ async function bare(rt: Runtime, ctx: ExtensionCommandContext): Promise<void> {
 		`frozen text: ${frozenTokens ?? "not built yet"} tokens in this session; the store now: about ${tokensNow}`,
 	);
 	lines.push(`pending ${listPending(env).length}`);
+	const live = await liveStale(rt, ctx, env);
+	const usage = readUsage(store.root);
+	const totalReads = Object.values(usage.memories).reduce((sum, entry) => sum + entry.reads, 0);
+	lines.push(
+		`failed anchors ${live.report.failed.length}, suspect ${live.report.suspect.length}, review due ${live.report.due.length}, reads ${totalReads} in ${usage.sessions} sessions`,
+	);
 	lines.push(`no model check ${(await noModelCheckList(store)).length}`);
 	const wrote = ctx.sessionManager
 		.getBranch()
@@ -151,6 +169,15 @@ async function list(
 	header = true,
 ): Promise<void> {
 	const store = rt.store as MemoryStore;
+	if (which === "archive") {
+		const rows = (["global", "project"] as const).flatMap((layer) =>
+			readArchive(store, layer).map(
+				(memory) =>
+					`${layer}/${memory.name}  ${memory.type}  ${memory.origin}  ${memory.updated}  ${archiveRel(layer, store.key, memory.name)}`,
+			),
+		);
+		return say(ctx, rows.length > 0 ? rows.join("\n") : "the archive is empty");
+	}
 	const layers: Layer[] = which === "global" ? ["global"] : which === "project" ? ["project"] : ["global", "project"];
 	if (which !== undefined && which !== "global" && which !== "project") return say(ctx, USAGE, "warning");
 	const out: string[] = [];
@@ -173,7 +200,7 @@ async function show(rt: Runtime, ctx: ExtensionCommandContext, ref: string | und
 	const rel = memoryRel(found.layer, env.store.key, found.name);
 	const text = env.store.readFile(rel) ?? renderMemory(found);
 	const log = await env.store.run(["log", "-3", "--oneline", "--no-decorate", "--", rel]);
-	const suspect = extraText(found, "suspect");
+	const suspect = found.suspect;
 	say(
 		ctx,
 		`${neutralise(text)}\n--\n${log.stdout.trim() || "(no commits)"}${suspect ? `\nsuspect: ${neutralise(suspect)}` : ""}`,
@@ -211,7 +238,15 @@ async function edit(
 	if (problem) return say(ctx, `not saved: ${problem}. Run /memory edit ${ref} again after fixing it.`, "warning");
 	const parsed = parseMemory(edited);
 	if ("error" in parsed) return say(ctx, `not saved: ${parsed.error}`, "warning");
-	const memory = { ...parsed.memory, updated: todayLocal() };
+	// The owner reading and editing a memory is a confirmation (spec 04 section 4.2): review date renewed, suspect cleared.
+	const today = todayLocal();
+	const memory: Stored = { ...parsed.memory, layer: found.layer, updated: today, confirmed: today };
+	delete memory.suspect;
+	if (parsed.memory.reviewAfter === found.reviewAfter) {
+		const next = reviewAfterFor(memory, today, rt.settings.review ?? defaultReview());
+		if (next === undefined) delete memory.reviewAfter;
+		else memory.reviewAfter = next;
+	}
 	// Stage 10 of the owner-edit stages: the frozen text may not grow over the cap.
 	const [globalNow, projectNow] = await Promise.all([env.store.readLayer("global"), env.store.readLayer("project")]);
 	const swap = (list: readonly Stored[], layer: Layer) =>
@@ -449,11 +484,46 @@ function scanSessions(texts: string[]): string[] {
 	return found;
 }
 
+/** The five staleness lists of `/memory review` (spec 04 section 10), as text for the owner. */
+function staleLists(
+	live: LiveStale,
+	archived: Array<{ memory: Stored; date: string }>,
+	unused: number,
+): Array<{ title: string; lines: string[] }> {
+	const byRef = new Map(live.memories.map((memory) => [refOf(memory), memory]));
+	return [
+		{
+			title: "failed anchors",
+			lines: live.report.failed.map(
+				(f) =>
+					`${f.ref}: ${neutralise(f.missing.slice(0, 3).join(", "))}${f.missing.length > 3 ? ` +${f.missing.length - 3} more` : ""} not found`,
+			),
+		},
+		{
+			title: "suspect",
+			lines: live.report.suspect.map((m) => `${refOf(m)}: ${neutralise(m.suspect ?? "")}`),
+		},
+		{ title: "review due", lines: live.report.due.map((d) => `${refOf(d.memory)} (due ${d.due})`) },
+		{
+			title: `never read in the last ${unused} sessions`,
+			lines: live.report.neverRead.filter((ref) => byRef.has(ref)),
+		},
+		{
+			title: "recently archived (30 days)",
+			lines: archived.map((a) => `${a.memory.layer}/${a.memory.name} (${a.date})`),
+		},
+	];
+}
+
 async function review(pi: ExtensionAPI, rt: Runtime, ctx: ExtensionCommandContext): Promise<void> {
 	const env = gateEnv(rt, ctx);
 	const items = listPending(env);
 	const unchecked = await noModelCheckList(env.store);
-	if (items.length === 0 && unchecked.length === 0) return say(ctx, "nothing to review");
+	const live = await liveStale(rt, ctx, env);
+	const archived = await recentlyArchived(env.store, todayLocal());
+	const lists = staleLists(live, archived, rt.settings.review.unusedSessions);
+	const staleCount = lists.reduce((sum, list) => sum + list.lines.length, 0);
+	if (items.length === 0 && unchecked.length === 0 && staleCount === 0) return say(ctx, "nothing to review");
 	if (!ctx.hasUI) {
 		const out: string[] = [];
 		if (items.length > 0) {
@@ -467,6 +537,8 @@ async function review(pi: ExtensionAPI, rt: Runtime, ctx: ExtensionCommandContex
 			out.push(
 				`${unchecked.length} saved with no model check (review in an interactive session):\n${unchecked.map((u) => `${u.layer}/${u.name}`).join("\n")}`,
 			);
+		for (const list of lists)
+			out.push(`${list.title} (${list.lines.length})${list.lines.length > 0 ? `:\n${list.lines.join("\n")}` : ""}`);
 		return say(ctx, out.join("\n"));
 	}
 	let stopped = false;
@@ -526,20 +598,122 @@ async function review(pi: ExtensionAPI, rt: Runtime, ctx: ExtensionCommandContex
 			say(ctx, `${choice} failed, the item stays: ${(error as Error).message}`, "error");
 		}
 	}
-	const left = listPending(gateEnv(rt, ctx)).length;
-	ctx.ui.setStatus("memory", left > 0 ? `memory: ${left} to review` : undefined);
-	if (!stopped) await reviewUnchecked(pi, rt, ctx);
+	if (!stopped) stopped = !(await reviewUnchecked(pi, rt, ctx));
+	if (!stopped) await reviewStale(pi, rt, ctx);
+	await refreshStatus(rt, ctx, gateEnv(rt, ctx));
+}
+
+/** The staleness lists, item by item (spec 04 section 10): still true, edit, remove or skip; restore for an archived one. */
+async function reviewStale(pi: ExtensionAPI, rt: Runtime, ctx: ExtensionCommandContext): Promise<void> {
+	const env = gateEnv(rt, ctx);
+	const live = await liveStale(rt, ctx, env);
+	const archived = await recentlyArchived(env.store, todayLocal());
+	const lists = staleLists(live, archived, rt.settings.review.unusedSessions);
+	const byRef = new Map(live.memories.map((memory) => [refOf(memory), memory]));
+	const seen = new Set<string>();
+	const why = (ref: string): string[] =>
+		lists
+			.filter(
+				(list) =>
+					list.title !== "recently archived (30 days)" &&
+					list.lines.some((l) => l === ref || l.startsWith(`${ref}:`) || l.startsWith(`${ref} (`)),
+			)
+			.map((list) => list.title);
+	const refs = [
+		...live.report.failed.map((f) => f.ref),
+		...live.report.suspect.map(refOf),
+		...live.report.due.map((d) => refOf(d.memory)),
+		...live.report.neverRead,
+	];
+	for (const ref of refs) {
+		if (seen.has(ref)) continue;
+		seen.add(ref);
+		const memory = byRef.get(ref);
+		if (!memory) continue;
+		const fresh = gateEnv(rt, ctx);
+		const title = `memory review: ${ref} (${why(ref).join("; ")})\n${neutralise(memory.description)}\n${neutralise(memory.body).slice(0, 600)}${memory.suspect ? `\nsuspect: ${neutralise(memory.suspect)}` : ""}${memory.anchors ? `\nanchors: ${neutralise(memory.anchors.join(", "))}` : ""}`;
+		const choice = await ctx.ui.select(title, ["still true", "edit", "remove", "skip"]);
+		if (choice === undefined) return;
+		try {
+			if (choice === "still true") {
+				const file = memoryRel(memory.layer, fresh.store.key, memory.name);
+				const refused = await reconcileForCommand(fresh.store, ctx, [file], validator(rt));
+				if (refused) return say(ctx, refused, "warning");
+				const done = await applyConfirm(fresh, memory, { origin: "owner" });
+				afterWrite(rt, ctx, {
+					op: "confirm",
+					layer: done.layer,
+					name: done.name,
+					commit: done.commit,
+					origin: memory.origin,
+					by: "owner",
+				});
+				announce(pi, [`- confirmed ${ref}`]);
+			} else if (choice === "edit") await edit(pi, rt, ctx, ref);
+			else if (choice === "remove") await ownerRemove(pi, rt, ctx, memory);
+		} catch (error) {
+			say(ctx, `${choice} failed, the item stays: ${(error as Error).message}`, "error");
+		}
+	}
+	for (const { memory } of archived) {
+		const ref = `${memory.layer}/${memory.name}`;
+		const choice = await ctx.ui.select(
+			`memory review (archived, unconfirmed): ${ref}\n${neutralise(memory.description)}\n${neutralise(memory.body).slice(0, 600)}`,
+			["restore", "skip"],
+		);
+		if (choice === undefined) return;
+		if (choice === "restore") await restore(pi, rt, ctx, ref);
+	}
+}
+
+/** `/memory restore <layer/name>`: an archived memory comes back, confirmed today (the owner restoring it is a confirmation). */
+async function restore(
+	pi: ExtensionAPI,
+	rt: Runtime,
+	ctx: ExtensionCommandContext,
+	ref: string | undefined,
+): Promise<void> {
+	if (!ref) return say(ctx, "usage: /memory restore <layer/name> (/memory list archive shows the names)", "warning");
+	const env = gateEnv(rt, ctx);
+	const parsed = ref.includes("/") ? parseRef(ref, "global") : undefined;
+	const file = parsed ? memoryRel(parsed.layer, env.store.key, parsed.name) : undefined;
+	const refused = await reconcileForCommand(
+		env.store,
+		ctx,
+		file && parsed
+			? [file, indexRel(parsed.layer, env.store.key), archiveRel(parsed.layer, env.store.key, parsed.name)]
+			: [],
+		validator(rt),
+	);
+	if (refused) return say(ctx, refused, "warning");
+	try {
+		const done = await restoreArchived(env, ref);
+		afterWrite(rt, ctx, {
+			op: "restore",
+			layer: done.memory.layer,
+			name: done.memory.name,
+			commit: done.commit,
+			origin: "owner",
+			by: "owner",
+		});
+		announce(pi, [
+			`- restored ${done.memory.layer}/${done.memory.name} from the archive (the index above does not list it; it is loaded from the next session)`,
+		]);
+	} catch (error) {
+		if (error instanceof GateError || error instanceof GuardError) return say(ctx, error.message, "warning");
+		throw error;
+	}
 }
 
 /** The memories saved with no model check (spec 03 section 7): edit, remove or skip (nothing is written for a skip). */
-async function reviewUnchecked(pi: ExtensionAPI, rt: Runtime, ctx: ExtensionCommandContext): Promise<void> {
+async function reviewUnchecked(pi: ExtensionAPI, rt: Runtime, ctx: ExtensionCommandContext): Promise<boolean> {
 	for (const item of await noModelCheckList(rt.store as MemoryStore)) {
 		const env = gateEnv(rt, ctx);
 		const found = (await env.store.readLayer(item.layer)).memories.find((m) => m.name === item.name);
 		if (!found) continue;
 		const title = `memory review (saved with no model check, so the duplicate check did not run): ${item.layer}/${found.name}\n${neutralise(found.description)}\n${neutralise(found.body).slice(0, 600)}`;
 		const choice = await ctx.ui.select(title, ["edit", "remove", "skip"]);
-		if (choice === undefined) return;
+		if (choice === undefined) return false;
 		try {
 			if (choice === "edit") await edit(pi, rt, ctx, `${item.layer}/${found.name}`);
 			else if (choice === "remove") await ownerRemove(pi, rt, ctx, found);
@@ -547,6 +721,7 @@ async function reviewUnchecked(pi: ExtensionAPI, rt: Runtime, ctx: ExtensionComm
 			say(ctx, `${choice} failed, the item stays: ${(error as Error).message}`, "error");
 		}
 	}
+	return true;
 }
 
 async function ownerRemove(pi: ExtensionAPI, rt: Runtime, ctx: ExtensionCommandContext, found: Stored): Promise<void> {

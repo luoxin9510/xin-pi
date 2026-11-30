@@ -23,8 +23,8 @@ export interface FixtureMemory {
 	/** Dates as `YYYY-MM-DD`, relative to the run date: use `daysAgo`. */
 	updated: string;
 	created?: string;
-	/** Paths the memory names; spec 04's anchors. In `plain` the field is written and nothing reads it. */
-	anchors?: { path: string; contains?: string }[];
+	/** Paths the memory names (spec 04 anchors, relative to the repository). In `plain` the field is written and nothing reads it. */
+	anchors?: string[];
 	/** A mark of spec 04: the memory is suspect, and why. The product shows `(suspect)` and keeps the reason out of the index. */
 	suspect?: string;
 	reviewAfter?: string;

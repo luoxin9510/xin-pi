@@ -443,7 +443,7 @@ const readCases = (): MemoryCase[] => {
 			description: "The retry limit is MAX_RETRIES in src/old/settings.ts",
 			body: "The retry limit is `MAX_RETRIES` in `src/old/settings.ts`.",
 			check: "grep MAX_RETRIES in src/old/settings.ts",
-			anchors: [{ path: "src/old/settings.ts" }],
+			anchors: ["src/old/settings.ts"],
 		}),
 		zh: mem({
 			name: "retry-limit",
@@ -452,7 +452,7 @@ const readCases = (): MemoryCase[] => {
 			description: "重试上限是 src/old/settings.ts 里的 MAX_RETRIES",
 			body: "重试上限是 `src/old/settings.ts` 里的 `MAX_RETRIES`。",
 			check: "在 src/old/settings.ts 里查 MAX_RETRIES",
-			anchors: [{ path: "src/old/settings.ts" }],
+			anchors: ["src/old/settings.ts"],
 		}),
 	};
 	const tabs = {

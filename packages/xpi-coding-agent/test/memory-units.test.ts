@@ -29,8 +29,8 @@ const sample: Memory = {
 	created: "2026-11-30",
 	updated: "2026-11-30",
 	extra: [
-		["anchors", '[{"path":"a.ts"}]'],
-		["review_after", "2027-01-01"],
+		["x_future", '[{"path":"a.ts"}]'],
+		["x_other", "2027-01-01"],
 	],
 	body: "Tests never execute `npm test`.\n**Why:** it forked.\n",
 };
