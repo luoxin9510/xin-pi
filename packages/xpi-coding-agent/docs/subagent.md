@@ -1079,7 +1079,7 @@ makes a command fail with output that cannot be parsed, which is in its baseline
 ## Protect in subagents
 
 The [protect](protect.md) extension loads in subagents, workflow agents and roost sessions, with the same settings
-and the same rules, and no exception. A blocked call tells the child's model the reason; do not count on seeing the
+and the same rules, and no exception, the [bash command check](protect.md#bash-commands) included. A blocked call tells the child's model the reason; do not count on seeing the
 warning notification of a child. `/protect off` in the parent does not reach a child: each session has its own switch, and a child
 starts with protection on.
 

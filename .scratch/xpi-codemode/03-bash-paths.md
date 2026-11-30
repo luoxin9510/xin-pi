@@ -371,3 +371,28 @@ Review 1 and the owner's answers (Grill 2) applied in full.
   and read cases. The default `readOnly` list gains `codemode-templates/` (spec 02).
 - Bash only and the hand-written parser are settled. Old open points 1 to 4 are decided; 5 and 6 are kept.
 - Docs: no changelog.
+
+## Changes since the approval (reconciled with main on 2026-11-30)
+
+Factual alignments only; no decision (1 to 30 in `decisions.md`) is changed. Main at `3301801f6`, after PR #178 (loading), PR #182
+(`on` mode removed, decision 30) and PR #184 (templates).
+
+- Precondition: PR #174 and the baselines are merged and run (`baseline/`, `00-metrics.md`). The tickets' branch name `bash-paths` is
+  `codemode-bash-paths` in the repository.
+- Problem section: `codemode.mode: "only"` no longer exists (decision 30, PR #182). Codemode is on or off; with it on, the file
+  tools are not declared to the model and it uses `bash` more, so the gap this spec closes is the same.
+- Section 1: the default `readOnly` list is now `.git/`, `node_modules/`, `codemode-templates/` (PR #184; the spec already named the
+  third entry). `docs/protect.md` had gained a sentence that a `bash` command is not checked; it is removed here, and
+  `docs/codemode-templates.md` says bash writes to the template directories are blocked.
+- Section 2: the handler is in `extensions/protect/index.ts` as drafted. `findProtectedAccess` and `reasonForCommand` live in a new
+  `extensions/protect/bash-check.ts` next to `shell.ts` (`shell.ts` stays free of the protect rules); the notification text is
+  `protect: blocked bash write of <path> (read-only)` (or `read`, `secret`). `SETTINGS_DEFAULTS.protect` gained `bash: true` and
+  `bashExempt: ["node_modules/"]`; `mergeProtect` (`settings-manager.ts`) concatenates `bashExempt` like the two lists.
+- Tests: the unit file is `test/protect-shell.test.ts`, plus `test/protect-bash-check.test.ts` (exemptions, messages) and the bash
+  cases in `test/suite/protect.test.ts`, which runs against the real `bash` tool of the harness in a temp directory (only harmless
+  commands; blocked ones never run). The conformance table is data in `protect-shell.test.ts`.
+- Docs: the `docs/xin-pi.md` protect paragraph, the porting menu entry and Pick row, `docs/settings.md#protect`, `docs/security.md`
+  (a new short section; it did not mention protect), `docs/graph.md` (node `readOnly` has its own matcher), `docs/subagent.md`,
+  `docs/slash-commands.md`, both READMEs.
+- The `source`/`.` line of 3.2 ("with a literal string: the text is parsed recursively") is read as `eval` and `bash -c` only: `source F`
+  names a file, whose text is not parsed (section 6 already lists "`source` of a file" as a false negative); `F` is a read target (3.5).

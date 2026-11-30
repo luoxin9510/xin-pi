@@ -70,7 +70,7 @@ graph TD
 | [roost core](#roost-core) | roost | node-pty, unix sockets, detached child processes, a CLI that starts a session from argv with a session file | [schedules](#schedules) (no `scheduleLaunch`), [login service](#login-service) (remove its `cmdDaemon` branch); the hub is a separate entry point, unused unless wired |
 | [waits](#waits) | wait, codemode | the two core hooks of the entry (`ctx.runTool`, `continue_request`) and `blocked` on a tool call's outcome; a nested `terminate`; the `agent_before_settle` boundary with `custom` drafts; `input`, `session_start`, `agent_settled`, `pi.sendMessage` with `triggerTurn`, `pi.registerCommand` | `-builtin:wait` |
 | [checks](#checks) | checks | tool effects on `tool_call`, the `turn_end` boundary with `custom_message` drafts and its `terminated` field (core change, see the entry), `registerMessageRenderer`, `ctx.signal`, `ui.setStatus` | nothing to turn off but the `checks.commands` setting |
-| [protect](#protect) | protect | tool effects and `input` on `tool_call` with `{ block, reason }`, `pi.getSettings()`, `pi.registerCommand`, `ctx.ui.notify`; a settings layer merge that concatenates the two `protect` lists (core change, see the entry) | the two `protect` lists emptied, or the wiring line left out |
+| [protect](#protect) | protect | tool effects, `toolName` and `input` on `tool_call` with `{ block, reason }` (for the bash check, the `command` input of the bash tool), `pi.getSettings()`, `pi.registerCommand`, `ctx.ui.notify`; a settings layer merge that concatenates the `protect` lists (core change, see the entry); `minimatch` and `brace-expansion` for the bash check | the two `protect` lists emptied, `protect.bash: false` or the `shell.ts` and `bash-check.ts` files and the `bash` branch left out for file tools only, or the wiring line left out |
 | [web](#web) | web (`xpi-web`) | tool registration with `effect`, `outputSchema` and `structuredContent`, `pi.appendEntry` with `session_start` and `session_tree`, a settings reader that gives the user's and the project's files apart, undici as the HTTP client, optionally a model registry for OpenAI and Kimi search, and for GitHub URLs `git` and `gh` on the `PATH` | `-builtin:web`; Jina Reader by `web.fetch.jinaReader`; each provider by leaving its key out; GitHub URLs by not having `git` and `gh` (the page is fetched) |
 | [roost session side](#roost-session-side), [hub](#roost-hub) | roost, roost adapter | extension events, flags and commands; a TUI library like `xpi-tui` for the hub | `/agents` and the hub, by removing their registrations |
 
@@ -437,7 +437,7 @@ The options below come with the unit. Each says how to turn it off.
   `extensions/subagent/discovery.ts` (the directories from the cwd up to the repository root),
   `extensions/checks/runner.ts` (it runs a command node: its own process group, a timeout, an abort, and `onOutput`
   for the live view) and
-  `extensions/protect/match.ts` (it matches a node's `readOnly` patterns).
+  `extensions/protect/match.ts` (it matches a node's `readOnly` patterns; the bash reader `shell.ts` is not used there).
 - **Rewrite**: the provider and model ids (`graph`, `auto`), the tool name `next`, the directories
   (`.pi/graphs/`, `<agent dir>/graphs/`), and the texts the model reads (`SECTION_TEXT` and `enterText` in
   `index.ts`).
@@ -501,20 +501,30 @@ The options below come with the unit. Each says how to turn it off.
 
 - **Gives**: the file tools cannot read secrets (`.env`, private keys) or write protected paths (`.git/`,
   `node_modules/`); patterns are gitignore patterns in the `protect.secret` and `protect.readOnly` settings; `/protect`
-  shows the rules and switches them off and on for a session. See [Protected paths](protect.md).
-- **Depends on**: no other unit. The extension API: `tool_call` events carrying `effect` and `input` and returning
-  `{ block: true, reason }`, `session_start`, `pi.getSettings()`, `pi.registerCommand`, `ctx.ui.notify`. One core change in
-  `core/settings-manager.ts`: `deepMergeSettings` concatenates the `protect.secret` and `protect.readOnly` lists of the
-  user and project layers (user first) instead of the project replacing the user's list (`mergeProtect`, like
-  `mergeDefaultTools`). Without it a project's list would drop the user's.
-- **Copy (one unit)**: `coding-agent/src/extensions/protect/` (`index.ts`, `match.ts`). It imports
-  `core/settings-defaults.ts` (the default lists), `core/tools/path-utils.ts` (`resolveToCwd`) and the `ignore` package.
-- **Rewrite**: the settings namespace `protect.*` (`core/settings-schema.ts`, `core/settings-defaults.ts`).
-- **Verify**: `test/protect-match.test.ts`, `test/suite/protect.test.ts` and the `protect` cases of
-  `test/settings-manager.test.ts` (vitest, singly).
-- **Linux**: the real path of a symlink is matched too. **macOS**: the same, with case-insensitive matching and the
-  `/tmp` to `/private/tmp` real path handled by matching the real path against the real project root. Windows: case-insensitive;
-  drive, UNC and `\\?\` paths are rewritten to `/` paths without a colon before matching.
+  shows the rules and switches them off and on for a session. Before `bash` runs, the command text is read for the usual
+  ways of writing a file (redirections, `tee`, `cp`, `mv`, `rm`, `sed -i`, ...) and, for secrets, of reading one (`cat`,
+  `grep`, `source`, ...), and a call with a protected target is blocked; `protect.bash` switches that part off and
+  `protect.bashExempt` (default `node_modules/`) lets bash write read-only paths. A guard against mistakes, not a security
+  boundary. See [Protected paths](protect.md).
+- **Depends on**: no other unit. The extension API: `tool_call` events carrying `effect`, `toolName` and `input` (the
+  bash tool's string `command`) and returning `{ block: true, reason }`, `session_start`, `pi.getSettings()`,
+  `pi.registerCommand`, `ctx.ui.notify`. One core change in `core/settings-manager.ts`: `deepMergeSettings` concatenates
+  the `protect.secret`, `protect.readOnly` and `protect.bashExempt` lists of the user and project layers (user first)
+  instead of the project replacing the user's list (`mergeProtect`, like `mergeDefaultTools`). Without it a project's
+  list would drop the user's.
+- **Copy (one unit)**: `coding-agent/src/extensions/protect/` (`index.ts`, `match.ts`, and for the bash check `shell.ts`
+  and `bash-check.ts`). It imports `core/settings-defaults.ts` (the default lists), `core/tools/path-utils.ts`
+  (`resolveToCwd`) and the `ignore`, `minimatch` and `brace-expansion` packages. Leave `shell.ts`, `bash-check.ts`, the
+  `bash` branch of the `tool_call` handler and the `protect.bash*` settings out to port the file-tool protection alone.
+- **Rewrite**: the settings namespace `protect.*` (`core/settings-schema.ts`, `core/settings-defaults.ts`). If your shell
+  tool is not named `bash` or has no `command` input, change the `event.toolName === "bash"` branch.
+- **Verify**: `test/protect-match.test.ts`, `test/protect-shell.test.ts` (the command reader, pure), `test/protect-bash-check.test.ts`,
+  `test/suite/protect.test.ts` and the `protect` cases of `test/settings-manager.test.ts` (vitest, singly).
+- **Linux**: the real path of a symlink is matched too; the bash reader targets POSIX shell text (the reference platform).
+  **macOS**: the same, with case-insensitive matching, the `/tmp` to `/private/tmp` real path handled by matching the real
+  path against the real project root, and `sed -i '' ...` (BSD sed takes the suffix as a separate word) understood. Windows:
+  case-insensitive; drive, UNC and `\\?\` paths are rewritten to `/` paths without a colon before matching; the `bash` tool
+  runs Git Bash there and is read the same way, `powershell` is not read.
 - **Guide**: this entry and [Protected paths](protect.md); there is no separate protect porting guide.
 
 ## web
