@@ -147,3 +147,7 @@ are fixed as the review proposes.
 42. (Q41) Holes outside the gate are closed: the sessions directory is read-only to the model (protect); memory is read-only, with a notice, when protect is not loaded or is off; `-builtin:memory` in project settings is ignored (only user settings and `--no-memory` switch memory off).
 43. (Q42) Spec 02 merges to main but is not released before spec 03 (the quote judgement) is in.
 44. (Q43) The memory index is delivered before the first user message (still frozen, byte-identical reuse), so the model's last input on turn 1 is the owner's request.
+45. (Q44) In a tainted session a `told` save is refused when the quote judgement did not run (side-call failure of any kind, abort, no `ctx.complete`, `memory.dedup.enabled: false`): the owner is asked to say it again in a session without outside content. Untainted sessions keep decision 33 (fail open with a note).
+46. (Q45) Lint is narrowed: the progress check (L4) applies to `type: project` only and needs at least two progress lines; state words exclude compounds such as 最近邻; a date is required only when the body has a state word (现在/目前/正在/now/currently/...).
+47. (Q46) `/memory promote` targets only instruction files in the project root (project layer) or the agent directory (global layer); symlinks are refused.
+48. (review default) The no-model-check list has no commit cap (path-limited log).
