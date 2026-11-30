@@ -1212,6 +1212,39 @@
       "additionalProperties": true,
       "description": "Settings of the built-in commit extension (/commit)."
     },
+    "memory": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Whether the built-in memory extension is on (default true). `-builtin:memory` and `--no-memory` turn it off the same way. Read from user settings only; a project setting is ignored.",
+          "default": true
+        },
+        "maxIndexTokens": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Estimated tokens the frozen index of both layers may take; a save over it fails (default 4000).",
+          "default": 4000
+        },
+        "maxLineChars": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Characters of one index line (default 200).",
+          "default": 200
+        },
+        "maxBodyBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Bytes of one memory body (default 4096).",
+          "default": 4096
+        }
+      },
+      "additionalProperties": true,
+      "description": "Settings of the built-in memory extension (long-term memory). Read from user settings only."
+    },
     "checks": {
       "type": "object",
       "properties": {

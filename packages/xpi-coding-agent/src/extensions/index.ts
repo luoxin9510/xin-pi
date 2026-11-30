@@ -5,6 +5,7 @@ import commitExtension from "./commit/index.ts";
 import graphExtension from "./graph/index.ts";
 import llamaExtension from "./llama/index.ts";
 import mcpExtension from "./mcp/index.ts";
+import memoryExtension from "./memory/index.ts";
 import protectExtension from "./protect/index.ts";
 import relayExtension from "./relay/index.ts";
 import roostExtension from "./roost/index.ts";
@@ -41,6 +42,9 @@ export const builtInExtensions: InlineExtension[] = [
 	// Not replaceable. Blocks the file tools from reading secrets and writing protected paths (the `protect` settings).
 	// On by default. Disable it with `-builtin:protect`.
 	{ name: "protect", factory: protectExtension, builtin: true },
+	// Not replaceable. Long-term memory: the `memory` codemode namespace, the frozen index message, `/memory`. On by default.
+	// Disable it with `-builtin:memory` (or `memory.enabled: false`); `--no-memory` turns it off for one run.
+	{ name: "memory", factory: memoryExtension, builtin: true },
 	// Not replaceable. Background sessions (xpi roost): the session write lock, `--bg`, the worker role in a session the
 	// daemon runs. Disable it with `-builtin:roost`.
 	{ name: "roost", factory: roostExtension, builtin: true },

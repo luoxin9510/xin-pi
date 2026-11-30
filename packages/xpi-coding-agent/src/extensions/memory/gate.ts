@@ -1,0 +1,570 @@
+// The gate (spec 02 section 5, decisions 2, 5, 10, 18, 22, 23, 26): a pipeline of stages that a save passes before one
+// atomic write and one commit. Cheap string stages first. Later specs insert stages at the marked seam with `insertAfter`.
+
+import { evidenceProblem, type SaidEntry } from "./evidence.ts";
+import {
+	indexLine,
+	type Memory,
+	type MemoryType,
+	ORIGINS,
+	type Origin,
+	parseMemory,
+	renderIndex,
+	renderMemory,
+	type Stored,
+	setExtra,
+	sortMemories,
+	TYPES,
+} from "./format.ts";
+import { subjectOf } from "./git.ts";
+import { buildFrozenText, estimateTextTokens } from "./inject.ts";
+import { textProblem } from "./neutralise.ts";
+import { indexRel, type Layer, memoryRel, nameProblem, pendingRel } from "./paths.ts";
+import { secretProblem } from "./secrets.ts";
+import type { MemoryStore, Plan } from "./store.ts";
+
+export class GateError extends Error {}
+
+export interface GateSettings {
+	maxIndexTokens: number;
+	maxLineChars: number;
+	maxBodyBytes: number;
+}
+
+export interface GateEnv {
+	store: MemoryStore;
+	settings: GateSettings;
+	sessionId: string;
+	/** `ctx.isProjectTrusted()`. */
+	trusted: boolean;
+	said: readonly SaidEntry[];
+	/** The taint source of this session, or undefined. */
+	taint: string | undefined;
+	now?: Date;
+	/** Absolute store path for the frozen text estimate. */
+	projectName?: string;
+}
+
+export interface SaveInput {
+	name: string;
+	description: string;
+	body: string;
+	type: MemoryType;
+	origin: Origin;
+	evidence?: string;
+	check?: string;
+	layer?: Layer;
+	replaces?: string;
+}
+
+export interface RemoveInput {
+	name: string;
+	reason: string;
+	evidence?: string;
+}
+
+export interface SaveOutcome {
+	pending: boolean;
+	layer: Layer;
+	name: string;
+	/** The path shown to the model: `global/name` or `pending/global/name`. */
+	saved: string;
+	commit: string;
+	replaced?: string;
+	notes: string[];
+	memory: Stored;
+	op: "remember" | "update" | "hold";
+}
+
+interface SaveContext {
+	env: GateEnv;
+	input: SaveInput;
+	layer: Layer;
+	notes: string[];
+	today: string;
+	/** Set by the taint stage: the reason the memory is held in `pending/`. */
+	hold?: string;
+	/** The memory `replaces` names, resolved. */
+	target?: Stored;
+	/** Skips the taint stage (the owner accepted a pending item). */
+	skipTaint?: boolean;
+	/** `created` and `session` of a memory being written over. */
+	existing?: Stored;
+}
+
+export interface GateStage {
+	name: string;
+	run(context: SaveContext): void | Promise<void>;
+}
+
+export const todayLocal = (now = new Date()): string => {
+	const pad = (n: number) => String(n).padStart(2, "0");
+	return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+};
+
+const DEFAULT_LAYER: Record<MemoryType, Layer> = {
+	user: "global",
+	feedback: "global",
+	project: "project",
+	reference: "project",
+};
+
+function fieldsOf(input: SaveInput): Array<[string, string | undefined]> {
+	return [
+		["name", input.name],
+		["description", input.description],
+		["body", input.body],
+		["evidence", input.evidence],
+		["check", input.check],
+	];
+}
+
+function candidate(c: SaveContext, now = c.today): Stored {
+	const memory: Stored = {
+		layer: c.layer,
+		name: c.input.name,
+		description: c.input.description,
+		type: c.input.type,
+		origin: c.input.origin,
+		session: c.env.sessionId,
+		created: c.existing?.created ?? now,
+		updated: now,
+		extra: c.existing && c.existing.origin === c.input.origin ? [...c.existing.extra] : [],
+		body: c.input.body,
+	};
+	if (c.input.evidence !== undefined) memory.evidence = c.input.evidence;
+	if (c.input.check !== undefined) memory.check = c.input.check;
+	return memory;
+}
+
+/** `layer/name` or `name` (the memory's own layer). */
+export function parseRef(ref: string, own: Layer): { layer: Layer; name: string } {
+	const slash = ref.indexOf("/");
+	if (slash === -1) return { layer: own, name: ref };
+	const layer = ref.slice(0, slash);
+	if (layer !== "global" && layer !== "project")
+		throw new GateError(`"${ref.slice(0, 80)}" is not a memory reference: use name or global/name or project/name`);
+	return { layer, name: ref.slice(slash + 1) };
+}
+
+// ---------------------------------------------------------------------------------------------- stages
+
+function stageContext(c: SaveContext): void {
+	const { env, input } = c;
+	let layer: Layer = input.layer ?? DEFAULT_LAYER[input.type];
+	if (layer === "project" && env.store.key === undefined) {
+		if (input.layer === "project") throw new GateError("there is no project layer: not in a git repository");
+		layer = "global";
+		c.notes.push("not in a git repository: saved to the global layer");
+	}
+	if (layer === "project" && !env.trusted)
+		throw new GateError("project memory is not available: this folder is not trusted");
+	c.layer = layer;
+}
+
+function stageShape(c: SaveContext): void {
+	const { input, env } = c;
+	const problem = nameProblem(input.name);
+	if (problem) throw new GateError(problem);
+	if (typeof input.description !== "string" || input.description.trim() === "")
+		throw new GateError("description must not be empty");
+	if (input.description.includes("\n")) throw new GateError("description must be one line");
+	if (typeof input.body !== "string" || input.body.trim() === "") throw new GateError("body must not be empty");
+	const bytes = Buffer.byteLength(input.body, "utf8");
+	if (bytes > env.settings.maxBodyBytes)
+		throw new GateError(`body is ${bytes} bytes; the limit is ${env.settings.maxBodyBytes}. Shorten it`);
+	if (!(TYPES as readonly string[]).includes(input.type))
+		throw new GateError(`type must be one of ${TYPES.join(", ")}`);
+	if (!(ORIGINS as readonly string[]).includes(input.origin)) throw new GateError("origin must be told or observed");
+	if (input.origin === "told") {
+		if (!input.evidence) throw new GateError("origin told needs evidence: the owner's exact words");
+		if (input.check !== undefined)
+			throw new GateError("check belongs to origin observed; a told memory carries evidence");
+	} else {
+		if (!input.check) throw new GateError("origin observed needs check: one line saying how to verify it");
+		if (input.evidence !== undefined)
+			throw new GateError("evidence belongs to origin told; an observed memory carries check");
+		if (input.check.includes("\n") || input.check.length > 200)
+			throw new GateError("check must be one line of at most 200 characters");
+	}
+	if (input.evidence?.includes("\n")) input.evidence = input.evidence.replace(/\s*\n\s*/g, " ");
+}
+
+function stageLine(c: SaveContext): void {
+	const text = indexLine(candidate(c));
+	const length = [...text].length;
+	if (length > c.env.settings.maxLineChars)
+		throw new GateError(
+			`the index line would be ${length} characters; the limit is ${c.env.settings.maxLineChars}. Shorten the description`,
+		);
+}
+
+function stageCharacters(c: SaveContext): void {
+	for (const [field, text] of fieldsOf(c.input)) {
+		if (text === undefined) continue;
+		const problem = textProblem(field, text);
+		if (problem) throw new GateError(problem);
+	}
+}
+
+function stageSecrets(c: SaveContext): void {
+	for (const [field, text] of fieldsOf(c.input)) {
+		if (text === undefined) continue;
+		const problem = secretProblem(field, text);
+		if (problem) throw new GateError(problem);
+	}
+}
+
+function stageEvidence(c: SaveContext): void {
+	if (c.input.origin !== "told" || c.input.evidence === undefined) return;
+	const problem = evidenceProblem(c.input.evidence, c.env.said);
+	if (problem) throw new GateError(problem);
+}
+
+/** Stage 7, run again under the lock with the layer as it is then. */
+function replaceRules(
+	c: SaveContext,
+	layerMemories: readonly Stored[],
+	otherLayer: readonly Stored[] | undefined,
+	targetLayer: Layer | undefined,
+): void {
+	const { input } = c;
+	c.target = undefined;
+	if (input.replaces !== undefined) {
+		const ref = parseRef(input.replaces, c.layer);
+		const nameBad = nameProblem(ref.name);
+		if (nameBad) throw new GateError(`replaces: ${nameBad}`);
+		const pool = ref.layer === c.layer ? layerMemories : (otherLayer ?? []);
+		void targetLayer;
+		const target = pool.find((memory) => memory.name === ref.name);
+		if (!target) throw new GateError(`replaces: ${ref.layer}/${ref.name} does not exist`);
+		if (target.origin === "told" && input.origin !== "told")
+			throw new GateError(
+				`${ref.layer}/${ref.name} is a told memory: it can only be rewritten with the owner's new words (origin told, with evidence typed in this session)`,
+			);
+		c.target = { ...target, layer: ref.layer };
+	}
+	const existing = layerMemories.find((memory) => memory.name === input.name);
+	c.existing = existing;
+	if (existing) {
+		const replacesSame = c.target && c.target.layer === c.layer && c.target.name === input.name;
+		if (!replacesSame)
+			throw new GateError(
+				`${c.layer}/${input.name} exists: pass \`replaces: "${input.name}"\` to rewrite it, or choose another name`,
+			);
+	}
+	if (c.target && !c.existing && c.target.layer === c.layer && c.target.name === input.name) c.existing = c.target;
+}
+
+function stageTaint(c: SaveContext): void {
+	if (c.skipTaint) return;
+	if (c.env.taint !== undefined && c.input.origin === "observed") c.hold = `tainted: ${c.env.taint}`;
+}
+
+function estimateWith(env: GateEnv, global: readonly Stored[], project: readonly Stored[]): number {
+	const text = buildFrozenText({
+		global: sortMemories(global),
+		project: sortMemories(project),
+		...(env.store.key !== undefined ? { projectName: env.projectName ?? "project", projectKey: env.store.key } : {}),
+		storePath: env.store.root,
+		readOnly: false,
+		now: env.now ?? new Date(),
+	});
+	return estimateTextTokens(text);
+}
+
+function capCheck(c: SaveContext, global: readonly Stored[], project: readonly Stored[]): void {
+	if (c.hold) return;
+	const next = candidate(c);
+	const without = (list: readonly Stored[], layer: Layer) =>
+		list.filter(
+			(memory) =>
+				!(
+					memory.layer === layer &&
+					(memory.name === next.name || (c.target && c.target.layer === layer && memory.name === c.target.name))
+				),
+		);
+	const g = c.layer === "global" ? [...without(global, "global"), next] : without(global, "global");
+	const p = c.layer === "project" ? [...without(project, "project"), next] : without(project, "project");
+	if (c.target && c.target.layer === "global" && c.layer !== "global") {
+		/* the target was removed from its own layer by `without` above */
+	}
+	const tokens = estimateWith(c.env, g, p);
+	if (tokens <= c.env.settings.maxIndexTokens) return;
+	const all = [...global, ...project];
+	const rank = [...all].sort((a, b) => {
+		const ao = a.origin === "observed" ? 0 : 1;
+		const bo = b.origin === "observed" ? 0 : 1;
+		return ao !== bo ? ao - bo : a.updated < b.updated ? -1 : a.updated > b.updated ? 1 : 0;
+	});
+	const named = rank
+		.slice(0, 5)
+		.map((memory) => `${memory.layer}/${memory.name} (${memory.origin}, updated ${memory.updated})`);
+	throw new GateError(
+		`the memory index would be about ${tokens} tokens; the limit is ${c.env.settings.maxIndexTokens}. Nothing is truncated: remove or replace one first. Least recently updated: ${named.join("; ")}`,
+	);
+}
+
+/** The save pipeline, in order. Specs 03 and 04 insert stages with {@link insertAfter}. */
+export const SAVE_STAGES: GateStage[] = [
+	{ name: "context", run: stageContext },
+	{ name: "shape", run: stageShape },
+	{ name: "line", run: stageLine },
+	{ name: "characters", run: stageCharacters },
+	{ name: "secrets", run: stageSecrets },
+	{ name: "evidence", run: stageEvidence },
+	{
+		name: "replace",
+		run: async (c) => {
+			const own = await c.env.store.readLayer(c.layer);
+			const ref = c.input.replaces ? parseRef(c.input.replaces, c.layer) : undefined;
+			const otherLayer = ref && ref.layer !== c.layer ? await c.env.store.readLayer(ref.layer) : undefined;
+			replaceRules(c, own.memories, otherLayer?.memories, ref?.layer);
+		},
+	},
+	// seam A: lint, audience, instruction-file check, duplicate check and quote judgement (spec 03)
+	{ name: "taint", run: stageTaint },
+	{
+		name: "cap",
+		run: async (c) => {
+			const [g, p] = await Promise.all([c.env.store.readLayer("global"), c.env.store.readLayer("project")]);
+			capCheck(c, g.memories, p.memories);
+		},
+	},
+];
+
+export function insertAfter(name: string, stage: GateStage): void {
+	const at = SAVE_STAGES.findIndex((s) => s.name === name);
+	if (at === -1) throw new Error(`no gate stage named ${name}`);
+	SAVE_STAGES.splice(at + 1, 0, stage);
+}
+
+// ---------------------------------------------------------------------------------------------- save
+
+export interface SaveOptions {
+	/** The owner accepted this memory out of `pending/`: skip the taint stage. */
+	skipTaint?: boolean;
+	/** Values for the pending file's extra fields. */
+	pendingExtra?: Array<[string, string]>;
+	origin?: string;
+	/** `Confirmed-By` trailer value. */
+	confirmedBy?: string;
+	op?: "accept";
+	/** A `pending/` file the same commit deletes (accepting a held memory). */
+	deletePending?: string;
+}
+
+export async function saveMemory(env: GateEnv, input: SaveInput, options: SaveOptions = {}): Promise<SaveOutcome> {
+	const now = env.now ?? new Date();
+	const c: SaveContext = { env, input: { ...input }, layer: "global", notes: [], today: todayLocal(now) };
+	if (options.skipTaint) c.skipTaint = true;
+	for (const stage of SAVE_STAGES) await stage.run(c);
+	const memory = candidate(c);
+	const key = env.store.key;
+	const touched: string[] = [];
+	let replacedRef: string | undefined;
+	if (c.hold) {
+		touched.push(pendingRel(c.layer, key, memory.name));
+		const pending: Stored = { ...memory, extra: [...memory.extra] };
+		setExtra(pending, "pending_since", c.today);
+		setExtra(pending, "pending_reason", JSON.stringify(c.hold));
+		setExtra(pending, "pending_session", JSON.stringify(env.sessionId));
+		if (input.replaces !== undefined) setExtra(pending, "replaces", JSON.stringify(input.replaces));
+		const rel = touched[0] as string;
+		const subject = subjectOf("hold", `${c.layer}/${memory.name}`, c.hold);
+		const trailers = { Origin: "observed", Session: env.sessionId, Stages: c.notes.join("; ") || undefined };
+		const done = await env.store.transact(touched, async () => ({
+			changes: [{ path: rel, content: renderMemory(pending) }],
+			subject,
+			trailers,
+			result: undefined,
+		}));
+		return {
+			pending: true,
+			layer: c.layer,
+			name: memory.name,
+			saved: `pending/${c.layer}/${memory.name}`,
+			commit: done.commit,
+			notes: c.notes,
+			memory,
+			op: "hold",
+		};
+	}
+	const file = memoryRel(c.layer, key, memory.name);
+	touched.push(file, indexRel(c.layer, key));
+	if (options.deletePending) touched.push(options.deletePending);
+	const target = c.target;
+	const targetMoves = target !== undefined && !(target.layer === c.layer && target.name === memory.name);
+	if (targetMoves && target) {
+		touched.push(memoryRel(target.layer, key, target.name));
+		if (target.layer !== c.layer) touched.push(indexRel(target.layer, key));
+		replacedRef = `${target.layer}/${target.name}`;
+	}
+	const rewrote = c.existing !== undefined;
+	const op = rewrote || targetMoves ? "update" : "remember";
+	const done = await env.store.transact([...new Set(touched)], async () => {
+		// Under the lock: the layer as it is now, and the stages that read the store again.
+		const own = await env.store.readLayer(c.layer);
+		const otherLayer = target && target.layer !== c.layer ? await env.store.readLayer(target.layer) : undefined;
+		const fresh: SaveContext = { ...c, notes: [...c.notes] };
+		replaceRules(fresh, own.memories, otherLayer?.memories, target?.layer);
+		const g = await env.store.readLayer("global");
+		const p = await env.store.readLayer("project");
+		capCheck(fresh, g.memories, p.memories);
+		const final = candidate(fresh);
+		const changes: Array<{ path: string; content: string | null }> = [{ path: file, content: renderMemory(final) }];
+		const ownList = [
+			...own.memories.filter(
+				(memory) =>
+					memory.name !== final.name && !(targetMoves && target?.layer === c.layer && memory.name === target.name),
+			),
+			final,
+		];
+		changes.push({ path: indexRel(c.layer, key), content: renderIndex(ownList) });
+		if (options.deletePending) changes.push({ path: options.deletePending, content: null });
+		if (targetMoves && target) {
+			changes.push({ path: memoryRel(target.layer, key, target.name), content: null });
+			if (target.layer !== c.layer) {
+				changes.push({
+					path: indexRel(target.layer, key),
+					content: renderIndex((otherLayer?.memories ?? []).filter((memory) => memory.name !== target.name)),
+				});
+			}
+		}
+		return {
+			changes,
+			subject: subjectOf(options.op === "accept" ? "accept" : op, `${c.layer}/${final.name}`, final.description),
+			trailers: {
+				Origin: options.origin ?? final.origin,
+				Session: env.sessionId,
+				Stages: fresh.notes.join("; ") || undefined,
+				...(options.confirmedBy ? { "Confirmed-By": options.confirmedBy } : {}),
+			},
+			result: final,
+		};
+	});
+	return {
+		pending: false,
+		layer: c.layer,
+		name: memory.name,
+		saved: `${c.layer}/${memory.name}`,
+		commit: done.commit,
+		...(replacedRef ? { replaced: replacedRef } : {}),
+		notes: c.notes,
+		memory: done.result,
+		op,
+	};
+}
+
+// ---------------------------------------------------------------------------------------------- remove
+
+export interface RemoveOutcome {
+	layer: Layer;
+	name: string;
+	commit: string;
+	memory: Stored;
+}
+
+export async function removeMemory(env: GateEnv, input: RemoveInput): Promise<RemoveOutcome> {
+	const nameBad = (ref: string) => {
+		const problem = nameProblem(parseRef(ref, "global").name);
+		if (problem) throw new GateError(problem);
+	};
+	nameBad(input.name);
+	if (typeof input.reason !== "string" || input.reason.trim() === "" || input.reason.includes("\n"))
+		throw new GateError("reason must be one non-empty line");
+	for (const [field, text] of [
+		["reason", input.reason],
+		["evidence", input.evidence],
+	] as const) {
+		if (text === undefined) continue;
+		const problem = textProblem(field, text) ?? secretProblem(field, text);
+		if (problem) throw new GateError(problem);
+	}
+	const key = env.store.key;
+	const explicit = input.name.includes("/") ? parseRef(input.name, "global") : undefined;
+	const layers: Layer[] = explicit
+		? [explicit.layer]
+		: key !== undefined && env.trusted
+			? ["global", "project"]
+			: ["global"];
+	const name = explicit ? explicit.name : input.name;
+	const found: Stored[] = [];
+	for (const layer of layers) {
+		const contents = await env.store.readLayer(layer);
+		const hit = contents.memories.find((memory) => memory.name === name);
+		if (hit) found.push(hit);
+	}
+	if (found.length === 0) throw new GateError(`${input.name} does not exist`);
+	if (found.length > 1)
+		throw new GateError(`${name} exists in both layers: name it as global/${name} or project/${name}`);
+	const target = found[0] as Stored;
+	if (target.layer === "project" && !env.trusted)
+		throw new GateError("project memory is not available: this folder is not trusted");
+	if (target.origin === "told") {
+		if (!input.evidence)
+			throw new GateError(
+				"this memory is origin told: removing it needs evidence, the owner's words typed in this session. If the owner has not said so, tell the owner instead.",
+			);
+		const problem = evidenceProblem(input.evidence, env.said);
+		if (problem)
+			throw new GateError(`${problem} The owner has not typed this in this session: tell the owner instead.`);
+	} else if (env.taint !== undefined) {
+		throw new GateError(
+			"this session read outside content, so it may not remove an observed memory: tell the owner instead.",
+		);
+	}
+	const file = memoryRel(target.layer, key, target.name);
+	const index = indexRel(target.layer, key);
+	const done = await env.store.transact([file, index], async () => {
+		const contents = await env.store.readLayer(target.layer);
+		if (!contents.memories.some((memory) => memory.name === target.name))
+			throw new GateError(`${target.layer}/${target.name} no longer exists`);
+		return {
+			changes: [
+				{ path: file, content: null },
+				{ path: index, content: renderIndex(contents.memories.filter((memory) => memory.name !== target.name)) },
+			],
+			subject: subjectOf("remove", `${target.layer}/${target.name}`, input.reason),
+			trailers: { Origin: "model", Session: env.sessionId },
+			result: undefined,
+		} satisfies Plan<undefined>;
+	});
+	return { layer: target.layer, name: target.name, commit: done.commit, memory: target };
+}
+
+// ---------------------------------------------------------------------------------------------- owner edits
+
+/** The owner-edit stages (spec 02 5.3): parse, shape, index line, characters, secrets. Returns the problem or undefined. */
+export function validateOwnerText(settings: GateSettings, text: string, expectName?: string): string | undefined {
+	const parsed = parseMemory(text);
+	if ("error" in parsed) return parsed.error;
+	const memory = parsed.memory;
+	const nameBad = nameProblem(memory.name);
+	if (nameBad) return nameBad;
+	if (expectName !== undefined && memory.name !== expectName) return `name must stay ${expectName}`;
+	if (memory.description.includes("\n")) return "description must be one line";
+	const bytes = Buffer.byteLength(memory.body, "utf8");
+	if (bytes > settings.maxBodyBytes) return `body is ${bytes} bytes; the limit is ${settings.maxBodyBytes}`;
+	const length = [...indexLine(memory)].length;
+	if (length > settings.maxLineChars)
+		return `the index line would be ${length} characters; the limit is ${settings.maxLineChars}`;
+	if (memory.origin === "told" && !memory.evidence) return "origin told needs evidence";
+	if (memory.origin === "observed" && !memory.check) return "origin observed needs check";
+	const texts: Array<[string, string | undefined]> = [
+		["name", memory.name],
+		["description", memory.description],
+		["body", memory.body],
+		["evidence", memory.evidence],
+		["check", memory.check],
+		...memory.extra.map(([key, raw]) => [key, raw] as [string, string]),
+	];
+	for (const [field, value] of texts) {
+		if (value === undefined) continue;
+		const problem = textProblem(field, value) ?? secretProblem(field, value);
+		if (problem) return problem;
+	}
+	return undefined;
+}
+
+export type { Memory };
