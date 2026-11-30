@@ -151,3 +151,5 @@ are fixed as the review proposes.
 46. (Q45) Lint is narrowed: the progress check (L4) applies to `type: project` only and needs at least two progress lines; state words exclude compounds such as 最近邻; a date is required only when the body has a state word (现在/目前/正在/now/currently/...).
 47. (Q46) `/memory promote` targets only instruction files in the project root (project layer) or the agent directory (global layer); symlinks are refused.
 48. (review default) The no-model-check list has no commit cap (path-limited log).
+
+49. (Q47) No release before spec 04 (staleness) is in; specs 02–04 ship together.
