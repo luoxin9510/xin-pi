@@ -255,6 +255,23 @@ meanwhile is never overwritten: run tidy again. The worktree and branch are remo
 The store's working tree is untouched until the merge.
 Text of your memories goes to the tidy model: that is the one place bodies are sent.
 
+## A promise to remember with nothing saved
+
+The model is told to call `memory__save` in the same turn in which it says it will remember something. When it does not, the
+extension notices. After each prompt (including its automatic retries and stream recoveries; an end that will be retried is skipped) it looks at the assistant's visible
+text for a claim to remember ("I'll remember", "I will remember", "I've noted", "noted for next time", "I'll keep that in
+mind", "记住了", "我会记住", "记下了", "以后都按", "下次会先…", and a few more; the table is `CLAIM_PATTERNS` in `claim.ts`). Text
+in quotation marks (double, single or typographic), backticks or a `>` block is skipped (your own words may contain the
+phrase), and so is a clause with a negation ("I won't remember", "I can't promise I'll remember", "不会记住"); `but`, `但`,
+`不过` and `;` start a new clause. Detection is by keyword, so it can also fire on a sentence like "I'll remember to run X
+first", which is not a promise to remember across sessions; the reminder says to ignore it then. If no `memory__save` succeeded in the run
+(saved or held for your review counts; refused does not; a save or a claim made before a retry still counts; a reply that ended in error, abort or truncation is not counted, and a truncated final reply is skipped because compaction may retry it), you get one interface line: `memory: the reply said it will remember
+something, but nothing was saved`, and the next prompt carries one short appended `memory-reminder` message that asks the
+model to save it now if it was such a promise, or to correct what it said. The reminder is appended after your next message like a `memory-changes`
+message; the frozen index is never rebuilt, so the prompt cache prefix does not move. No model call. It fires at most once per
+run, never in a subagent child or with `--no-memory`; when memory is read-only (protect off, or `--no-session`) the line says
+so and no reminder is sent, since the model could not save anyway.
+
 ## What the model sees: the frozen index
 
 At the first request of a session the extension stores one message (`memory-index`) **before** your first message, so your request is the last input of the first turn: the

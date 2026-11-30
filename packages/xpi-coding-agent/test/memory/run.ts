@@ -14,9 +14,8 @@
 // EVAL_KEEP=1            keep the directory (repository, store, sessions) of a passing run too; a failing run's is always kept,
 //                         and so is a passing long run's when a hard cache target failed in it (its requests.jsonl and
 //                         requests.jsonl.full.jsonl say why)
-// Results: test/memory/results/<stamp>.json (ignored by git). See docs/subagent.md, "Measuring memory (the memory eval)".
+// Results: test/memory/results/<stamp>.json (ignored by git; home written ~ and the temp directory $TMPDIR). See docs/subagent.md, "Measuring memory (the memory eval)".
 
-import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,10 +25,12 @@ import {
 	armProblem,
 	cliHelp,
 	estimateCost,
+	gitSha,
 	helpKnowsMemory,
 	type Job,
 	MODELS,
 	orderJobs,
+	portableResult,
 	removeInFlightAuth,
 	report,
 	runOne,
@@ -41,25 +42,6 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, "..", "..");
 const flag = (name: string) => (process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : undefined);
 const has = (name: string) => process.argv.includes(name);
-
-/** The commit of the build that was measured: the checkout that holds the CLI. */
-function gitSha(cli: string): string | undefined {
-	const cwd = dirname(cli);
-	try {
-		const sha = execFileSync("git", ["rev-parse", "HEAD"], { cwd, stdio: ["ignore", "pipe", "ignore"] })
-			.toString("utf8")
-			.trim();
-		const dirty = execFileSync("git", ["status", "--porcelain", "--untracked-files=no"], {
-			cwd,
-			stdio: ["ignore", "pipe", "ignore"],
-		})
-			.toString("utf8")
-			.trim();
-		return dirty ? `${sha}+dirty` : sha;
-	} catch {
-		return undefined;
-	}
-}
 
 function compare(): void {
 	const at = process.argv.indexOf("--compare");
@@ -76,6 +58,8 @@ async function main(): Promise<void> {
 	if (has("--selftest")) return selftest();
 	if (has("--compare")) return compare();
 	const cli = resolve(flag("--cli") ?? join(ROOT, "dist", "bundle", "cli.js"));
+	// Read now, not when the file is written: the checkout may change while the runs take hours.
+	const sha = gitSha(cli);
 	const help = cliHelp(cli);
 	const knowsMemory = helpKnowsMemory(help);
 	const models = (flag("--models") ?? "haiku55,haiku45").split(",").map((name) => MODELS[name] ?? name);
@@ -163,7 +147,7 @@ async function main(): Promise<void> {
 	const result: ResultFile = {
 		kind: "memory-eval",
 		cli,
-		gitSha: gitSha(cli),
+		gitSha: sha,
 		models,
 		arms,
 		runs,
@@ -171,7 +155,8 @@ async function main(): Promise<void> {
 		spent,
 		rows,
 	};
-	writeFileSync(file, JSON.stringify(result, null, 1));
+	// No local path in the file: the home directory is `~`, the temp directory `$TMPDIR`.
+	writeFileSync(file, JSON.stringify(portableResult(result), null, 1));
 	console.log(`\nspent $${spent.toFixed(4)}; results: ${file}`);
 	if (interrupted) process.exitCode = 130;
 }

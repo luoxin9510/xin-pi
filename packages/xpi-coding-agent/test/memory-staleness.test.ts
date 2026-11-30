@@ -1328,6 +1328,67 @@ describe("a rewrite across layers keeps gone anchors", () => {
 	});
 });
 
+describe("a rewrite across layers stores anchors as a fresh save would", () => {
+	it("project to global under the home directory: the carried anchor is stored as ~/...", async () => {
+		const ctx = setup();
+		const root = realpathSync(ctx.repo);
+		const savedHome = process.env.HOME;
+		process.env.HOME = root;
+		try {
+			await saveMemory(ctx.env, observed());
+			rmSync(join(ctx.repo, "src", "core", "side-call.ts"));
+			await saveMemory(
+				ctx.env,
+				observed({
+					layer: "global",
+					replaces: "project/side-call-note",
+					description: "side calls live in src/core/side-call.ts",
+					body: "Reworded: `src/core/side-call.ts` only.\n",
+				}),
+			);
+		} finally {
+			if (savedHome === undefined) delete process.env.HOME;
+			else process.env.HOME = savedHome;
+		}
+		const after = (await ctx.store.readLayer("global")).memories.find((m) => m.name === "side-call-note") as Stored;
+		expect(after.anchors).toEqual(["~/src/core/side-call.ts"]);
+	});
+
+	it("global to project: a gone ~/ anchor inside the project root is stored relative", async () => {
+		const ctx = setup();
+		const root = realpathSync(ctx.repo);
+		const home = "~/src/core/side-call.ts";
+		const savedHome = process.env.HOME;
+		process.env.HOME = root;
+		try {
+			await saveMemory(
+				ctx.env,
+				observed({
+					layer: "global",
+					description: "side calls have one helper",
+					body: `The helper is \`${home}\`.\n`,
+				}),
+			);
+			expect(((await ctx.store.readLayer("global")).memories[0] as Stored).anchors).toEqual([home]);
+			rmSync(join(ctx.repo, "src", "core", "side-call.ts"));
+			await saveMemory(
+				ctx.env,
+				observed({
+					layer: "project",
+					replaces: "global/side-call-note",
+					description: "side calls live in src/core/side-call.ts",
+					body: "Reworded: `src/core/side-call.ts` only.\n",
+				}),
+			);
+		} finally {
+			if (savedHome === undefined) delete process.env.HOME;
+			else process.env.HOME = savedHome;
+		}
+		const after = (await ctx.store.readLayer("project")).memories.find((m) => m.name === "side-call-note") as Stored;
+		expect(after.anchors).toEqual(["src/core/side-call.ts"]);
+	});
+});
+
 describe("a held flag accepted with the owner's own reason", () => {
 	it("is marked owner with a neutralised one-line reason; the model's own reason stays tainted", async () => {
 		const { env, store } = setup();

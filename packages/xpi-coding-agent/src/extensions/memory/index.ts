@@ -7,6 +7,7 @@ import { getAgentDir } from "../../config.ts";
 import type { ExtensionAPI, ExtensionContext } from "../../core/extensions/types.ts";
 import { isProtectEnforcing } from "../protect/dirs.ts";
 import { archiveUnconfirmed } from "./archive.ts";
+import { registerClaimNotice } from "./claim.ts";
 import { registerCommands } from "./commands.ts";
 import { saidEntries } from "./evidence.ts";
 import { GateError, removeMemory, saveMemory, todayLocal, validateOwnerText } from "./gate.ts";
@@ -19,8 +20,10 @@ import {
 	INDEX_TYPE,
 	indexDetails,
 	latestCustomMessage,
+	REMINDER_TYPE,
 	renderChangesMessage,
 	renderIndexMessage,
+	renderReminderMessage,
 } from "./inject.ts";
 import { refreshStatus } from "./live.ts";
 import { gitToplevel, projectKey } from "./paths.ts";
@@ -154,6 +157,7 @@ function registerTools(pi: ExtensionAPI, rt: Runtime): void {
 			} catch (error) {
 				return failure(error);
 			}
+			rt.savedThisRun = true;
 			afterWrite(rt, ctx, {
 				op: outcome.op,
 				layer: outcome.pending ? `pending/${outcome.layer}` : outcome.layer,
@@ -402,6 +406,8 @@ export default function memoryExtension(pi: ExtensionAPI) {
 
 	pi.registerMessageRenderer(INDEX_TYPE, renderIndexMessage);
 	pi.registerMessageRenderer(CHANGES_TYPE, renderChangesMessage);
+	pi.registerMessageRenderer(REMINDER_TYPE, renderReminderMessage);
+	registerClaimNotice(pi, rt);
 	registerSaid(pi, () => rt.active);
 	registerTaint(pi, () => rt.active);
 	registerUsageHook(pi, rt);
@@ -496,7 +502,9 @@ export default function memoryExtension(pi: ExtensionAPI) {
 				const message = messages[i] as { role?: string; customType?: string };
 				if (
 					message?.role === "custom" &&
-					(message.customType === INDEX_TYPE || message.customType === CHANGES_TYPE)
+					(message.customType === INDEX_TYPE ||
+						message.customType === CHANGES_TYPE ||
+						message.customType === REMINDER_TYPE)
 				)
 					messages.splice(i, 1);
 			}

@@ -253,7 +253,7 @@ interface CustomMessage<T = unknown> {
 
 Pi converts its content to a user message for model requests. `display` controls terminal rendering; `details` is not sent to the model.
 
-The built-in `memory` extension sends two custom messages: `memory-index` (the frozen index of long-term memories, once per session and before the first user message, user-role like the codemode announcement) and `memory-changes` (changes made by you since the index). See [Long-term memory](memory.md#what-the-model-sees-the-frozen-index) and [Session format](session-format.md#customentry).
+The built-in `memory` extension sends three custom messages: `memory-index` (the frozen index of long-term memories, once per session and before the first user message, user-role like the codemode announcement) and `memory-changes` (changes made by you since the index) and `memory-reminder` (a one-line reminder to save, after the model promised to remember and saved nothing). See [Long-term memory](memory.md#what-the-model-sees-the-frozen-index) and [Session format](session-format.md#customentry).
 
 ### BranchSummaryMessage
 

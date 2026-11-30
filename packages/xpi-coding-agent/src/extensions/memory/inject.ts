@@ -10,6 +10,7 @@ import { neutralise } from "./neutralise.ts";
 
 export const INDEX_TYPE = "memory-index";
 export const CHANGES_TYPE = "memory-changes";
+export const REMINDER_TYPE = "memory-reminder";
 export const WRITE_ENTRY = "memory-write";
 
 export interface IndexDetails {
@@ -280,6 +281,14 @@ export const renderChangesMessage: MessageRenderer<ChangesDetails> = (message, {
 		"dim",
 		`memory: ${count} change${count === 1 ? "" : "s"}${message.details?.reissued ? " (re-sent)" : ""}`,
 	);
+	if (expanded) text += `\n${theme.fg("dim", textOf(message.content))}`;
+	const box = new Box(outputPad, 1, (t) => theme.bg("customMessageBg", t));
+	box.addChild(new Text(text, 0, 0));
+	return box;
+};
+
+export const renderReminderMessage: MessageRenderer<{ at: string }> = (message, { expanded, outputPad }, theme) => {
+	let text = theme.fg("dim", "memory: reminder to save what was promised");
 	if (expanded) text += `\n${theme.fg("dim", textOf(message.content))}`;
 	const box = new Box(outputPad, 1, (t) => theme.bg("customMessageBg", t));
 	box.addChild(new Text(text, 0, 0));

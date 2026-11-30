@@ -1,9 +1,8 @@
 // The gate (spec 02 section 5, decisions 2, 5, 10, 18, 22, 23, 26): a pipeline of stages that a save passes before one
 // atomic write and one commit. Cheap string stages first. Later specs insert stages at the marked seam with `insertAfter`.
 
-import { isAbsolute } from "node:path";
 import type { CompleteOptions, CompleteResult } from "../../core/side-call.ts";
-import { candidatePaths, checkAnchors, extractAnchors, MAX_ANCHORS, resolveAnchor } from "./anchors.ts";
+import { candidatePaths, checkAnchors, extractAnchors, MAX_ANCHORS, resolveAnchor, storedAnchor } from "./anchors.ts";
 import { stageAudience } from "./audience.ts";
 import { stageDuplicate } from "./dedup.ts";
 import { GateError } from "./errors.ts";
@@ -393,14 +392,19 @@ async function stageAnchors(c: SaveContext): Promise<void> {
 
 /**
  * The target's stored anchors a `replaces` save keeps: gone now (or unchecked) and still named by the new words. A rewrite that
- * moves the memory to the other layer keeps gone `~/` and absolute anchors; moving project to global resolves a relative
- * anchor against the project root first (a global memory has no root).
+ * moves the memory to the other layer keeps its gone anchors, resolved against the project root and stored as
+ * `extractAnchors` stores them for the new layer: project to global collapses the home, global to project is relative
+ * again inside the project root. The root is looked up only when one of the two layers is the project.
  */
 async function carriedAnchors(c: SaveContext, text: string, fresh: readonly string[]): Promise<string[]> {
 	const stored = c.target?.anchors;
 	if (!c.target || c.confirmed || stored === undefined || stored.length === 0) return [];
 	try {
-		const root = c.env.projectRoot ? await gitToplevel(c.env.projectRoot) : undefined;
+		// Only a project layer on either side has a root to resolve or relativise against.
+		const root =
+			c.env.projectRoot && (c.target.layer === "project" || c.layer === "project")
+				? await gitToplevel(c.env.projectRoot)
+				: undefined;
 		const gone = (await missingAnchors(c.env, c.target.layer, stored)) ?? stored;
 		const tokens = candidatePaths(text);
 		const out: string[] = [];
@@ -408,14 +412,11 @@ async function carriedAnchors(c: SaveContext, text: string, fresh: readonly stri
 			if (!gone.includes(anchor)) continue;
 			let carried = anchor;
 			if (c.target.layer !== c.layer) {
-				const absolute = anchor.startsWith("~/") || isAbsolute(anchor);
-				if (!absolute) {
-					// project to global: a relative anchor becomes absolute; global to project holds no relative anchors
-					const resolved =
-						c.target.layer === "project" && c.layer === "global" ? resolveAnchor(anchor, root) : undefined;
-					if (resolved === undefined) continue;
-					carried = resolved;
-				}
+				// Moved between layers: resolve against the project root, then store as `extractAnchors` would for the new layer
+				// (project to global collapses the home; global to project is relative again inside the project root).
+				const resolved = resolveAnchor(anchor, root);
+				if (resolved === undefined) continue;
+				carried = storedAnchor(resolved, c.layer, root);
 			}
 			const abs = resolveAnchor(carried, root);
 			const named = tokens.some(

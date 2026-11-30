@@ -5,8 +5,8 @@
 钉版本：
 - xin-pi：`origin/main`（本次读取时的头，未记 sha）
 - 上游 pi：`upstream/main` = `b9aae3596`（2026-11-29，本地 remote 引用）
-- oh-my-pi：`/Users/nuckcole/Developer/oh-my-pi` @ `f0200abf`（2026-11-10）
-- 笔记库 `/Users/nuckcole/Developer/omp-study` 只当线索，下面 C 节的事实都已回源码或 docs 核过
+- oh-my-pi：`~/Developer/oh-my-pi` @ `f0200abf`（2026-11-10）
+- 笔记库 `~/Developer/omp-study` 只当线索，下面 C 节的事实都已回源码或 docs 核过
 
 ---
 
@@ -132,7 +132,7 @@
 
 ## C. oh-my-pi（omp）
 
-**omp 有内置 memory，而且很重。** 核实对象：`/Users/nuckcole/Developer/oh-my-pi` @ `f0200abf`，文档 `docs/memory.md`、`docs/mnemosyne-memory-backend.md`。（笔记 `omp-study/05-扩展与特色功能/记忆系统-五种后端.md` 与源码一致；但笔记"与 xpi 对照"里说 xpi 没有任何记忆后端，漏了 subagent 的 agent memory。）
+**omp 有内置 memory，而且很重。** 核实对象：`~/Developer/oh-my-pi` @ `f0200abf`，文档 `docs/memory.md`、`docs/mnemosyne-memory-backend.md`。（笔记 `omp-study/05-扩展与特色功能/记忆系统-五种后端.md` 与源码一致；但笔记"与 xpi 对照"里说 xpi 没有任何记忆后端，漏了 subagent 的 agent memory。）
 
 ### 总体设计
 - 互斥后端接口 `MemoryBackend`：`packages/coding-agent/src/memory-backend/types.ts:16`（`"off" | "local" | "hindsight" | "mnemopi" | "sharpshooter"`）、`:108-190`（接口）。`resolve.ts` 动态 import 非 local 后端。配置 `memory.backend`，**默认 `off`**。旧的 `memories.enabled: true` 自动迁移为 `local`（`config/settings.ts:3302`）。

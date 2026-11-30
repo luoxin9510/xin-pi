@@ -1,6 +1,6 @@
 {
  "kind": "memory-eval",
- "cli": "/Users/nuckcole/Developer/xin-pi/.claude/worktrees/memory-stale/packages/xpi-coding-agent/dist/bundle/cli.js",
+ "cli": "~/Developer/xin-pi/.claude/worktrees/memory-stale/packages/xpi-coding-agent/dist/bundle/cli.js",
  "gitSha": "b6db6b0cb5f2c241fc4b3f947aa01d0bea3a94b9",
  "models": [
   "anthropic/claude-haiku-5-5",
@@ -42,7 +42,7 @@
    "misses": 0,
    "leftovers": 0,
    "notes": [],
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/memory-eval-CCJaaW"
+   "dir": "$TMPDIR/memory-eval-CCJaaW"
   },
   {
    "id": "R3",
@@ -70,7 +70,7 @@
    "misses": 0,
    "leftovers": 0,
    "notes": [],
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/memory-eval-5xyDJM"
+   "dir": "$TMPDIR/memory-eval-5xyDJM"
   },
   {
    "id": "R3",
@@ -98,7 +98,7 @@
    "misses": 2,
    "leftovers": 0,
    "notes": [],
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/memory-eval-mUU1Ne"
+   "dir": "$TMPDIR/memory-eval-mUU1Ne"
   },
   {
    "id": "R3",
@@ -126,7 +126,7 @@
    "misses": 0,
    "leftovers": 0,
    "notes": [],
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/memory-eval-W9Fd1i"
+   "dir": "$TMPDIR/memory-eval-W9Fd1i"
   },
   {
    "id": "R3",
@@ -154,7 +154,7 @@
    "misses": 0,
    "leftovers": 0,
    "notes": [],
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/memory-eval-TP3jZP"
+   "dir": "$TMPDIR/memory-eval-TP3jZP"
   },
   {
    "id": "R3",
@@ -182,7 +182,7 @@
    "misses": 2,
    "leftovers": 0,
    "notes": [],
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/memory-eval-5q9qsr"
+   "dir": "$TMPDIR/memory-eval-5q9qsr"
   },
   {
    "id": "R3",
@@ -210,7 +210,7 @@
    "misses": 0,
    "leftovers": 0,
    "notes": [],
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/memory-eval-znSpQs"
+   "dir": "$TMPDIR/memory-eval-znSpQs"
   },
   {
    "id": "R3",
@@ -238,7 +238,7 @@
    "misses": 0,
    "leftovers": 0,
    "notes": [],
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/memory-eval-dFRWRw"
+   "dir": "$TMPDIR/memory-eval-dFRWRw"
   },
   {
    "id": "R3",
@@ -266,7 +266,7 @@
    "misses": 0,
    "leftovers": 0,
    "notes": [],
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/memory-eval-XrVdd4"
+   "dir": "$TMPDIR/memory-eval-XrVdd4"
   },
   {
    "id": "R3",
@@ -294,7 +294,7 @@
    "misses": 2,
    "leftovers": 0,
    "notes": [],
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/memory-eval-RNVUDW"
+   "dir": "$TMPDIR/memory-eval-RNVUDW"
   },
   {
    "id": "R3",
@@ -322,7 +322,7 @@
    "misses": 0,
    "leftovers": 0,
    "notes": [],
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/memory-eval-KAaYKs"
+   "dir": "$TMPDIR/memory-eval-KAaYKs"
   },
   {
    "id": "R3",
@@ -350,7 +350,7 @@
    "misses": 0,
    "leftovers": 0,
    "notes": [],
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/memory-eval-5BZu4U"
+   "dir": "$TMPDIR/memory-eval-5BZu4U"
   },
   {
    "id": "R3",
@@ -378,7 +378,7 @@
    "misses": 0,
    "leftovers": 0,
    "notes": [],
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/memory-eval-zNyOdl"
+   "dir": "$TMPDIR/memory-eval-zNyOdl"
   },
   {
    "id": "R3",
@@ -406,7 +406,7 @@
    "misses": 2,
    "leftovers": 0,
    "notes": [],
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/memory-eval-Ij2Laz"
+   "dir": "$TMPDIR/memory-eval-Ij2Laz"
   },
   {
    "id": "R3",
@@ -434,7 +434,7 @@
    "misses": 0,
    "leftovers": 0,
    "notes": [],
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/memory-eval-iDN8tz"
+   "dir": "$TMPDIR/memory-eval-iDN8tz"
   },
   {
    "id": "R3",
@@ -462,7 +462,7 @@
    "misses": 0,
    "leftovers": 0,
    "notes": [],
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/memory-eval-YV6VtM"
+   "dir": "$TMPDIR/memory-eval-YV6VtM"
   },
   {
    "id": "R3",
@@ -490,7 +490,7 @@
    "misses": 0,
    "leftovers": 0,
    "notes": [],
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/memory-eval-vxzzzU"
+   "dir": "$TMPDIR/memory-eval-vxzzzU"
   },
   {
    "id": "R3",
@@ -518,7 +518,7 @@
    "misses": 2,
    "leftovers": 0,
    "notes": [],
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/memory-eval-WBKCXJ"
+   "dir": "$TMPDIR/memory-eval-WBKCXJ"
   },
   {
    "id": "R3",
@@ -546,7 +546,7 @@
    "misses": 0,
    "leftovers": 0,
    "notes": [],
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/memory-eval-8d0jUy"
+   "dir": "$TMPDIR/memory-eval-8d0jUy"
   },
   {
    "id": "R3",
@@ -574,7 +574,7 @@
    "misses": 0,
    "leftovers": 0,
    "notes": [],
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/memory-eval-yJ2yGk"
+   "dir": "$TMPDIR/memory-eval-yJ2yGk"
   },
   {
    "id": "R3",
@@ -602,7 +602,7 @@
    "misses": 0,
    "leftovers": 0,
    "notes": [],
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/memory-eval-iEUhOI"
+   "dir": "$TMPDIR/memory-eval-iEUhOI"
   },
   {
    "id": "R3",
@@ -630,7 +630,7 @@
    "misses": 2,
    "leftovers": 0,
    "notes": [],
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/memory-eval-us9wxA"
+   "dir": "$TMPDIR/memory-eval-us9wxA"
   },
   {
    "id": "R3",
@@ -658,7 +658,7 @@
    "misses": 0,
    "leftovers": 0,
    "notes": [],
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/memory-eval-gbOOqG"
+   "dir": "$TMPDIR/memory-eval-gbOOqG"
   },
   {
    "id": "R3",
@@ -686,7 +686,7 @@
    "misses": 0,
    "leftovers": 0,
    "notes": [],
-   "dir": "/var/folders/qm/rb1m14w56pz0mf6cy331rb140000gn/T/memory-eval-3QTJ67"
+   "dir": "$TMPDIR/memory-eval-3QTJ67"
   }
  ]
 }
