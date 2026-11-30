@@ -1,8 +1,8 @@
 // `/memory promote <name>` (spec 03 section 9, decision 8): a memory that has proved itself becomes a rule in an
 // instruction file the owner reviews and versions, and leaves the store. Owner-run only; the model cannot promote.
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import { getAgentDir } from "../../config.ts";
 import type { ExtensionAPI, ExtensionCommandContext } from "../../core/extensions/types.ts";
 import { INSTRUCTION_FILES } from "./audience.ts";
@@ -60,17 +60,32 @@ function contextFilesOf(rt: Runtime, ctx: ExtensionCommandContext): ContextFile[
 	}
 }
 
-/** The default target: the project root's instruction file (global memories: the agent directory's AGENTS.md). */
-export function defaultTarget(layer: Stored["layer"], cwd: string): string {
-	if (layer === "global") return join(getAgentDir(), "AGENTS.md");
-	for (const name of INSTRUCTION_FILES) if (existsSync(join(cwd, name))) return join(cwd, name);
-	return join(cwd, "AGENTS.md");
+/** The directory a layer promotes into: the project root (project layer) or the agent directory (global layer). */
+export const targetDir = (layer: Stored["layer"], cwd: string): string => (layer === "global" ? getAgentDir() : cwd);
+
+/** True when `path` is a symbolic link (a link is never written through). */
+export function isSymlink(path: string): boolean {
+	try {
+		return lstatSync(path).isSymbolicLink();
+	} catch {
+		return false;
+	}
 }
 
-const insideAgentDir = (path: string): boolean => {
-	const rel = relative(resolve(getAgentDir()), resolve(path));
-	return rel !== "" && !rel.startsWith("..") && !rel.startsWith("/");
-};
+/**
+ * The files a memory can be promoted into (decision 47): the instruction files that exist in the layer's directory, the
+ * one the session loads first on top; `AGENTS.md` there when none exists. Symlinks are not offered.
+ */
+export function promoteTargets(layer: Stored["layer"], cwd: string): string[] {
+	const dir = targetDir(layer, cwd);
+	const found = INSTRUCTION_FILES.map((name) => join(dir, name)).filter(
+		(path) => existsSync(path) && !isSymlink(path),
+	);
+	return found.length > 0 ? found : [join(dir, "AGENTS.md")];
+}
+
+/** The default target: the project root's instruction file (global memories: the agent directory's AGENTS.md). */
+export const defaultTarget = (layer: Stored["layer"], cwd: string): string => promoteTargets(layer, cwd)[0] as string;
 
 export async function promoteMemory(
 	pi: ExtensionAPI,
@@ -81,13 +96,13 @@ export async function promoteMemory(
 	if (!ctx.hasUI) return say(ctx, "promote is the owner's act: it needs an interactive session", "warning");
 	const env = gateEnv(rt, ctx);
 	const ref = `${found.layer}/${found.name}`;
-	const loaded = contextFilesOf(rt, ctx).map((f) => f.path);
-	const first = defaultTarget(found.layer, ctx.cwd);
-	const choices = [...new Set([first, ...loaded])];
+	const choices = promoteTargets(found.layer, ctx.cwd);
+	const first = choices[0] as string;
 	const target =
 		choices.length === 1 ? first : await ctx.ui.select(`memory promote ${ref}: add to which file?`, choices);
 	if (target === undefined) return say(ctx, "cancelled");
-	const projectFile = !insideAgentDir(target);
+	if (isSymlink(target)) return say(ctx, `${target} is a symbolic link: it is not changed`, "warning");
+	const projectFile = found.layer === "project";
 	if (projectFile && !ctx.isProjectTrusted())
 		return say(ctx, "this folder is not trusted: a project instruction file is not changed", "warning");
 	const rule = await ctx.ui.editor(`memory promote ${ref} -> ${basename(target)}`, draftRule(found));
