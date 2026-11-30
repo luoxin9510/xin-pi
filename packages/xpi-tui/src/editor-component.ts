@@ -26,8 +26,11 @@ export interface EditorComponent extends Component {
 	// Callbacks (required)
 	// =========================================================================
 
-	/** Called when user submits (e.g., Enter key) */
-	onSubmit?: (text: string) => void;
+	/**
+	 * Called when user submits (e.g., Enter key). `options.pastedSpans` lists the `[start, end)` ranges of `text` (as
+	 * passed, after any trim) that the user pasted, short or long; an editor with no paste concept omits it.
+	 */
+	onSubmit?: (text: string, options?: { pastedSpans?: Array<[number, number]> }) => void;
 
 	/** Called when text changes */
 	onChange?: (text: string) => void;
