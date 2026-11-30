@@ -21,7 +21,7 @@ export type EditRenderState = {
 type RenderableEditArgs = {
 	path?: string;
 	file_path?: string;
-	edits?: Edit[];
+	edits?: Edit[] | string;
 	oldText?: string;
 	newText?: string;
 };
@@ -56,7 +56,9 @@ function getEditCallRenderComponent(state: EditRenderState, lastComponent: unkno
 	state.callComponent = component;
 	return component;
 }
-function getRenderablePreviewInput(args: RenderableEditArgs | undefined): { path: string; edits: Edit[] } | null {
+export function getRenderablePreviewInput(
+	args: RenderableEditArgs | undefined,
+): { path: string; edits: Edit[] } | null {
 	if (!args) {
 		return null;
 	}
@@ -66,12 +68,21 @@ function getRenderablePreviewInput(args: RenderableEditArgs | undefined): { path
 		return null;
 	}
 
+	// Some models send `edits` as a JSON string; the transcript keeps that form, so parse it here as the tool does.
+	let edits: unknown = args.edits;
+	if (typeof edits === "string") {
+		try {
+			edits = JSON.parse(edits);
+		} catch {
+			edits = undefined;
+		}
+	}
 	if (
-		Array.isArray(args.edits) &&
-		args.edits.length > 0 &&
-		args.edits.every((edit) => typeof edit?.oldText === "string" && typeof edit?.newText === "string")
+		Array.isArray(edits) &&
+		edits.length > 0 &&
+		edits.every((edit) => typeof edit?.oldText === "string" && typeof edit?.newText === "string")
 	) {
-		return { path, edits: args.edits };
+		return { path, edits: edits as Edit[] };
 	}
 
 	if (typeof args.oldText === "string" && typeof args.newText === "string") {
