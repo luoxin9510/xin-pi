@@ -105,7 +105,7 @@ Linux with the npm installation of xpi.
 | Command | Description |
 |---------|-------------|
 | `/protect [off\|on]` | Show the protected paths and whether protection is on; `off` and `on` switch it for this session only, bash check included (built-in `protect` extension, [Protected paths](protect.md)) |
-| `/memory [list\|show <name>\|edit <name>\|undo [<commit>]\|log [n]\|purge <layer/name>\|review\|adopt]` | Long-term memory: list, show, edit in the editor, revert the session's last write or a commit, git log, purge from the store and its history, review the items held for you, adopt the older layer of a moved repository (built-in `memory` extension, [Long-term memory](memory.md)) |
+| `/memory [list\|show <name>\|edit <name>\|undo [<commit>]\|log [n]\|purge <layer/name>\|review\|promote <name>\|adopt]` | Long-term memory: list, show, edit in the editor, revert the session's last write or a commit, git log, purge from the store and its history, review the items held for you and the memories saved with no model check, promote a memory into an instruction file, adopt the older layer of a moved repository (built-in `memory` extension, [Long-term memory](memory.md)) |
 | `/commit [hint] [--yes]` | Draft a commit message for the staged changes with a small model, edit it, and commit (built-in `commit` extension) |
 
 `/commit` reads `git diff --cached`. With nothing staged it offers to stage tracked changes (`git add -u`); untracked

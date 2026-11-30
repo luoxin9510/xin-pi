@@ -49,7 +49,7 @@ What xin-pi adds to pi:
   ([docs/protect.md](docs/protect.md)).
 - **Long-term memory**: say "remember that ..." and the agent saves a memory in a git store under `~/.pi/agent/memory/` through
   a gate (your quote is checked against what you typed, secrets and prompt markup are refused), shows one line, and lets
-  you undo it with `/memory undo`; the next session starts with the index as one frozen message that does not disturb the
+  you undo it with `/memory undo`, and `/memory promote` turns a proven one into an `AGENTS.md` rule; the next session starts with the index as one frozen message that does not disturb the
   prompt cache. A session that read web pages or an MCP server holds what it learned for your review (`/memory review`).
   On by default; `--no-memory` turns it off ([docs/memory.md](docs/memory.md)).
 - **Checks after edits**: name your type-check or lint commands in the `checks.commands` setting and xpi runs them after
