@@ -1,7 +1,7 @@
 // `/memory promote <name>` (spec 03 section 9, decision 8): a memory that has proved itself becomes a rule in an
 // instruction file the owner reviews and versions, and leaves the store. Owner-run only; the model cannot promote.
 
-import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readFileSync, writeSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { getAgentDir } from "../../config.ts";
 import type { ExtensionAPI, ExtensionCommandContext } from "../../core/extensions/types.ts";
@@ -12,7 +12,7 @@ import { subjectOf } from "./git.ts";
 import { announce } from "./inject.ts";
 import { type ContextFile, coveredBy, refusalText } from "./instruction-files.ts";
 import { neutralise, textProblem } from "./neutralise.ts";
-import { indexRel, memoryRel } from "./paths.ts";
+import { gitToplevel, indexRel, memoryRel } from "./paths.ts";
 import { afterWrite, gateEnv, type Runtime, say } from "./runtime.ts";
 import { secretProblem } from "./secrets.ts";
 import { reconcileForCommand } from "./startcheck.ts";
@@ -87,6 +87,16 @@ export function promoteTargets(layer: Stored["layer"], cwd: string): string[] {
 /** The default target: the project root's instruction file (global memories: the agent directory's AGENTS.md). */
 export const defaultTarget = (layer: Stored["layer"], cwd: string): string => promoteTargets(layer, cwd)[0] as string;
 
+/** Writes `text` to `path` without following a symbolic link at `path` (one swapped in while the owner was editing). */
+export function writeNoFollow(path: string, text: string): void {
+	const fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW, 0o644);
+	try {
+		writeSync(fd, text);
+	} finally {
+		closeSync(fd);
+	}
+}
+
 export async function promoteMemory(
 	pi: ExtensionAPI,
 	rt: Runtime,
@@ -96,7 +106,8 @@ export async function promoteMemory(
 	if (!ctx.hasUI) return say(ctx, "promote is the owner's act: it needs an interactive session", "warning");
 	const env = gateEnv(rt, ctx);
 	const ref = `${found.layer}/${found.name}`;
-	const choices = promoteTargets(found.layer, ctx.cwd);
+	const root = (await gitToplevel(ctx.cwd)) ?? ctx.cwd;
+	const choices = promoteTargets(found.layer, root);
 	const first = choices[0] as string;
 	const target =
 		choices.length === 1 ? first : await ctx.ui.select(`memory promote ${ref}: add to which file?`, choices);
@@ -131,7 +142,13 @@ export async function promoteMemory(
 	if (refused) return say(ctx, refused, "warning");
 	if (!overlap) {
 		mkdirSync(dirname(target), { recursive: true });
-		writeFileSync(target, appendRule(existing, rule));
+		try {
+			writeNoFollow(target, appendRule(existing, rule));
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "ELOOP" || isSymlink(target))
+				return say(ctx, `${target} is a symbolic link: it is not changed`, "warning");
+			throw error;
+		}
 	}
 	// Only after the rule is in the file: the memory leaves the store.
 	const done = await env.store.transact([file, index], async () => {

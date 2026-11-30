@@ -105,8 +105,7 @@ works for Chinese, English and mixed text without a tokeniser. With `--no-contex
 A save is checked by **one side model call** (`memory.dedup.model`, default `haiku`; the cost is recorded as usage
 `ext:memory`). It sees the new memory, your quoted words for a `told` memory, and the index lines (name, type, description,
 never the bodies) of both layers, without the memory `replaces` names. Each field travels in a block tagged with a random id
-that the memory text cannot know, and a memory whose name, description or body has a line that imitates a section heading
-("NEW memory", "OWNER'S WORDS", "EXISTING memories") or a block tag is refused. The reason the judge gives is English, at most
+that the memory text cannot know, and a memory whose name, description or body has a line that is one of those block tags (`<new_memory`, `<owner_words`, `<existing_memories`, open or close) is refused. The reason the judge gives is English, at most
 120 characters, and is cleaned before it is shown. It answers two things. First, whether the quote
 supports the memory: a quote that does not (the memory says more than you did) fails the save with the reason. Second, whether
 the memory repeats or contradicts a saved one: the save then fails with the old text, and the model either passes `replaces`
@@ -199,7 +198,7 @@ not load them and leaves the question for the next interactive session. The froz
 | `/memory log [n]` | `git log --oneline` of the store |
 | `/memory purge <layer/name>` | Remove a memory from the store **and from its git history** (one `git filter-branch` index filter, reflog expiry, `gc`; the message reports the number of rewritten commits); needs a UI and a yes |
 | `/memory review` | The pending items: accept (one commit, `Confirmed-By: owner`; the checks run again), edit, reject, skip; then the memories saved with no model check: edit, remove, skip (a skip writes nothing, so the memory is listed again next time) |
-| `/memory promote <name>` | Turn a memory that proved itself into a rule: pick the instruction file (only `AGENTS.override.md`, `AGENTS.md` or `CLAUDE.md` in the project root for a project memory, or in the agent directory for a global one, default `AGENTS.md`; a symbolic link is refused), edit the drafted bullet (the description and its **How to apply:** line), and it is appended under `## Rules from memory`; only then the memory is removed (commit `promote ...` with `Promoted-To` and, for a told memory, your quote as `Evidence`). A project file is left uncommitted for you to review; it needs a trusted folder. If the file already says it, only removal is offered. The model cannot promote |
+| `/memory promote <name>` | Turn a memory that proved itself into a rule: pick the instruction file (only `AGENTS.override.md`, `AGENTS.md` or `CLAUDE.md` in the project root (the git top directory of the working directory) for a project memory, or in the agent directory for a global one, default `AGENTS.md`; a symbolic link is refused), edit the drafted bullet (the description and its **How to apply:** line), and it is appended under `## Rules from memory`; only then the memory is removed (commit `promote ...` with `Promoted-To` and, for a told memory, your quote as `Evidence`). A project file is left uncommitted for you to review; it needs a trusted folder. If the file already says it, only removal is offered. The model cannot promote |
 | `/memory adopt` | Move the older project layer of a moved repository to the current key |
 
 Commands that change the store run only when the session is idle. `purge` cannot rewrite session files: the text of a purged

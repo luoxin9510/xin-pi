@@ -93,6 +93,12 @@ export async function projectRoot(cwd: string): Promise<string | undefined> {
 	return basename(common) === ".git" ? dirname(common) : common;
 }
 
+/** The top directory of the working tree that holds `cwd` (the current worktree, not the main checkout), if any. */
+export async function gitToplevel(cwd: string): Promise<string | undefined> {
+	const top = await gitOut(cwd, ["rev-parse", "--show-toplevel"]);
+	return top ? top : undefined;
+}
+
 /** The project key of `cwd`, or undefined outside a git repository (only the global layer exists then). */
 export async function projectKey(cwd: string): Promise<string | undefined> {
 	const root = await projectRoot(cwd);

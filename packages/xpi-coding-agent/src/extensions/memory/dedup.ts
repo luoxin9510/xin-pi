@@ -69,9 +69,8 @@ export interface DedupAnswer {
 	reason?: string;
 }
 
-/** Lines that would pass for a section of the prompt, or a block tag, inside a field. */
-const FORGED =
-	/^\s*(?:NEW memory\b|OWNER'S WORDS\b|EXISTING memories\b|<\/?\s*(?:new_memory|owner_words|existing_memories)\b)/im;
+/** Lines that carry one of the prompt's block tags (open or close) inside a field. */
+const FORGED = /^\s*<\/?\s*(?:new_memory|owner_words|existing_memories)\b/m;
 
 /** The refusal when a field of the memory imitates the judge's sections; undefined when it is clean. */
 export function forgedSection(memory: { name: string; description: string; body: string }): string | undefined {
@@ -81,7 +80,7 @@ export function forgedSection(memory: { name: string; description: string; body:
 		["body", memory.body],
 	] as const)
 		if (FORGED.test(text))
-			return `${field} has a line that looks like a section heading of the duplicate check ("NEW memory", "OWNER'S WORDS", "EXISTING memories") or a block tag: rephrase it`;
+			return `${field} has a line that looks like a block tag of the duplicate check (<new_memory>, <owner_words>, <existing_memories>): rephrase it`;
 	return undefined;
 }
 

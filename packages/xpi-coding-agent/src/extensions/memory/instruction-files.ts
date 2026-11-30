@@ -13,6 +13,8 @@ export interface ContextFile {
 export const MIN_SENTENCE = 20;
 /** A sentence must be found within this many adjacent lines of a file (not spread over the whole file). */
 export const WINDOW = 3;
+/** A blank-line paragraph of up to this many lines counts as one window (a hard-wrapped copy), longer ones do not. */
+export const MAX_PARAGRAPH = 6;
 const GRAM = 4;
 
 const grams = (text: string): Set<string> => {
@@ -49,27 +51,39 @@ export function coveredBy(text: string, files: readonly ContextFile[], threshold
 	if (sentences.length === 0) return undefined;
 	for (const file of files) {
 		const lines = file.content.split("\n").map((raw) => ({ raw, grams: grams(normalise(raw).text) }));
-		const windows: Array<{ start: number; grams: Set<string> }> = [];
-		for (let start = 0; start < lines.length; start++) {
+		const windows: Array<{ start: number; len: number; grams: Set<string> }> = [];
+		const add = (start: number, len: number) => {
 			const union = new Set<string>();
-			for (const l of lines.slice(start, start + WINDOW)) for (const g of l.grams) union.add(g);
-			windows.push({ start, grams: union });
+			for (const l of lines.slice(start, start + len)) for (const g of l.grams) union.add(g);
+			windows.push({ start, len, grams: union });
+		};
+		for (let start = 0; start < lines.length; start++) add(start, WINDOW);
+		// A hard-wrapped paragraph is one window, so an exact copy over more than WINDOW lines is still found.
+		for (let start = 0; start < lines.length; ) {
+			if ((lines[start]?.raw ?? "").trim() === "") {
+				start++;
+				continue;
+			}
+			let end = start;
+			while (end < lines.length && (lines[end]?.raw ?? "").trim() !== "") end++;
+			if (end - start > WINDOW && end - start <= MAX_PARAGRAPH) add(start, end - start);
+			start = end;
 		}
 		let covered = 0;
 		let best: { score: number; index: number } | undefined;
 		for (const sentence of sentences) {
 			if (sentence.grams.size === 0) continue;
-			let top: { score: number; start: number } | undefined;
+			let top: { score: number; start: number; len: number } | undefined;
 			for (const w of windows) {
 				let hit = 0;
 				for (const g of sentence.grams) if (w.grams.has(g)) hit++;
 				const score = hit / sentence.grams.size;
-				if (top === undefined || score > top.score) top = { score, start: w.start };
+				if (top === undefined || score > top.score) top = { score, start: w.start, len: w.len };
 			}
 			if (top === undefined || top.score < threshold) continue;
 			covered++;
 			const start = top.start;
-			lines.slice(start, start + WINDOW).forEach((l, offset) => {
+			lines.slice(start, start + top.len).forEach((l, offset) => {
 				let h = 0;
 				for (const g of sentence.grams) if (l.grams.has(g)) h++;
 				const score = h / sentence.grams.size;
