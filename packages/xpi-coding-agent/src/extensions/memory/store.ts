@@ -14,7 +14,7 @@ import {
 	writeSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import { type Memory, parseMemory, type Stored } from "./format.ts";
+import { type Memory, parseMemory, renderIndex, type Stored } from "./format.ts";
 import { commitMessage, type GitResult, type GitRunner, runGit, type Trailers } from "./git.ts";
 import { assertSafePath, headRecordPath, type Layer, layerRel, stateDir, storeRoot } from "./paths.ts";
 
@@ -352,19 +352,59 @@ export class MemoryStore {
 		return sha.slice(0, 7);
 	}
 
-	/** Reverts one commit as a new commit that carries the trailers. Call inside `exclusive`. */
+	/**
+	 * Undoes one commit as a new commit that carries the trailers: the files it touched go back to their state before it
+	 * (the index files `MEMORY.md` are derived, so they are rebuilt from the files, never reverted). Refused when a later
+	 * commit changed one of those files. Call inside `exclusive`.
+	 */
 	async revert(sha: string, subject: string, trailers: Trailers): Promise<string> {
-		const result = await this.run(["revert", "--no-commit", sha]);
-		if (result.code !== 0) {
-			await this.run(["revert", "--abort"]);
-			await this.run(["reset", "-q", "--hard", "HEAD"]);
-			throw new Error(
-				`memory: the revert conflicts with later changes and was aborted: ${(result.stderr || result.stdout).trim().split("\n")[0]}`,
-			);
+		const touched = await this.run(["diff-tree", "--root", "--no-commit-id", "--name-only", "-r", sha]);
+		if (touched.code !== 0)
+			throw new Error(`memory: cannot read the commit: ${touched.stderr.trim().split("\n")[0]}`);
+		const all = touched.stdout.split("\n").filter((line) => line !== "");
+		const isIndex = (path: string) => path.endsWith("/MEMORY.md");
+		const files = all.filter((path) => !isIndex(path));
+		if (files.length > 0) {
+			const later = await this.run(["log", "--format=%h", `${sha}..HEAD`, "--", ...files]);
+			if (later.stdout.trim() !== "")
+				throw new Error(
+					"memory: the undo conflicts with later changes to the same memory and was refused: undo the later change first",
+				);
 		}
-		const staged = await this.run(["diff", "--cached", "--quiet"]);
-		if (staged.code === 0) throw new Error("memory: reverting that commit changes nothing");
-		return this.commitStaged(subject, trailers);
+		const hasParent = (await this.run(["rev-parse", "--verify", "-q", `${sha}^`])).code === 0;
+		try {
+			for (const path of files) {
+				assertSafePath(this.root, path);
+				const before = hasParent && (await this.run(["cat-file", "-e", `${sha}^:${path}`])).code === 0;
+				if (before) await this.run(["checkout", `${sha}^`, "--", path]);
+				else await this.run(["rm", "-q", "-f", "--ignore-unmatch", "--", path]);
+			}
+			const dirs = new Set(
+				all.map((path) => dirname(path)).filter((dir) => dir === "global" || dir.startsWith("projects/")),
+			);
+			for (const dir of dirs) {
+				const out: LayerContents = { memories: [], unreadable: [] };
+				let names: string[] = [];
+				try {
+					names = readdirSync(join(this.root, dir));
+				} catch {}
+				for (const file of names.sort()) {
+					if (!file.endsWith(".md") || file === "MEMORY.md") continue;
+					const text = readIfExists(join(this.root, dir, file));
+					if (text !== null) this.parseInto(file, text, dir === "global" ? "global" : "project", out);
+				}
+				const rendered = renderIndex(out.memories);
+				if (rendered === "" && readIfExists(join(this.root, dir, "MEMORY.md")) === null) continue;
+				atomicWrite(join(this.root, dir, "MEMORY.md"), rendered);
+				await this.run(["add", "--", `${dir}/MEMORY.md`]);
+			}
+			const staged = await this.run(["diff", "--cached", "--quiet"]);
+			if (staged.code === 0) throw new Error("memory: reverting that commit changes nothing");
+			return await this.commitStaged(subject, trailers);
+		} catch (error) {
+			await this.run(["reset", "-q", "--hard", "HEAD"]);
+			throw error;
+		}
 	}
 
 	// ---------------------------------------------------------------------------------------------- reading

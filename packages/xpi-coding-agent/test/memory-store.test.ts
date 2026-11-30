@@ -584,6 +584,44 @@ describe("git", () => {
 		await expect(store.exclusive(async () => undefined)).rejects.toBeInstanceOf(GuardError);
 	});
 
+	it("undoes an older commit after a later write in the same layer, and rebuilds the index from the files", async () => {
+		const { env, store } = setup();
+		await saveMemory(env, told);
+		const second = await saveMemory(env, { ...observed, name: "second-one", type: "user" });
+		await saveMemory(env, { ...observed, name: "third-one", type: "user" });
+		const target = (await store.extensionCommits(10)).find((c) => c.sha.startsWith(second.commit))?.sha as string;
+		await store.exclusive(() => store.revert(target, "undo second", { Origin: "owner" }));
+		expect(existsSync(join(store.root, "global", "second-one.md"))).toBe(false);
+		expect(existsSync(join(store.root, "global", "third-one.md"))).toBe(true);
+		const index = readFileSync(join(store.root, "global", "MEMORY.md"), "utf8");
+		expect(index).toContain("(third-one.md)");
+		expect(index).toContain(`(${told.name}.md)`);
+		expect(index).not.toContain("second-one");
+		expect(git(store.root, "status", "--porcelain")).toBe("");
+		// a later change to the same memory file refuses the undo
+		await saveMemory(env, {
+			...observed,
+			name: "third-one",
+			type: "user",
+			replaces: "third-one",
+			description: "again",
+		});
+		const first = (await store.extensionCommits(10)).filter((c) => c.subject.includes("third-one")).at(-1);
+		await expect(
+			store.exclusive(() => store.revert(first?.sha as string, "undo third", { Origin: "owner" })),
+		).rejects.toThrow(/later changes/);
+	});
+
+	it("undoes the first memory of a layer and leaves an empty index", async () => {
+		const { env, store } = setup();
+		const saved = await saveMemory(env, told);
+		const target = (await store.extensionCommits(10)).find((c) => c.sha.startsWith(saved.commit))?.sha as string;
+		await store.exclusive(() => store.revert(target, "undo first", { Origin: "owner" }));
+		expect(existsSync(join(store.root, "global", `${told.name}.md`))).toBe(false);
+		expect(readFileSync(join(store.root, "global", "MEMORY.md"), "utf8")).toBe("");
+		expect(git(store.root, "status", "--porcelain")).toBe("");
+	});
+
 	it("gives an older store the .gitignore lines once", async () => {
 		const { env, store } = setup();
 		await saveMemory(env, told);
