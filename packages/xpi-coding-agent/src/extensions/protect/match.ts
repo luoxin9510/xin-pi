@@ -73,6 +73,36 @@ function build(entries: readonly unknown[], platform: NodeJS.Platform) {
 	return ignore({ ignorecase: isCaseInsensitive(platform) }).add(validEntries(entries).entries);
 }
 
+/** Tests paths against a rule set; the patterns are compiled once, so a command with many paths builds them once. */
+export function levelMatcher(
+	rules: ProtectRules,
+	platform: NodeJS.Platform = process.platform,
+): (rawPath: string, cwd: string) => ProtectLevel | undefined {
+	const secret = build(rules.secret, platform);
+	const readOnly = build(rules.readOnly, platform);
+	return (rawPath, cwd) => {
+		const resolved = resolveToCwd(rawPath, cwd);
+		const root = resolve(cwd);
+		const real = realPathOf(resolved);
+		const realRoot = realPathOf(root);
+		const candidates = new Set<string>();
+		for (const [path, base] of [
+			[resolved, root],
+			[real, realRoot],
+		] as const) {
+			const relative = relativeForMatch(path, base, platform);
+			if (relative !== undefined) candidates.add(relative);
+		}
+		if (candidates.size === 0) return undefined;
+		// `.git/` does not match `.git` itself (a file in a worktree), so each candidate is also tested as a directory.
+		const matches = (matcher: ReturnType<typeof build>): boolean =>
+			[...candidates].some((candidate) => matcher.ignores(candidate) || matcher.ignores(`${candidate}/`));
+		if (matches(secret)) return "secret";
+		if (matches(readOnly)) return "readOnly";
+		return undefined;
+	};
+}
+
 /**
  * The protection level of the file `rawPath` names (as a tool receives it: `~`, `@`, relative), or undefined. A path
  * matching both lists is a secret. `rawPath` must not carry a scheme; the caller skips those.
@@ -83,25 +113,5 @@ export function protectLevel(
 	cwd: string,
 	platform: NodeJS.Platform = process.platform,
 ): ProtectLevel | undefined {
-	const resolved = resolveToCwd(rawPath, cwd);
-	const root = resolve(cwd);
-	const real = realPathOf(resolved);
-	const realRoot = realPathOf(root);
-	const candidates = new Set<string>();
-	for (const [path, base] of [
-		[resolved, root],
-		[real, realRoot],
-	] as const) {
-		const relative = relativeForMatch(path, base, platform);
-		if (relative !== undefined) candidates.add(relative);
-	}
-	if (candidates.size === 0) return undefined;
-	const secret = build(rules.secret, platform);
-	const readOnly = build(rules.readOnly, platform);
-	// `.git/` does not match `.git` itself (a file in a worktree), so each candidate is also tested as a directory.
-	const matches = (matcher: ReturnType<typeof build>): boolean =>
-		[...candidates].some((candidate) => matcher.ignores(candidate) || matcher.ignores(`${candidate}/`));
-	if (matches(secret)) return "secret";
-	if (matches(readOnly)) return "readOnly";
-	return undefined;
+	return levelMatcher(rules, platform)(rawPath, cwd);
 }

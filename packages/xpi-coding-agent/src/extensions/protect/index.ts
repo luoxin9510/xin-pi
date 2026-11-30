@@ -1,17 +1,21 @@
 // protect extension entry: blocks file tools from reading secrets and from writing protected paths. Patterns are
-// gitignore patterns from the `protect` settings, after the defaults below. A backstop against mistakes, not a sandbox:
-// `bash` and codemode `exec` commands are not parsed. `/protect off` and `/protect on` switch it for this session.
+// gitignore patterns from the `protect` settings, after the defaults below. A backstop against mistakes, not a sandbox.
+// `bash` commands are read for the usual ways to write a file (and, for secrets, to read one) before they run
+// (`shell.ts`, `bash-check.ts`); `powershell` and codemode `exec` are not parsed. `/protect off` and `/protect on`
+// switch it for this session.
 
 import type { ExtensionAPI, ExtensionContext } from "../../core/extensions/types.ts";
 import { SETTINGS_DEFAULTS } from "../../core/settings-defaults.ts";
+import { findProtectedAccess, reasonForCommand } from "./bash-check.ts";
 import { type ProtectLevel, type ProtectRules, protectLevel, validEntries } from "./match.ts";
 
 const SCHEME = /^@?[a-z][a-z0-9+.-]*:\/\//i;
 
+const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+
 /** The effective lists: defaults, then the user's entries, then the project's (the settings layers arrive concatenated). */
 function readRules(pi: ExtensionAPI): ProtectRules {
 	const settings = pi.getSettings().protect;
-	const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 	return {
 		secret: [...SETTINGS_DEFAULTS.protect.secret, ...list(settings?.secret)],
 		readOnly: [...SETTINGS_DEFAULTS.protect.readOnly, ...list(settings?.readOnly)],
@@ -36,6 +40,32 @@ export default function protect(pi: ExtensionAPI) {
 		else console.error(text);
 	}
 
+	const exemptList = (): unknown[] => [
+		...SETTINGS_DEFAULTS.protect.bashExempt,
+		...list(pi.getSettings().protect?.bashExempt),
+	];
+
+	/** Once per session: entries that are not strings, or a list that is not an array, in any of the three lists. */
+	function warnBadEntries(ctx: ExtensionContext, rules: ProtectRules, exempt: readonly unknown[]): void {
+		if (warnedBadEntries) return;
+		const lists = pi.getSettings().protect;
+		const notLists = [lists?.secret, lists?.readOnly, lists?.bashExempt].filter(
+			(value) => value !== undefined && !Array.isArray(value),
+		).length;
+		const skipped =
+			validEntries(rules.secret).skipped +
+			validEntries(rules.readOnly).skipped +
+			validEntries(exempt).skipped +
+			notLists;
+		if (skipped === 0) return;
+		warnedBadEntries = true;
+		say(
+			ctx,
+			`${skipped} entr${skipped === 1 ? "y" : "ies"} in the protect settings are not strings (or a list is not an array) and are skipped`,
+			"warning",
+		);
+	}
+
 	pi.on("session_start", () => {
 		enabled = true;
 		warnedBadEntries = false;
@@ -43,25 +73,30 @@ export default function protect(pi: ExtensionAPI) {
 
 	pi.on("tool_call", (event, ctx) => {
 		if (!enabled) return undefined;
+		// Keyed by tool name: `bash` has the `exec` effect, like `powershell`, which is not checked. A codemode script's
+		// nested `tools.bash(...)` arrives here too, with the command it really runs.
+		if (event.toolName === "bash") {
+			const command = (event.input as Record<string, unknown>).command;
+			if (pi.getSettings().protect?.bash === false || typeof command !== "string") return undefined;
+			const rules = readRules(pi);
+			const exempt = exemptList();
+			warnBadEntries(ctx, rules, exempt);
+			const hit = findProtectedAccess(rules, exempt, command, ctx.cwd);
+			if (hit === undefined) return undefined;
+			if (ctx.hasUI) {
+				const { access, path, level } = hit.first;
+				ctx.ui.notify(
+					`protect: blocked bash ${access} of ${path} (${level === "secret" ? "secret" : "read-only"})`,
+					"warning",
+				);
+			}
+			return { block: true, reason: reasonForCommand(hit) };
+		}
 		if (event.effect !== "read" && event.effect !== "write") return undefined;
 		const path = (event.input as Record<string, unknown>).path;
 		if (typeof path !== "string" || path === "" || SCHEME.test(path)) return undefined;
 		const rules = readRules(pi);
-		if (!warnedBadEntries) {
-			const lists = pi.getSettings().protect;
-			const notLists = [lists?.secret, lists?.readOnly].filter(
-				(value) => value !== undefined && !Array.isArray(value),
-			).length;
-			const skipped = validEntries(rules.secret).skipped + validEntries(rules.readOnly).skipped + notLists;
-			if (skipped > 0) {
-				warnedBadEntries = true;
-				say(
-					ctx,
-					`${skipped} entr${skipped === 1 ? "y" : "ies"} in the protect settings are not strings (or a list is not an array) and are skipped`,
-					"warning",
-				);
-			}
-		}
+		warnBadEntries(ctx, rules, exemptList());
 		const level = protectLevel(rules, path, ctx.cwd);
 		if (level === undefined) return undefined;
 		if (event.effect === "read" && level !== "secret") return undefined;
@@ -91,6 +126,9 @@ export default function protect(pi: ExtensionAPI) {
 					`${enabled ? "on" : "off"} for this session`,
 					`secret (no read, no write): ${show(rules.secret)}`,
 					`read-only (no write): ${show(rules.readOnly)}`,
+					pi.getSettings().protect?.bash === false
+						? "bash commands: not checked (protect.bash is false)"
+						: `bash commands: checked; read-only paths bash may write: ${show([...SETTINGS_DEFAULTS.protect.bashExempt, ...list(pi.getSettings().protect?.bashExempt)])}`,
 				].join("\n"),
 			);
 		},

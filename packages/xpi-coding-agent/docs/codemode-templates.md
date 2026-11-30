@@ -80,7 +80,7 @@ The project directory is never read for an untrusted project. `.pi/codemode-temp
 
 ## The model cannot change templates
 
-`codemode-templates/` is in the default `protect.readOnly` list: `write` and `edit` cannot change a template (or create one), and `read` still works. See [Protect](protect.md). `/codemode-template save` writes with the file system directly and is not affected. To let the agent edit a template directory, use `/protect off` or add `!codemode-templates/` to the project's `protect.readOnly`.
+`codemode-templates/` is in the default `protect.readOnly` list: `write`, `edit` and a `bash` command that writes there (`echo x > codemode-templates/a.js`, `sed -i`, `rm`) cannot change a template (or create one), and `read` still works. See [Protect](protect.md). `/codemode-template save` writes with the file system directly and is not affected. To let the agent edit a template directory, use `/protect off` or add `!codemode-templates/` to the project's `protect.readOnly`.
 
 ## Save a script as a template
 

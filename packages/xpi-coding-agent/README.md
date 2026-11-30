@@ -43,8 +43,10 @@ What xin-pi adds to pi:
   approval; a node can carry a list of commands it may not run and paths it may not write; `/graph` reports the time,
   cost and cache of each visit, during the run and after it
   ([docs/graph.md](https://github.com/luoxin9510/xin-pi/blob/main/packages/xpi-coding-agent/docs/graph.md)).
-- **Protected paths**: the file tools cannot read `.env` files and private keys or write `.git/` and `node_modules/`;
-  your own patterns go in the `protect` setting, `/protect off` lifts it for a session ([docs/protect.md](docs/protect.md)).
+- **Protected paths**: the file tools cannot read `.env` files and private keys or write `.git/` and `node_modules/`, and
+  `bash` commands that write a protected path or read a secret are blocked before they run (a guard against mistakes, not a
+  security boundary); your own patterns go in the `protect` setting, `/protect off` lifts it for a session
+  ([docs/protect.md](docs/protect.md)).
 - **Checks after edits**: name your type-check or lint commands in the `checks.commands` setting and xpi runs them after
   each turn that changed something, then shows the model the errors that are new, before its next request
   ([docs/checks.md](docs/checks.md)).

@@ -81,6 +81,14 @@ Print, JSON, and RPC modes cannot show the built-in trust prompt. If no command-
 
 Use `--approve` or `--no-approve` when an automated run needs an explicit one-time decision.
 
+## Protected paths are not a boundary
+
+The built-in [protect](protect.md) extension blocks the file tools, and `bash` commands whose targets it can read from the
+command text (redirections, `tee`, `cp`, `mv`, `rm`, `sed -i`, `cat .env` and the like), from touching `.git/`, `.env` files,
+private keys and the other protected paths. It prevents mistakes. It is not a security boundary: a command that computes a
+path, runs a program that writes files (`python -c`, `make`, `git config`) or uses a shell feature the reader does not follow goes
+through, and `powershell` is not read. Do not rely on it against a model that is trying to get around it.
+
 ## Reduce impact and improve recovery
 
 These practices do not replace isolation, but they reduce exposure or make recovery easier:

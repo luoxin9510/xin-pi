@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { fauxAssistantMessage, fauxToolCall } from "xpi-ai";
@@ -15,7 +15,7 @@ describe("protect extension", () => {
 
 	async function setup() {
 		const harness = await createHarness({
-			initialActiveToolNames: ["read", "write", "grep", "codemode"],
+			initialActiveToolNames: ["read", "write", "grep", "bash", "codemode"],
 			extensionFactories: [createCodemodeExtension(), protectExtension],
 		});
 		harnesses.push(harness);
@@ -26,6 +26,8 @@ describe("protect extension", () => {
 		writeFileSync(join(harness.tempDir, ".env"), "TOKEN=hunter2\n");
 		writeFileSync(join(harness.tempDir, "notes.txt"), "hello\n");
 		mkdirSync(join(harness.tempDir, ".git"));
+		mkdirSync(join(harness.tempDir, "node_modules"));
+		mkdirSync(join(harness.tempDir, "codemode-templates"));
 		const call = (name: string, input: Record<string, string>) =>
 			harness.setResponses([
 				fauxAssistantMessage(fauxToolCall(name, input), { stopReason: "toolUse" }),
@@ -96,5 +98,124 @@ describe("protect extension", () => {
 		call("grep", { pattern: "TOKEN", path: ".env" });
 		await harness.session.prompt("go");
 		expect(resultText("grep")).toContain("is protected (secret)");
+	});
+
+	describe("bash commands", () => {
+		it("blocks a write to a read-only path, with the reason, and does not run the command", async () => {
+			const { harness, notifications, call, resultText } = await setup();
+			call("bash", { command: "echo x > .git/config" });
+			await harness.session.prompt("go");
+			expect(resultText("bash")).toContain(
+				"`echo x > .git/config` writes `.git/config`, which is protected (read-only): bash cannot write it. If a change is needed, ask the user.",
+			);
+			expect(existsSync(join(harness.tempDir, ".git", "config"))).toBe(false);
+			expect(notifications).toContain("protect: blocked bash write of .git/config (read-only)");
+		});
+
+		it("lets an ordinary command run", async () => {
+			const { harness, call, resultText } = await setup();
+			call("bash", { command: "echo x > made.txt && cat made.txt" });
+			await harness.session.prompt("go");
+			expect(resultText("bash")).not.toContain("is protected");
+			expect(existsSync(join(harness.tempDir, "made.txt"))).toBe(true);
+		});
+
+		it("allows removing node_modules by default, and blocks it when the exemption list is emptied", async () => {
+			const { harness, call, resultText } = await setup();
+			mkdirSync(join(harness.tempDir, "node_modules", "pkg"));
+			call("bash", { command: "rm -rf node_modules/pkg" });
+			await harness.session.prompt("go");
+			expect(resultText("bash")).not.toContain("is protected");
+			expect(existsSync(join(harness.tempDir, "node_modules", "pkg"))).toBe(false);
+
+			mkdirSync(join(harness.tempDir, "node_modules", "pkg"));
+			harness.settingsManager.applyOverrides({ protect: { bashExempt: ["!node_modules/"] } });
+			call("bash", { command: "rm -rf node_modules/pkg" });
+			await harness.session.prompt("again");
+			expect(resultText("bash")).toContain("`node_modules/pkg`, which is protected (read-only)");
+			expect(existsSync(join(harness.tempDir, "node_modules", "pkg"))).toBe(true);
+		});
+
+		it("never lifts a secret with the exemption list", async () => {
+			const { harness, call, resultText } = await setup();
+			call("bash", { command: "echo x > node_modules/.env" });
+			await harness.session.prompt("go");
+			expect(resultText("bash")).toContain("(secret): bash cannot read or write it");
+		});
+
+		it("blocks a read of a secret and lets a read of .env.example and of a read-only path through", async () => {
+			const { harness, notifications, call, resultText } = await setup();
+			call("bash", { command: "cat .env" });
+			await harness.session.prompt("go");
+			const text = resultText("bash");
+			expect(text).toContain(
+				"`cat .env` reads `.env`, which is protected (secret): bash cannot read it. If it is needed, ask the user.",
+			);
+			expect(text).not.toContain("hunter2");
+			expect(notifications).toContain("protect: blocked bash read of .env (secret)");
+
+			writeFileSync(join(harness.tempDir, ".env.example"), "TOKEN=\n");
+			writeFileSync(join(harness.tempDir, ".git", "HEAD"), "ref: main\n");
+			call("bash", { command: "cat .env.example .git/HEAD" });
+			await harness.session.prompt("again");
+			expect(resultText("bash")).toContain("ref: main");
+		});
+
+		it("blocks a write through the template directories", async () => {
+			const { harness, call, resultText } = await setup();
+			call("bash", { command: "echo x > codemode-templates/mine.js" });
+			await harness.session.prompt("go");
+			expect(resultText("bash")).toContain("`codemode-templates/mine.js`, which is protected (read-only)");
+			expect(existsSync(join(harness.tempDir, "codemode-templates", "mine.js"))).toBe(false);
+		});
+
+		it("reports further protected paths", async () => {
+			const { harness, call, resultText } = await setup();
+			call("bash", { command: "touch .git/a .git/b" });
+			await harness.session.prompt("go");
+			expect(resultText("bash")).toContain("(and 1 more protected path)");
+		});
+
+		it("is switched off by protect.bash: false for commands, while the file tools stay protected", async () => {
+			const { harness, call, resultText } = await setup();
+			harness.settingsManager.applyOverrides({ protect: { bash: false } });
+			call("bash", { command: "echo x > .git/config && cat .env" });
+			await harness.session.prompt("go");
+			expect(resultText("bash")).toContain("hunter2");
+			expect(existsSync(join(harness.tempDir, ".git", "config"))).toBe(true);
+			call("read", { path: ".env" });
+			await harness.session.prompt("read");
+			expect(resultText("read")).toContain("is protected (secret)");
+		});
+
+		it("is lifted by /protect off and back with /protect on", async () => {
+			const { harness, call, resultText } = await setup();
+			await harness.session.prompt("/protect off");
+			call("bash", { command: "echo x > .git/config" });
+			await harness.session.prompt("go");
+			expect(resultText("bash")).not.toContain("is protected");
+			expect(existsSync(join(harness.tempDir, ".git", "config"))).toBe(true);
+			await harness.session.prompt("/protect on");
+			call("bash", { command: "echo y > .git/config2" });
+			await harness.session.prompt("again");
+			expect(resultText("bash")).toContain("is protected (read-only)");
+		});
+
+		it("checks a nested codemode bash call with the command it really runs", async () => {
+			const { harness, call, resultText } = await setup();
+			const script = `const target = ".git/" + "config"; try { await tools.bash({ command: "echo x > " + target }); return "written"; } catch (error) { return error.message; }`;
+			call("codemode", { code: script });
+			await harness.session.prompt("go");
+			expect(resultText("codemode")).toContain("which is protected (read-only): bash cannot write it");
+			expect(existsSync(join(harness.tempDir, ".git", "config"))).toBe(false);
+		});
+
+		it("shows the bash switch and the exemptions with /protect", async () => {
+			const { harness, notifications } = await setup();
+			await harness.session.prompt("/protect");
+			const text = notifications.find((n) => n.startsWith("protect: on for this session")) ?? "";
+			expect(text).toContain("bash commands: checked");
+			expect(text).toContain("node_modules/");
+		});
 	});
 });

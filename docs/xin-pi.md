@@ -114,10 +114,17 @@ relative to the repo root; `coding-agent/` stands for `packages/xpi-coding-agent
     path, each also as a directory; `secret` blocks reads and writes, `readOnly` blocks writes. The effective lists are
     the defaults (`SETTINGS_DEFAULTS.protect`), then the user's, then the project's entries, read at each call. Blocked:
     `{ block, reason }` plus a warning notification with a UI. `/protect [off|on]` shows the lists and switches a
-    session-only flag, reset at `session_start`. `bash` and codemode `exec` are not parsed. Core change: `mergeProtect` in
-    `settings-manager.ts` concatenates the two lists across layers. Loads in subagents. User docs:
+    session-only flag, reset at `session_start`. A `bash` call (matched by `event.toolName`, direct or a codemode nested
+    call) is read by `shell.ts` (a hand-written tokenizer and walker, no new dependency: redirections, `tee`, `cp`, `mv`,
+    `rm`, `sed -i` also macOS `sed -i ''`, ..., reads of secret paths by `cat`, `grep`, `source`, ...; variables, `cd`, globs
+    walked with `readdirSync` and `minimatch`, braces with `brace-expansion`; step-counted, an unterminated quote parses to
+    nothing, an unclosed heredoc runs to the end) and `bash-check.ts` matches each access with `protectLevel`: writes at both
+    levels, reads at `secret` only; `protect.bashExempt` (default `node_modules/`) lifts `readOnly` for bash writes, never
+    `secret`; `protect.bash: false` skips the whole check. `powershell` and codemode `exec` are not parsed. Core change:
+    `mergeProtect` in `settings-manager.ts` concatenates the three lists across layers. Loads in subagents. User docs:
     [protect.md](../packages/xpi-coding-agent/docs/protect.md). Tests: `test/protect-match.test.ts`,
-    `test/suite/protect.test.ts` (faux provider, nested codemode write), `test/settings-manager.test.ts`.
+    `test/protect-shell.test.ts`, `test/protect-bash-check.test.ts`, `test/suite/protect.test.ts` (faux provider, nested
+    codemode write, bash cases), `test/settings-manager.test.ts`.
   - `web` (`src/extensions/web/`, off with `-builtin:web`, replaceable, not registered under `--offline`): `web_search`,
     `web_fetch`, `web_read` and `web_check` over the private `xpi-web` package, a hard fork of pi-web-access (spec:
     `.scratch/xpi-web/01-xpi-web.md`). GitHub URLs in `web_fetch` are `github-extract.ts` (`GitHubClones`: shallow

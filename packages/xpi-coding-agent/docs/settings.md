@@ -236,8 +236,8 @@ only when the project is trusted, so an untrusted repository's commands never ru
 
 ## Protect
 
-The built-in `protect` extension blocks the file tools from reading secrets and from writing protected paths
-([Protected paths](protect.md)). It is on by default. Both lists hold gitignore patterns; the extension reads its
+The built-in `protect` extension blocks the file tools, and `bash` commands it can read, from reading secrets and from
+writing protected paths ([Protected paths](protect.md)). It is on by default. Both lists hold gitignore patterns; the extension reads its
 defaults first, then the user's entries, then the project's, and the last match wins (`!pattern` undoes one). The lists
 of user and project settings are concatenated, not replaced. A project's entries are read only when the project is
 trusted.
@@ -246,6 +246,8 @@ trusted.
 |---|---|---|---|
 | `protect.secret` | string[] | `.env`, `.env.*`, `!.env.example`, `!.env.sample`, `*.pem`, `*.key`, `id_rsa*`, `id_ed25519*`, `!*.pub` | Patterns of paths that can be neither read nor written. Your entries come after the defaults. |
 | `protect.readOnly` | string[] | `.git/`, `node_modules/`, `codemode-templates/` | Patterns of paths that can be read but not written. |
+| `protect.bash` | boolean | `true` | Read `bash` commands before they run (redirections, `tee`, `cp`, `mv`, `rm`, `sed -i`, and reads of secret paths by `cat`, `grep` and the like) and block those that touch a protected path. `false` leaves the file tools protected and the commands unread. |
+| `protect.bashExempt` | string[] | `node_modules/` | Patterns of `readOnly` paths a `bash` command may write. Never lifts `secret`; no effect on the file tools or on reads. Your entries come after the default. |
 
 ## Web search and fetch
 

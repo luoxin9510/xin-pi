@@ -345,7 +345,9 @@ to get around it.
 - `deny` looks at `bash` and `powershell` calls only. A tool that reaches the same result another way is not seen:
   an MCP tool that merges a pull request is not stopped by a `deny` of `gh pr merge`. If such a tool is
   connected, the command node is your only control for that step, and the model can get ahead of it.
-- `readOnly` sees the file tools only. A shell command that writes a file (`cat > spec.md`) is not blocked. A model
+- `readOnly` sees the file tools only, with the matcher of [protected paths](protect.md) but not its bash reader (the
+  `protect` extension reads `bash` commands for the global lists only; a follow-up could do the same for a node). A shell
+  command that writes a file (`cat > spec.md`) is not blocked by a node's `readOnly`. A model
   can do that out of habit, not only on purpose, so the message that enters a node names the node's read-only paths
   and says they hold for shell commands too. That is an instruction, not an enforcement. A path with a scheme
   (`name://...`, owned by an extension) is not checked either.
