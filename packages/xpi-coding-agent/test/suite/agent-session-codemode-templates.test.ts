@@ -1,0 +1,266 @@
+// Templates in a real session (spec 02 of .scratch/xpi-codemode): the frozen line, the lookups, calling a template
+// through the script's own tool pipeline (hooks can block it), and what an untrusted project never gives.
+
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Type } from "typebox";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AgentTool } from "xpi-agent-core";
+import { fauxAssistantMessage, fauxToolCall } from "xpi-ai";
+import type { ToolResultMessage } from "xpi-ai/compat";
+import type { ExtensionAPI, ExtensionContext } from "../../src/core/extensions/types.ts";
+import {
+	createToolDefinitionFromAgentTool,
+	type TypeBoxAgentTool,
+} from "../../src/core/tools/tool-definition-wrapper.ts";
+import { createCodemodeExtension } from "../../src/extensions/codemode/index.ts";
+import { createTemplateSession } from "../../src/extensions/codemode/template-session.ts";
+import type { CodemodeToolDetails } from "../../src/extensions/codemode/tool.ts";
+import { createHarness, createTestUiContext, getToolResult, type Harness } from "./harness.ts";
+
+const echoSchema = Type.Object({ text: Type.String({ description: "Text to echo" }) });
+const echoTool: TypeBoxAgentTool<typeof echoSchema> = {
+	name: "echo",
+	label: "Echo",
+	description: "Echo text back.",
+	parameters: echoSchema,
+	execute: async (_id, params) => ({ content: [{ type: "text", text: `echo: ${params.text}` }], details: {} }),
+};
+
+const TRIAGE = `/**
+ * Echo a word twice through the echo tool.
+ *
+ * @param {string} params.word - The word to echo.
+ * @returns {Promise<string>} The two echoes joined.
+ */
+export default async function twice(params) {
+  const a = await tools.echo({ text: params.word });
+  const b = await tools.echo({ text: params.word });
+  return a + " | " + b;
+}
+`;
+
+const MINE = `/**
+ * Shout a word.
+ *
+ * @param {string} params.word - The word.
+ */
+export default async (params) => params.word.toUpperCase();
+`;
+
+function resultText(message: ToolResultMessage): string {
+	return message.content
+		.slice(1)
+		.map((block) => (block.type === "text" ? block.text : `<${block.type}>`))
+		.join("\n");
+}
+
+describe("codemode templates in a session", () => {
+	const harnesses: Harness[] = [];
+	let agentDir: string;
+
+	beforeEach(() => {
+		agentDir = mkdtempSync(join(tmpdir(), "xpi-templates-agent-"));
+		vi.stubEnv("XPI_CODING_AGENT_DIR", agentDir);
+		mkdirSync(join(agentDir, "codemode-templates", "git"), { recursive: true });
+		writeFileSync(join(agentDir, "codemode-templates", "git", "twice.js"), TRIAGE);
+		writeFileSync(join(agentDir, "codemode-templates", "shout.js"), MINE);
+		// A template for a server that is not configured: hidden, with one diagnostic.
+		mkdirSync(join(agentDir, "codemode-templates", "mcp__ghost"), { recursive: true });
+		writeFileSync(join(agentDir, "codemode-templates", "mcp__ghost", "boo.js"), MINE);
+		// Broken ones: a diagnostic each, no crash.
+		writeFileSync(
+			join(agentDir, "codemode-templates", "bad-syntax.js"),
+			"/** Broken. */\nexport default async function (p) { return ; ; ( }\n",
+		);
+		writeFileSync(join(agentDir, "codemode-templates", "no-export.js"), "/** Nothing exported. */\nconst x = 1;\n");
+		writeFileSync(
+			join(agentDir, "codemode-templates", "no-doc.js"),
+			"export default async function () { return 1; }\n",
+		);
+		writeFileSync(
+			join(agentDir, "codemode-templates", "huge.js"),
+			`/** Too big. */\nexport default async () => "${"x".repeat(70 * 1024)}";\n`,
+		);
+	});
+
+	afterEach(() => {
+		while (harnesses.length > 0) harnesses.pop()?.cleanup();
+		vi.unstubAllEnvs();
+		rmSync(agentDir, { recursive: true, force: true });
+	});
+
+	async function setup(extra?: (pi: ExtensionAPI) => void) {
+		const harness = await createHarness({
+			initialActiveToolNames: ["codemode"],
+			extensionFactories: [
+				createCodemodeExtension(),
+				(pi) => pi.registerTool(createToolDefinitionFromAgentTool(echoTool as AgentTool)),
+				...(extra ? [extra] : []),
+			],
+		});
+		harnesses.push(harness);
+		// `session_start` scans the template directories.
+		await harness.session.bindExtensions({ uiContext: createTestUiContext() });
+		// The text is provisional until the first request; this computes it again, now that the templates are scanned.
+		harness.session.setActiveToolsByName(["codemode", "echo"]);
+		return harness;
+	}
+
+	const run = async (harness: Harness, code: string) => {
+		harness.setResponses([
+			fauxAssistantMessage([fauxToolCall("codemode", { code })], { stopReason: "toolUse" }),
+			fauxAssistantMessage("done"),
+		]);
+		await harness.session.prompt("go");
+		return getToolResult(harness, "codemode");
+	};
+
+	it("counts templates on the frozen lines, with my_templates for the ungrouped ones", async () => {
+		const harness = await setup();
+		const description = harness.session.agent.state.tools.find((tool) => tool.name === "codemode")?.description ?? "";
+		expect(description).toContain("- my_templates: Your own templates, not tied to a tool or skill (1 template)");
+		expect(description).toMatch(/- git: .*\(0 tools, 1 template\)/);
+		expect(description).not.toContain("mcp__ghost");
+	});
+
+	it("calls a template whose tool calls go through the script's pipeline", async () => {
+		const harness = await setup();
+		const result = await run(
+			harness,
+			`return [await templates.git.twice({ word: "hi" }), await templates.shout({ word: "a" })]`,
+		);
+		expect(result.isError).not.toBe(true);
+		expect(JSON.parse(resultText(result))).toEqual(["echo: hi | echo: hi", "A"]);
+		const details = result.details as unknown as CodemodeToolDetails;
+		expect([...(details.templates ?? [])].sort()).toEqual(["git.twice", "shout"]);
+		// The template's two calls are nested rows of the script, like its own calls.
+		expect(details.calls.map((call) => call.name)).toEqual(["echo", "echo"]);
+	});
+
+	it("lets a tool_call hook block a call made inside a template", async () => {
+		const seen: string[] = [];
+		const harness = await setup((pi) => {
+			pi.on("tool_call", (event) => {
+				seen.push(event.toolName);
+				return event.toolName === "echo" ? { block: true, reason: "echo is blocked here" } : undefined;
+			});
+		});
+		const result = await run(
+			harness,
+			`try { await templates.git.twice({ word: "x" }) } catch (error) { return error.message }`,
+		);
+		expect(resultText(result)).toContain("echo is blocked here");
+		expect(seen).toContain("echo");
+		const details = result.details as unknown as CodemodeToolDetails;
+		expect(details.calls.map((call) => call.status)).toEqual(["error"]);
+	});
+
+	it("shows the Templates block in describeNamespace, the source in templateSource, and counts in listNamespaces", async () => {
+		const harness = await setup();
+		const result = await run(
+			harness,
+			`return { ns: await describeNamespace("git"), mine: await describeNamespace("my_templates"), source: await templateSource("git.twice"), unknown: await templateSource("git.twicee"), list: await listNamespaces({ json: true }), json: await describeNamespace("git", { json: true }) }`,
+		);
+		const value = JSON.parse(resultText(result)) as Record<string, unknown> & {
+			list: { name: string; templates: number }[];
+			json: { templates: { signature: string; call: string }[] };
+		};
+		expect(value.ns).toContain("Namespace git (0 tools, 1 template)");
+		expect(value.ns).toContain("Templates (call as templates.git.<name>(params)):");
+		expect(value.ns).toContain("twice({ word: string }): string");
+		expect(value.ns).toContain('Source: await templateSource("git.twice")');
+		expect(value.mine).toContain("Templates (call as templates.<name>(params)):");
+		expect(value.source).toBe(TRIAGE);
+		expect(value.unknown).toContain('No template "git.twicee"');
+		expect(value.unknown).toContain("git.twice");
+		expect(value.list.find((entry) => entry.name === "git")?.templates).toBe(1);
+		expect(value.json.templates[0]).toMatchObject({ call: "templates.git.twice" });
+	});
+
+	it("refuses a mistyped template with the near names, and tells which templates a script did not name", async () => {
+		const harness = await setup();
+		const result = await run(harness, `try { await templates.git.twic({}) } catch (error) { return error.message }`);
+		expect(resultText(result)).toContain("templates.git.twic does not exist");
+		expect(resultText(result)).toContain("templates.git.twice");
+	});
+
+	it("skips files that do not parse, with a diagnostic and no crash", async () => {
+		const harness = await setup();
+		const description = harness.session.agent.state.tools.find((tool) => tool.name === "codemode")?.description ?? "";
+		// Of the seven files, only `shout` (my_templates) and `git/twice` parse; the huge one is over the size limit.
+		expect(description).toContain("(1 template)");
+		expect(description).not.toContain("2 templates");
+		const result = await run(harness, `return await listNamespaces()`);
+		expect(resultText(result)).not.toContain("bad-syntax");
+	});
+});
+
+describe("template session trust and skills", () => {
+	let root: string;
+	beforeEach(() => {
+		root = mkdtempSync(join(tmpdir(), "xpi-templates-trust-"));
+		vi.stubEnv("XPI_CODING_AGENT_DIR", join(root, "agent"));
+		mkdirSync(join(root, "project", ".pi", "codemode-templates"), { recursive: true });
+		writeFileSync(join(root, "project", ".pi", "codemode-templates", "mine.js"), MINE);
+	});
+	afterEach(() => {
+		vi.unstubAllEnvs();
+		rmSync(root, { recursive: true, force: true });
+	});
+
+	const fakePi = (commands: { name: string; path: string }[] = []) =>
+		({
+			getCommands: () =>
+				commands.map((command) => ({ name: command.name, source: "skill", sourceInfo: { path: command.path } })),
+			getCodemodeTemplateDirs: () => [],
+			getAllTools: () => [],
+			getSettings: () => ({}),
+		}) as unknown as ExtensionAPI;
+	const ctx = (trusted: boolean) =>
+		({ cwd: join(root, "project"), isProjectTrusted: () => trusted }) as unknown as ExtensionContext;
+
+	it("reads the project directory only for a trusted project", () => {
+		const untrusted = createTemplateSession(fakePi(), () => true);
+		untrusted.scan(ctx(false));
+		expect(untrusted.templates()).toEqual([]);
+		const trusted = createTemplateSession(fakePi(), () => true);
+		trusted.scan(ctx(true));
+		expect(trusted.templates().map((template) => template.name)).toEqual(["mine"]);
+	});
+
+	it("loads a skill with its body, its own templates' namespace and its tools; refuses a disabled one", () => {
+		const skillDir = join(root, "skills", "ticket-triage");
+		mkdirSync(join(skillDir, "codemode-templates"), { recursive: true });
+		writeFileSync(
+			join(skillDir, "SKILL.md"),
+			"---\nname: ticket-triage\ndescription: Triage tickets.\nallowed-tools: Read Task\n---\nDo the triage.\n",
+		);
+		writeFileSync(join(skillDir, "codemode-templates", "check.js"), MINE);
+		const hidden = join(root, "skills", "private");
+		mkdirSync(hidden, { recursive: true });
+		writeFileSync(
+			join(hidden, "SKILL.md"),
+			"---\nname: private\ndescription: x\ndisable-model-invocation: true\n---\nSecret.\n",
+		);
+		const session = createTemplateSession(
+			fakePi([
+				{ name: "skill:ticket-triage", path: join(skillDir, "SKILL.md") },
+				{ name: "skill:private", path: join(hidden, "SKILL.md") },
+			]),
+			() => true,
+		);
+		session.scan(ctx(false));
+		expect(session.templates().map((template) => `${template.namespace}.${template.name}`)).toEqual([
+			"skill__ticket_triage.check",
+		]);
+		const loader = session.skillLoader();
+		expect(loader.names()).toEqual(["ticket-triage"]);
+		expect(loader.load("ticket-triage")).toMatchObject({ body: "Do the triage.", baseDir: skillDir });
+		expect(loader.load("private")).toEqual({ refused: expect.stringContaining("/skill:private") });
+		expect(loader.load("nope")).toBeUndefined();
+		// `Task` has no equivalent here: reported, not dropped; the field restricts nothing.
+		expect(loader.load("ticket-triage")).toMatchObject({ missing: expect.arrayContaining(["Task"]) });
+	});
+});

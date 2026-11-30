@@ -9,8 +9,10 @@
  */
 
 import { toCodemodeIdentifier } from "xpi-codemode/declarations";
-import type { ExtensionAPI, ExtensionFactory } from "../../core/extensions/types.ts";
+import type { ExtensionAPI, ExtensionContext, ExtensionFactory } from "../../core/extensions/types.ts";
 import { CODEMODE_NAMESPACES_MESSAGE_TYPE, createAnnouncer, renderNamespacesEntry } from "./announce.ts";
+import { registerTemplateCommand } from "./template-command.ts";
+import { createTemplateSession } from "./template-session.ts";
 import {
 	createCodemodeToolDefinition,
 	DEFAULT_CODEMODE_CORE_TOOLS,
@@ -63,16 +65,38 @@ export function createCodemodeExtension(options: CodemodeExtensionOptions = {}):
 		let pending: readonly PendingNamespace[] = [];
 		let connected: ReadonlySet<string> = new Set();
 		let checkPending: PendingCheck | undefined;
+		// A directory named `mcp__x` holds templates for a server that has tools (or is still connecting) in this session.
+		const hasNamespace = (identifier: string): boolean =>
+			pending.some((namespace) => toCodemodeIdentifier(namespace.name) === identifier) ||
+			pi.getAllTools().some((tool) => tool.namespace && toCodemodeIdentifier(tool.namespace.name) === identifier);
+		const templateSession = createTemplateSession(pi, hasNamespace);
+		let lastContext: ExtensionContext | undefined;
+		const scanTemplates = (ctx: ExtensionContext): void => {
+			lastContext = ctx;
+			templateSession.scan(ctx);
+			const diagnostics = templateSession.diagnostics();
+			if (diagnostics.length === 0) return;
+			const text = `codemode templates:\n${diagnostics.map((line) => `- ${line}`).join("\n")}`;
+			if (ctx.hasUI) ctx.ui.notify(text, "warning");
+			else process.stderr.write(`${text}\n`);
+		};
 		pi.on("session_start", (_event, ctx) => {
 			sessionId = ctx.sessionManager.getSessionId();
 			announcer.load(ctx.sessionManager.getBranch());
+			scanTemplates(ctx);
 		});
+		// A directory an extension registered later: scan again, the next request announces what is new.
+		const stopDirs = pi.onCodemodeTemplateDirsChanged(() => {
+			if (lastContext) templateSession.scan(lastContext);
+		});
+		registerTemplateCommand(pi, { session: templateSession, rescan: scanTemplates });
 		pi.on("session_compact", () => announcer.repeat());
 		pi.on("session_shutdown", () => {
 			// Nothing may call the announcer after it is disposed: end the watch and its waiting timers first.
 			checkPending?.cancel();
 			checkPending = undefined;
 			announcer.dispose();
+			stopDirs();
 		});
 		pi.registerMessageRenderer(CODEMODE_NAMESPACES_MESSAGE_TYPE, renderNamespacesEntry);
 		// Published before the pending list in the same turn, so the check sees it.
@@ -97,6 +121,10 @@ export function createCodemodeExtension(options: CodemodeExtensionOptions = {}):
 				getCoreTools: () => options.coreTools ?? readCoreTools(pi),
 				getIndexBudget: () => options.indexBudget ?? readIndexBudget(pi),
 				getDescribeBudget: () => options.describeBudget ?? readDescribeBudget(pi),
+				getTemplates: () => templateSession.templates(),
+				getAnnouncedTemplates: () => announcer.templateNames(),
+				onTemplatesChanged: (change) => announcer.notifyTemplates(change),
+				getSkillLoader: () => templateSession.skillLoader(),
 				getPendingNamespaces: () => pending,
 				isConnected: (name) => connected.has(name),
 				watchPending: (check) => {
