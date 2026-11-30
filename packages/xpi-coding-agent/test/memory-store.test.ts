@@ -325,6 +325,8 @@ describe("the store and the gate", () => {
 		expect(Number(git(store.root, "rev-list", "--count", "HEAD").trim())).toBe(Number(before) + 1);
 		const message = git(store.root, "log", "-1", "--format=%B");
 		expect(message).toContain("Confirmed-By: owner");
+		// accepting a pending item is a confirmation (spec 04 section 4.2)
+		expect(out.memory.confirmed).toMatch(/^\d{4}-\d{2}-\d{2}$/);
 		expect(listPending(clean)).toHaveLength(1);
 		await rejectPending(clean, second as never, "not wanted");
 		expect(listPending(clean)).toHaveLength(0);

@@ -56,7 +56,14 @@ export async function acceptPending(env: GateEnv, item: PendingItem): Promise<Sa
 			audience: "owner",
 			...(item.replaces !== undefined ? { replaces: item.replaces } : {}),
 		},
-		{ skipTaint: true, origin: "owner", confirmedBy: "owner", op: "accept", deletePending: item.rel },
+		{
+			skipTaint: true,
+			origin: "owner",
+			confirmedBy: "owner",
+			op: "accept",
+			deletePending: item.rel,
+			confirmed: true,
+		},
 	);
 }
 

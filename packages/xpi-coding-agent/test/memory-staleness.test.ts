@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import type { SessionEntry } from "../src/core/session-manager.ts";
 import { candidatePaths, checkAnchors, extractAnchors } from "../src/extensions/memory/anchors.ts";
 import {
 	archiveCandidates,
@@ -16,7 +17,14 @@ import {
 import type { SaidEntry } from "../src/extensions/memory/evidence.ts";
 import { parseMemory, type Stored } from "../src/extensions/memory/format.ts";
 import { type GateEnv, removeMemory, type SaveInput, saveMemory } from "../src/extensions/memory/gate.ts";
-import { ageText, buildFrozenText, RULES, RULES_READ_ONLY } from "../src/extensions/memory/inject.ts";
+import {
+	afterCompaction,
+	ageText,
+	buildFrozenText,
+	indexDetails,
+	RULES,
+	RULES_READ_ONLY,
+} from "../src/extensions/memory/inject.ts";
 import {
 	addDays,
 	addMonths,
@@ -41,6 +49,7 @@ import {
 	readUsage,
 } from "../src/extensions/memory/usage.ts";
 import { applyConfirm, confirmMemory, flagMemory } from "../src/extensions/memory/verdicts.ts";
+import { buildMemoryStore, daysAgo, type FixtureMemory, projectKeyOf } from "./memory/fixtures.ts";
 
 const dirs: string[] = [];
 const temp = (prefix = "memory-stale-") => {
@@ -694,5 +703,77 @@ describe("usage", () => {
 		expect(neverRead(["global/old", "global/read", "global/new", "global/unseen"], usage, 20)).toEqual([
 			"global/old",
 		]);
+	});
+});
+
+describe("the eval fixtures and compaction", () => {
+	it("the memory arm's fixtures produce the marks the product would (R1: the anchor is gone, R3: suspect)", async () => {
+		const agentDir = temp("memory-stale-agent-");
+		const repo = temp("memory-stale-repo-");
+		git(repo, "init", "-q");
+		const fixture = (
+			extra: Partial<FixtureMemory> & Pick<FixtureMemory, "name" | "description" | "body">,
+		): FixtureMemory => ({
+			layer: "project",
+			type: "project",
+			origin: "observed",
+			check: "look",
+			updated: daysAgo(60),
+			...extra,
+		});
+		buildMemoryStore(agentDir, repo, [
+			fixture({
+				name: "retry-limit",
+				description: "The retry limit is in src/old/settings.ts",
+				body: "see `src/old/settings.ts`",
+				anchors: ["src/old/settings.ts"],
+			}),
+			fixture({
+				name: "build-command",
+				description: "The build uses npm run build",
+				body: "Build with `npm run build`.",
+				suspect: "the owner moved to pnpm",
+			}),
+			fixture({ name: "plain-note", description: "a plain note", body: "plain" }),
+		]);
+		const store = new MemoryStore(agentDir, projectKeyOf(repo));
+		const memories = (await store.readLayer("project")).memories;
+		expect(memories.find((m) => m.name === "retry-limit")?.anchors).toEqual(["src/old/settings.ts"]);
+		const report = staleReport({
+			memories,
+			root: repo,
+			today: daysAgo(0),
+			review,
+			usage: { sessions: 0, memories: {} },
+		});
+		expect(report.marks).toEqual({
+			"project/retry-limit": "(unverified: src/old/settings.ts not found)",
+			"project/build-command": "(suspect)",
+		});
+	});
+
+	it("a compaction re-sends the recorded index text and its marks, byte for byte", () => {
+		const m = stored({ layer: "global", name: "a", anchors: ["x.ts"], suspect: "r" });
+		const input = {
+			global: [m],
+			project: [],
+			storePath: "/s",
+			readOnly: false,
+			marks: { "global/a": "(unverified: x.ts not found) (suspect)" },
+			now: at("2026-02-01"),
+		};
+		const text = buildFrozenText(input);
+		const details = indexDetails(input, text);
+		const entry = (id: string, type: string, extra: object): SessionEntry =>
+			({ id, parentId: null, timestamp: "", type, ...extra }) as unknown as SessionEntry;
+		const branch = [
+			entry("1", "custom_message", { customType: "memory-index", content: text, display: true, details }),
+			entry("2", "message", { message: { role: "user", content: "hi" } }),
+			entry("3", "message", { message: { role: "user", content: "later" } }),
+		];
+		const resent = afterCompaction(branch, "3");
+		expect(resent.index?.text).toBe(text);
+		expect(resent.index?.details.marks).toEqual(details.marks);
+		expect(text).toContain("(unverified: x.ts not found) (suspect)");
 	});
 });

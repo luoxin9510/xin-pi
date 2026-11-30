@@ -47,7 +47,7 @@ const CORE: Record<string, How> = {
 
 /**
  * The commands xpi's built-in extensions register, by what each does:
- * - /memory (list, show, edit, undo, review, promote, adopt) asks or opens an editor in the session: picker.
+ * - /memory (list, show, edit, undo, review, restore, tidy, promote, adopt) asks or opens an editor in the session: picker.
  * - /commit asks to confirm the message, /mcp (bare) and /llama open their managers, /workflows and /subagents (bare)
  *   open a list, /tasks opens the agent team's task overlay, /agents opens the hub inside the session: picker.
  * - /restart is the hub's own in a peek (it asks the daemon to restart that session): hub.
@@ -87,9 +87,9 @@ export const EXTENSION_COMMANDS: Record<string, How & { description: string; arg
 		how: "picker",
 		args: "optional",
 		argumentHint:
-			"list | show <name> | edit <name> | undo [<commit>] | log [n] | purge <layer/name> | review | promote <name> | adopt",
+			"list | show <name> | edit <name> | undo [<commit>] | log [n] | purge <layer/name> | review | restore <layer/name> | tidy | promote <name> | adopt",
 		description:
-			"Long-term memory: list, show, edit, undo, log, purge, review pending items, promote a memory to AGENTS.md, adopt an old project layer",
+			"Long-term memory: list, show, edit, undo, log, purge, review pending and stale items, restore an archived memory, tidy (propose merges and removals), promote a memory to AGENTS.md, adopt an old project layer",
 	},
 	wait: {
 		how: "screen",

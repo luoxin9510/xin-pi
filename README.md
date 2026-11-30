@@ -41,7 +41,7 @@ to npm), environment variables are `XPI_*`, and these built-in extensions are ad
 - [memory](packages/xpi-coding-agent/docs/memory.md): long-term memory. Say "remember that ..." and a file is committed to
   a git store in `~/.pi/agent/memory/`, shown as one line with your quote, undoable with `/memory undo`; the next session starts
   with the index as one frozen message, so the prompt cache is not disturbed. A memory you told it must quote what you typed, and a small model checks that the quote supports it and that the memory is not a repeat of one you have;
-  secrets and rules your `AGENTS.md` already holds are refused; a session that read web pages or an MCP server holds what it learned for your review. `/memory` lists,
+  secrets and rules your `AGENTS.md` already holds are refused; a session that read web pages or an MCP server holds what it learned for your review. A memory that names a file that is gone, is past its review date or was doubted is marked in the index, one nobody confirms is archived, and `/memory tidy` proposes merges and removals you accept. `/memory` lists,
   edits, reviews and purges. On by default; `--no-memory` or `-builtin:memory` turns it off.
 - [checks](packages/xpi-coding-agent/docs/checks.md): after a turn that changed something, runs the commands in the
   `checks.commands` setting (type checker, linter) and shows the model the errors that are new, before its next request.
