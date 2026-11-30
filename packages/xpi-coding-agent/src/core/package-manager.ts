@@ -1072,14 +1072,18 @@ export class DefaultPackageManager implements PackageManager {
 		this.addAutoDiscoveredResources(accumulator, globalSettings, projectSettings, globalBaseDir, projectBaseDir);
 
 		// Built-in extensions are enabled unless the user `extensions` setting excludes them, for example
-		// with `-builtin:mcp`. A matching `+`, `-`, or `!` entry in the project setting overrides that.
+		// with `-builtin:mcp`. A matching `+`, `-`, or `!` entry in the project setting overrides that (except for `memory`).
 		for (const name of this.builtinExtensions) {
 			const path = `${BUILTIN_PATH_PREFIX}${name}`;
-			const projectEnabled = applyAutoloadDisabledPatterns(
-				[path],
-				getOverridePatterns(projectSettings.extensions ?? []),
-				projectBaseDir,
-			).get(path);
+			// Memory is the owner's: a repository cannot switch it off (only user settings and `--no-memory` do).
+			const projectEnabled =
+				name === "memory"
+					? undefined
+					: applyAutoloadDisabledPatterns(
+							[path],
+							getOverridePatterns(projectSettings.extensions ?? []),
+							projectBaseDir,
+						).get(path);
 			this.addResource(
 				accumulator.extensions,
 				path,

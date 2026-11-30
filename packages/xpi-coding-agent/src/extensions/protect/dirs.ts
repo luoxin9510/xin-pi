@@ -41,12 +41,27 @@ export function registeredProtectedDirs(): { readOnlyDirs: string[]; secretDirs:
 /**
  * The memory store (spec 02 section 12): the store is read-only, so is the record of its HEAD, and the `pending/` inbox
  * and `archive/` are secret (no read, no write). Derived from the agent directory by protect itself, so they hold in every
- * process that loads protect (subagent children included) whether or not the memory extension is loaded.
+ * process that loads protect (subagent children included) whether or not the memory extension is loaded. The sessions
+ * directory is listed too: the transcript is the evidence of what the owner typed, so the model cannot rewrite it.
  */
 export function memoryStoreDirs(agentDir: string): { readOnlyDirs: string[]; secretDirs: string[] } {
 	const store = join(agentDir, "memory");
 	return {
-		readOnlyDirs: [store, join(agentDir, "memory-state")],
+		readOnlyDirs: [store, join(agentDir, "memory-state"), sessionsDirOf(agentDir)],
 		secretDirs: [join(store, "pending"), join(store, "archive")],
 	};
 }
+
+/** `<agentDir>/sessions`: the session files, which hold the record of what the owner typed. */
+export const sessionsDirOf = (agentDir: string): string => join(agentDir, "sessions");
+
+// Whether protect is loaded and on in this process. The memory extension reads it: without protect nothing stops the
+// model writing the store with the file tools, so memory is read-only then (spec 02 section 12).
+let protectEnforcing = false;
+
+/** Set by protect when a session starts (true) or ends (false) and by `/protect on` and `/protect off`. */
+export function setProtectEnforcing(value: boolean): void {
+	protectEnforcing = value;
+}
+
+export const isProtectEnforcing = (): boolean => protectEnforcing;

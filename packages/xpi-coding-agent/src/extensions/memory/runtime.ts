@@ -34,6 +34,10 @@ export interface Runtime {
 	accepted: Accepted | undefined;
 	contextFiles: unknown;
 	warnedOverride: boolean;
+	/** The read-only notice (protect off or absent) was shown in this session. */
+	warnedProtect: boolean;
+	/** Withdraws the registration of a session directory outside the agent directory. */
+	withdrawSessions: (() => void) | undefined;
 }
 
 export function newRuntime(pi: ExtensionAPI, settings: MemorySettings): Runtime {
@@ -46,6 +50,8 @@ export function newRuntime(pi: ExtensionAPI, settings: MemorySettings): Runtime 
 		accepted: undefined,
 		contextFiles: undefined,
 		warnedOverride: false,
+		warnedProtect: false,
+		withdrawSessions: undefined,
 	};
 }
 

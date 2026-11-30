@@ -8,7 +8,7 @@ import { getAgentDir } from "../../config.ts";
 import type { ExtensionAPI, ExtensionContext } from "../../core/extensions/types.ts";
 import { SETTINGS_DEFAULTS } from "../../core/settings-defaults.ts";
 import { findProtectedAccess, reasonForCommand } from "./bash-check.ts";
-import { memoryStoreDirs, registeredProtectedDirs } from "./dirs.ts";
+import { memoryStoreDirs, registeredProtectedDirs, sessionsDirOf, setProtectEnforcing } from "./dirs.ts";
 import { dirLevelOf, type ProtectLevel, type ProtectRules, protectLevel, validEntries } from "./match.ts";
 
 const SCHEME = /^@?[a-z][a-z0-9+.-]*:\/\//i;
@@ -46,6 +46,9 @@ function directoryRules(rules: ProtectRules): ProtectRules {
 
 /** The memory store's own reason text for a path inside its directories, or undefined for any other path. */
 function memoryReason(path: string, cwd: string): string | undefined {
+	const sessions = sessionsDirOf(getAgentDir());
+	if (dirLevelOf({ secret: [], readOnly: [], readOnlyDirs: [sessions] })(path, cwd) === "readOnly")
+		return `\`${path}\` is the session history (read-only): it records what the owner typed and cannot be changed by a tool.`;
 	const dirs = memoryStoreDirs(getAgentDir());
 	const level = dirLevelOf({ secret: [], readOnly: [], readOnlyDirs: dirs.readOnlyDirs, secretDirs: dirs.secretDirs })(
 		path,
@@ -73,6 +76,7 @@ function dirLines(rules: ProtectRules): string[] {
 		(dirs ?? []).filter((dir) => !skip.includes(dir));
 	const lines: string[] = [];
 	const store = memory.readOnlyDirs[0];
+	lines.push(`session history (no write, bash included): ${sessionsDirOf(getAgentDir())}`);
 	if (store !== undefined)
 		lines.push(
 			`memory store (no write, no bash write, git writes included): ${store}, ${memory.readOnlyDirs[1] ?? ""}`.replace(
@@ -129,7 +133,12 @@ export default function protect(pi: ExtensionAPI) {
 
 	pi.on("session_start", () => {
 		enabled = true;
+		setProtectEnforcing(true);
 		warnedBadEntries = false;
+	});
+
+	pi.on("session_shutdown", () => {
+		setProtectEnforcing(false);
 	});
 
 	pi.on("tool_call", (event, ctx) => {
@@ -179,6 +188,7 @@ export default function protect(pi: ExtensionAPI) {
 			const word = args.trim();
 			if (word === "off" || word === "on") {
 				enabled = word === "on";
+				setProtectEnforcing(enabled);
 				say(ctx, `${word} for this session`);
 				return;
 			}

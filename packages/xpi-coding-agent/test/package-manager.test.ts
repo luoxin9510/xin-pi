@@ -154,6 +154,21 @@ describe("DefaultPackageManager", () => {
 			]);
 		});
 
+		it("ignores a project override of builtin:memory: only the user's settings switch it off", async () => {
+			const pm = new DefaultPackageManager({
+				cwd: tempDir,
+				agentDir,
+				settingsManager,
+				builtinExtensions: ["memory"],
+			});
+			const memory = async () => (await pm.resolve()).extensions.map((r) => [r.path, r.enabled, r.metadata.scope]);
+			settingsManager.setProjectExtensionPaths(["-builtin:memory"]);
+			expect(await memory()).toEqual([["builtin:memory", true, "user"]]);
+			settingsManager.setExtensionPaths(["-builtin:memory"]);
+			settingsManager.setProjectExtensionPaths(["+builtin:memory"]);
+			expect(await memory()).toEqual([["builtin:memory", false, "user"]]);
+		});
+
 		it("should resolve skill paths from settings", async () => {
 			const skillDir = join(agentDir, "skills", "my-skill");
 			mkdirSync(skillDir, { recursive: true });

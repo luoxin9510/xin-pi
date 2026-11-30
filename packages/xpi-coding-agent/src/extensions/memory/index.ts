@@ -5,6 +5,7 @@
 import { type Static, Type } from "typebox";
 import { getAgentDir } from "../../config.ts";
 import type { ExtensionAPI, ExtensionContext } from "../../core/extensions/types.ts";
+import { isProtectEnforcing, registerProtectedDirs, sessionsDirOf } from "../protect/dirs.ts";
 import { registerCommands } from "./commands.ts";
 import { saidEntries } from "./evidence.ts";
 import { GateError, removeMemory, saveMemory, validateOwnerText } from "./gate.ts";
@@ -89,6 +90,19 @@ const NAMESPACE = { name: "memory", description: NAMESPACE_DESCRIPTION, instruct
 // A JSON round trip gives the tool result its plain JSON form.
 const plain = (value: unknown): any => JSON.parse(JSON.stringify(value));
 
+export const PROTECT_OFF_TEXT =
+	"memory is read-only: protect is not loaded or is off, so nothing would stop a file tool writing the store. Ask the owner to turn protect on (/protect on).";
+
+/** The model's writes need protect on; the owner's `/memory` commands never do. */
+function requireProtect(rt: Runtime, ctx: ExtensionContext): void {
+	if (isProtectEnforcing()) return;
+	if (!rt.warnedProtect) {
+		rt.warnedProtect = true;
+		say(ctx, "read-only while protect is off or not loaded: /protect on lets the model save memories", "warning");
+	}
+	throw new Error(PROTECT_OFF_TEXT);
+}
+
 function failure(error: unknown): never {
 	if (error instanceof GateError || error instanceof GuardError) throw new Error(error.message);
 	throw error;
@@ -105,6 +119,7 @@ function registerTools(pi: ExtensionAPI, rt: Runtime): void {
 		parameters: SaveParams,
 		outputSchema: Type.Object({}, { additionalProperties: true }),
 		async execute(_id, params: Static<typeof SaveParams>, _signal, _update, ctx) {
+			requireProtect(rt, ctx);
 			let outcome: Awaited<ReturnType<typeof saveMemory>>;
 			try {
 				outcome = await saveMemory(gateEnv(rt, ctx), params);
@@ -154,6 +169,7 @@ function registerTools(pi: ExtensionAPI, rt: Runtime): void {
 		parameters: RemoveParams,
 		outputSchema: Type.Object({}, { additionalProperties: true }),
 		async execute(_id, params: Static<typeof RemoveParams>, _signal, _update, ctx) {
+			requireProtect(rt, ctx);
 			let outcome: Awaited<ReturnType<typeof removeMemory>>;
 			try {
 				outcome = await removeMemory(gateEnv(rt, ctx), params);
@@ -221,6 +237,9 @@ async function startSession(pi: ExtensionAPI, rt: Runtime, ctx: ExtensionContext
 	rt.writable = false;
 	rt.store = undefined;
 	rt.accepted = undefined;
+	rt.warnedProtect = false;
+	rt.withdrawSessions?.();
+	rt.withdrawSessions = undefined;
 	if (!rt.settings.enabled || pi.getFlag("no-memory") === true) return;
 	if (!(await gitAvailable())) {
 		say(ctx, "git is not installed; memory is off", "warning");
@@ -230,7 +249,19 @@ async function startSession(pi: ExtensionAPI, rt: Runtime, ctx: ExtensionContext
 	rt.store = new MemoryStore(getAgentDir(), key);
 	rt.active = true;
 	rt.writable = isPersisted(ctx);
+	// The default sessions directory is protect's own; a session directory elsewhere is registered here.
+	const sessionDir = ctx.sessionManager.getSessionDir?.();
+	if (typeof sessionDir === "string" && sessionDir !== "" && sessionDir !== sessionsDirOf(getAgentDir()))
+		rt.withdrawSessions = registerProtectedDirs({ readOnlyDirs: [sessionDir] });
 	if (rt.writable) registerTools(pi, rt);
+	const projectOff = (pi.getSettings().extensions ?? []).some((entry) => /^[-!]builtin:memory$/.test(entry));
+	const userOff = (pi.getGlobalSettings().extensions ?? []).some((entry) => /^[-!]builtin:memory$/.test(entry));
+	if (projectOff && !userOff)
+		say(
+			ctx,
+			"-builtin:memory in project settings is ignored: only your user settings or --no-memory switch memory off",
+			"warning",
+		);
 	if (rt.settings.overridden && !rt.warnedOverride) {
 		rt.warnedOverride = true;
 		say(
@@ -283,6 +314,11 @@ export default function memoryExtension(pi: ExtensionAPI) {
 		await startSession(pi, rt, ctx);
 	});
 
+	pi.on("session_shutdown", () => {
+		rt.withdrawSessions?.();
+		rt.withdrawSessions = undefined;
+	});
+
 	pi.on("before_agent_start", async (event, ctx) => {
 		if (!rt.active || !rt.store) return undefined;
 		rt.contextFiles = event.systemPromptOptions?.contextFiles;
@@ -305,7 +341,7 @@ export default function memoryExtension(pi: ExtensionAPI) {
 			project,
 			...(store.key !== undefined ? { projectName: projectNameOf(store.key), projectKey: store.key } : {}),
 			storePath: store.root,
-			readOnly: !rt.writable,
+			readOnly: !rt.writable || !isProtectEnforcing(),
 			...(store.key !== undefined && !trusted ? { untrusted: true } : {}),
 			now: new Date(),
 		};

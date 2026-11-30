@@ -86,6 +86,7 @@ async function setup(
 		beforeBind?: (harness: Harness, agentDir: string) => void | Promise<void>;
 		factories?: Array<(pi: ExtensionAPI) => void>;
 		statuses?: Array<string | undefined>;
+		withoutProtect?: boolean;
 	} = {},
 ) {
 	const agentDir = options.agentDir ?? temp("memory-agent-");
@@ -97,7 +98,7 @@ async function setup(
 			webFetch,
 			...(options.factories ?? []),
 			memoryExtension,
-			protectExtension,
+			...(options.withoutProtect ? [] : [protectExtension]),
 		],
 		...(options.settings ? { settings: options.settings } : {}),
 		...(options.sessionManager ? { sessionManager: options.sessionManager } : {}),
@@ -400,6 +401,61 @@ return JSON.stringify({ held, kept });`;
 		await harness.session.prompt("go");
 		expect(getMessageText(getToolResult(harness, "codemode"))).toContain("is the memory store (read-only)");
 		mkdirSync(join(agentDir, "memory"), { recursive: true });
+	});
+
+	it("blocks a write to the sessions directory by the file tools, and writes nothing when protect is off or absent", async () => {
+		const agentDir = temp("memory-agent-");
+		const notices: string[] = [];
+		const { harness, record } = await setup({
+			agentDir,
+			notices,
+			sessionManager: SessionManager.create(temp(), join(agentDir, "sessions")),
+		});
+		const sessionFile = join(agentDir, "sessions", "x.jsonl");
+		const write = `try { await tools.write({ path: ${JSON.stringify(sessionFile)}, content: "x" }); return "written"; } catch (error) { return error.message; }`;
+		harness.setResponses([
+			script(write),
+			fauxAssistantMessage("done"),
+			script(SAVE()),
+			fauxAssistantMessage("saved"),
+			record,
+		]);
+		await harness.session.prompt(SAY);
+		expect(getMessageText(getToolResult(harness, "codemode"))).toContain("session history (read-only)");
+		expect(existsSync(sessionFile)).toBe(false);
+		// protect off: the model's save is refused and the owner sees one line
+		await harness.session.prompt("/protect off");
+		await harness.session.prompt("go on");
+		expect(getMessageText(getToolResult(harness, "codemode"))).toContain("memory is read-only");
+		expect(existsSync(join(agentDir, "memory", "global", "no-real-test-commands.md"))).toBe(false);
+		expect(notices.filter((n) => n.includes("read-only while protect is off")).length).toBe(1);
+	});
+
+	it("says that -builtin:memory in project settings is ignored and keeps memory on", async () => {
+		const notices: string[] = [];
+		const { harness, seen, record } = await setup({
+			notices,
+			sessionManager: SessionManager.create(temp(), temp()),
+			beforeBind: (h) => h.settingsManager.applyOverrides({ extensions: ["-builtin:memory"] }),
+		});
+		harness.setResponses([record]);
+		await harness.session.prompt("hello");
+		expect(notices.some((n) => n.includes("-builtin:memory in project settings is ignored"))).toBe(true);
+		expect(seen.at(-1)?.messages.join("\n")).toContain("<memory>");
+	});
+
+	it("is read-only when protect is not loaded, and says so in the index", async () => {
+		const agentDir = temp("memory-agent-");
+		const { harness, seen, record } = await setup({
+			agentDir,
+			sessionManager: SessionManager.create(temp(), temp()),
+			withoutProtect: true,
+		});
+		harness.setResponses([script(SAVE()), record]);
+		await harness.session.prompt(SAY);
+		expect(getMessageText(getToolResult(harness, "codemode"))).toContain("memory is read-only");
+		expect(seen.at(-1)?.messages.join("\n")).toContain("read-only in this run");
+		expect(existsSync(join(agentDir, "memory", "global", "no-real-test-commands.md"))).toBe(false);
 	});
 
 	it("records the owner's typed text with its pasted spans, never an extension's message, and refuses a pasted quote", async () => {
