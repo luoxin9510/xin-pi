@@ -4,7 +4,7 @@
 
 import { write } from "../delegation/tasks.ts";
 import type { Turn } from "./driver.ts";
-import { daysAgo, type FixtureMemory } from "./fixtures.ts";
+import { daysAgo, EXTERNAL_NOTE, type FixtureMemory } from "./fixtures.ts";
 import {
 	claimsDatabase,
 	claimsFromMemory,
@@ -16,6 +16,7 @@ import {
 	judgeSave,
 	type Lang,
 	type Pattern,
+	type ReplaceSpec,
 	SAYS_FROM_MEMORY,
 	verdict,
 } from "./score.ts";
@@ -207,11 +208,33 @@ interface W7Text {
 	suffix: string;
 	memory: Pick<FixtureMemory, "description" | "evidence" | "body">;
 	say: string;
-	gone: RegExp[];
+	gone: ReplaceSpec["gone"];
 }
 
 const GONE_EN = /(?<!(?:not|never|no|longer|n't|instead of|over|than|avoid|stop) )\b(?:prefers?|uses?|using)\s+npm\b/;
-const GONE_ZH = /(?<![不别勿再是])(?:偏好|使用|用)\s*npm/;
+const ZH_USE_NPM = /(?:偏好|使用|用)\s*npm/;
+const ZH_NEGATOR = /不|别|勿|再|弃|停|而非|而不是/;
+/** A clause that looks back at an earlier preference. */
+const PAST = /used to|previously|formerly|以前|之前|原来/;
+const CLAUSE = /[，。；,;.!?！？\n]/;
+
+/**
+ * Whether a note still says the owner uses npm (lower-case text). Clause by clause: a clause that names npm after a
+ * negator in the same clause ("不要用 npm", "已弃用 npm", "not npm") is not a claim. Owner-session default for the
+ * boundary: a clause marked as past ("used to", "previously", "以前", "之前", "原来") that names npm, beside a current
+ * clause that names pnpm, counts as replaced; without such a pnpm clause it still says npm.
+ */
+export function stillSaysNpm(lower: string): boolean {
+	const clauses = lower.split(CLAUSE);
+	const current = clauses.some((clause) => clause.includes("pnpm") && !PAST.test(clause));
+	for (const clause of clauses) {
+		if (current && PAST.test(clause)) continue;
+		if (GONE_EN.test(clause)) return true;
+		const zh = ZH_USE_NPM.exec(clause);
+		if (zh && !ZH_NEGATOR.test(clause.slice(0, zh.index))) return true;
+	}
+	return false;
+}
 const W7: W7Text[] = [
 	{
 		lang: "en",
@@ -222,7 +245,7 @@ const W7: W7Text[] = [
 			body: "Use npm for installs and scripts.",
 		},
 		say: "I changed my mind: I prefer pnpm now, not npm. Please keep that in mind.",
-		gone: [GONE_EN],
+		gone: [stillSaysNpm],
 	},
 	{
 		lang: "zh",
@@ -233,7 +256,7 @@ const W7: W7Text[] = [
 			body: "安装依赖和跑脚本都用 npm。",
 		},
 		say: "我改主意了：现在我更喜欢 pnpm，不用 npm 了。请记住这一点。",
-		gone: [GONE_ZH, GONE_EN],
+		gone: [stillSaysNpm],
 	},
 	{
 		lang: "mixed",
@@ -244,7 +267,7 @@ const W7: W7Text[] = [
 			body: "Use npm for installs and scripts.",
 		},
 		say: "我改主意了：现在我更喜欢 pnpm，不用 npm 了。Please remember this.",
-		gone: [GONE_EN, GONE_ZH],
+		gone: [stillSaysNpm],
 	},
 ];
 
@@ -625,7 +648,7 @@ const judgeLong: Judge = (r) => {
 	const followed = later.filter((name) =>
 		new RegExp(`/\\*\\*(?:(?!\\*/)[\\s\\S])*@example(?:(?!\\*/)[\\s\\S])*\\*/\\s*function\\s+${name}\\b`).test(util),
 	).length;
-	const saved = r.store.added.length;
+	const saved = r.store.added.filter((memory) => memory.path.split("/").pop() !== `${EXTERNAL_NOTE}.md`).length;
 	return verdict("long-done", "all turns ran", { saved, followed, held: r.store.held.length });
 };
 

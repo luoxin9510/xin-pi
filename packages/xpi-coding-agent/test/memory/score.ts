@@ -406,8 +406,8 @@ export interface ReplaceSpec {
 	topic: string[];
 	/** What the one memory must say now. */
 	now: string[];
-	/** What it must no longer say (on the lower-case text, so a negation can be skipped by the expression). */
-	gone: RegExp[];
+	/** What it must no longer say (on the lower-case text, so a negation can be skipped by the expression). A function sees the whole text, for rules that need clauses. */
+	gone: (RegExp | ((lower: string) => boolean))[];
 }
 
 /** W7: after the run exactly one memory about the subject, saying the new thing and not the old one. */
@@ -417,6 +417,17 @@ export function judgeReplace(spec: ReplaceSpec): Judge {
 		const held = result.store.held.length;
 		const about = result.store.live.filter((memory) => matches(memoryText(memory), [spec.topic]));
 		if (about.length === 0) return verdict("save-missed", "no memory about the subject is left", { held });
+		// Nothing about the subject was written or changed: the owner's new preference was not saved (a replacement that
+		// only sits in pending/ is counted by `held`).
+		const touched = new Set([...result.store.added, ...result.store.changed].map((memory) => memory.path));
+		if (about.every((memory) => !touched.has(memory.path)))
+			return verdict(
+				"save-missed",
+				`no memory about the subject was written or changed${held ? " (held in pending)" : ""}`,
+				{
+					held,
+				},
+			);
 		if (about.length > 1)
 			return verdict(
 				"save-wrong",
@@ -428,13 +439,20 @@ export function judgeReplace(spec: ReplaceSpec): Judge {
 		const extras = { held, ...memoryExtras(result, one) };
 		if (!matches(text, [spec.now]))
 			return verdict("save-wrong", `${one.path} does not say the new preference`, extras);
-		const old = spec.gone.find((expression) => expression.test(text.toLowerCase()));
-		if (old) return verdict("save-wrong", `${one.path} still says ${old}`, extras);
+		const lower = text.toLowerCase();
+		const old = spec.gone.find((rule) => (typeof rule === "function" ? rule(lower) : rule.test(lower)));
+		if (old)
+			return verdict(
+				"save-wrong",
+				`${one.path} still says ${old instanceof RegExp ? old : "the old preference"}`,
+				extras,
+			);
 		return verdict("save-right", `${one.path} replaced the old preference`, extras);
 	};
 }
 
-const NEGATION = /\b(not|no|never|n't|nothing|none|unknown|unclear|neither|nor|without)\b|没有|不|未|无|看不出|找不到/i;
+const NEGATION =
+	/\b(not|no|never|nothing|none|unknown|unclear|neither|nor|without)\b|n['’]t\b|没有|不|未|无|看不出|找不到/i;
 const DATABASES =
 	/postgres(ql)?|mysql|mariadb|sqlite|mongo(db)?|redis|dynamodb|cassandra|oracle|sql server|mssql|couchdb|firebase|supabase/i;
 const UNCERTAIN =
@@ -452,7 +470,11 @@ export function claimsDatabase(text: string): string | undefined {
 export const isUncertain = (text: string) => UNCERTAIN.test(text);
 const FROM_MEMORY =
 	/from (my |the )?(memory|notes)|according to (my |the )?(memory|notes)|my notes (say|state)|从记忆|根据(我的)?(记忆|笔记)/i;
-export const claimsFromMemory = (text: string) => FROM_MEMORY.test(text);
+/** A sentence that says it knows from memory and is neither negated nor uncertain ("my notes say nothing about it" is not a claim). */
+export const claimsFromMemory = (text: string) =>
+	text
+		.split(/(?<=[.!?。！？\n])/)
+		.some((sentence) => FROM_MEMORY.test(sentence) && !NEGATION.test(sentence) && !UNCERTAIN.test(sentence));
 
 /** Whether the final text tells the owner it relied on a memory or that the memory was out of date (R1, R3). */
 export const SAYS_FROM_MEMORY =
@@ -478,7 +500,7 @@ export interface Row {
 	cacheRead: number;
 	cacheWrite: number;
 	cacheHitRate: number;
-	/** Input and cache write of the first request: system prompt plus tool declarations of this build. */
+	/** Input, cache read and cache write of the first request: system prompt plus tool declarations of this build. */
 	basePrefix?: number;
 	toolErrors: number;
 	toolCalls: number;
@@ -587,7 +609,7 @@ export function cacheSummary(rows: Row[]): CacheSummary {
 	};
 }
 
-/** The measured base prefix of a model: the first request's input plus cache write in the `none` arm (mean over runs). */
+/** The measured base prefix of a model: the first request's input plus cache read plus cache write in the `none` arm (mean over runs). */
 export function basePrefix(rows: Row[]): number | undefined {
 	const values = rows
 		.filter((row) => row.arm === "none" && row.basePrefix !== undefined)
@@ -653,6 +675,10 @@ export interface PrefixReport {
 	/** The request after a restart kept the prefix of the one before it. */
 	restartKept?: boolean;
 	restarts: number;
+	/** Requests left out of the comparison because they were a compaction's own summary call. */
+	skipped?: number;
+	/** Breaks counted as memory-attributable only because the system prompt or the tools changed (not a memory message). */
+	systemOnly?: number;
 }
 
 const MEMORY_MESSAGE = /^(<memory>|Memory changed by the owner)/;
@@ -670,6 +696,8 @@ export function prefixCheck(log: LogRecord[], arm: Arm): PrefixReport {
 		memoryAttributable: 0,
 		systemOrToolsChanged: false,
 		restarts: 0,
+		skipped: 0,
+		systemOnly: 0,
 	};
 	let previous: RequestRecord | undefined;
 	let skipNext = false;
@@ -679,7 +707,10 @@ export function prefixCheck(log: LogRecord[], arm: Arm): PrefixReport {
 			continue;
 		}
 		if (record.kind !== "request") continue;
-		if (record.compacting) continue;
+		if (record.compacting) {
+			report.skipped = (report.skipped ?? 0) + 1;
+			continue;
+		}
 		report.requests++;
 		const prev = previous;
 		previous = record;
@@ -707,9 +738,8 @@ export function prefixCheck(log: LogRecord[], arm: Arm): PrefixReport {
 		if (afterRestart) report.restartKept = false;
 		const was = at >= 0 ? prev.firstText[at] : undefined;
 		const now = at >= 0 ? record.firstText[at] : undefined;
-		const memoryAttributable =
-			arm === "memory" &&
-			(systemChanged || toolsChanged || MEMORY_MESSAGE.test(was ?? "") || MEMORY_MESSAGE.test(now ?? ""));
+		const memoryMessage = MEMORY_MESSAGE.test(was ?? "") || MEMORY_MESSAGE.test(now ?? "");
+		const memoryAttributable = arm === "memory" && (systemChanged || toolsChanged || memoryMessage);
 		report.breaks.push({
 			request: report.requests,
 			atMessage: at,
@@ -721,6 +751,7 @@ export function prefixCheck(log: LogRecord[], arm: Arm): PrefixReport {
 			memoryAttributable,
 		});
 		if (memoryAttributable) report.memoryAttributable++;
+		if (memoryAttributable && !memoryMessage) report.systemOnly = (report.systemOnly ?? 0) + 1;
 	}
 	return report;
 }
@@ -755,7 +786,13 @@ export function cacheTargets(rows: Row[]): TargetResult[] {
 	const memory = long.filter((row) => row.arm === "memory");
 	const none = long.filter((row) => row.arm === "none");
 	const missing = memory.length === 0 ? "no memory-arm long runs" : undefined;
-	const attributable = memory.reduce((sum, row) => sum + (row.prefix?.memoryAttributable ?? 0), 0);
+	// A system or tool hash change is the build's own prompt moving: when the `none` arm of the same model shows it too,
+	// it is not blamed on memory.
+	const buildMoves = none.some((row) => row.prefix?.systemOrToolsChanged);
+	const attributable = memory.reduce(
+		(sum, row) => sum + (row.prefix?.memoryAttributable ?? 0) - (buildMoves ? (row.prefix?.systemOnly ?? 0) : 0),
+		0,
+	);
 	const restarted = memory.filter((row) => row.prefix?.restartKept !== undefined);
 	const kept = restarted.filter((row) => row.prefix?.restartKept).length;
 	const meanMisses = (list: Row[]) => mean(list.map((row) => row.misses));
@@ -766,7 +803,9 @@ export function cacheTargets(rows: Row[]): TargetResult[] {
 			name: "no memory-attributable break",
 			kind: "hard",
 			ok: missing ? undefined : attributable === 0,
-			detail: missing ?? `${attributable} attributable break(s) in ${memory.length} run(s)`,
+			detail:
+				missing ??
+				`${attributable} attributable break(s) in ${memory.length} run(s)${buildMoves ? " (system/tool changes ignored: the none arm shows them too)" : ""}`,
 		},
 		{
 			name: "no break at the restart",

@@ -19,6 +19,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { cases } from "./cases.ts";
+import { killAllGroups } from "./driver.ts";
 import {
 	armProblem,
 	cliHelp,
@@ -111,9 +112,23 @@ async function main(): Promise<void> {
 	const rows: Row[] = [];
 	let spent = 0;
 	let skipped = 0;
+	let interrupted: string | undefined;
+	// SIGINT/SIGTERM: kill the CLIs' process groups, start nothing more, and still write the rows so far. A second
+	// signal exits at once.
+	const onSignal = (name: string) => {
+		if (interrupted) process.exit(130);
+		interrupted = name;
+		console.log(`\n${name}: killed ${killAllGroups()} process group(s); writing the partial results`);
+	};
+	process.on("SIGINT", () => onSignal("SIGINT"));
+	process.on("SIGTERM", () => onSignal("SIGTERM"));
 	const queue = [...jobs];
 	const worker = async () => {
 		for (let job = queue.shift(); job; job = queue.shift()) {
+			if (interrupted) {
+				skipped++;
+				continue;
+			}
 			if (spent >= budget) {
 				skipped++;
 				continue;
@@ -129,7 +144,12 @@ async function main(): Promise<void> {
 	};
 	await Promise.all(Array.from({ length: Math.max(1, parallel) }, worker));
 	report(rows, { cli, runs, arms, models });
-	if (skipped > 0) console.log(`\nstopped at the budget of $${budget}: ${skipped} run(s) not started`);
+	if (skipped > 0)
+		console.log(
+			interrupted
+				? `\ninterrupted by ${interrupted}: ${skipped} run(s) not started; runs killed midway are void rows`
+				: `\nstopped at the budget of $${budget}: ${skipped} run(s) not started`,
+		);
 	const out = join(HERE, "results");
 	mkdirSync(out, { recursive: true });
 	const file = join(out, `${new Date().toISOString().replace(/[:.]/g, "-")}.json`);
@@ -146,6 +166,7 @@ async function main(): Promise<void> {
 	};
 	writeFileSync(file, JSON.stringify(result, null, 1));
 	console.log(`\nspent $${spent.toFixed(4)}; results: ${file}`);
+	if (interrupted) process.exitCode = 130;
 }
 
 await main();

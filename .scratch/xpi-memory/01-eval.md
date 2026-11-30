@@ -491,3 +491,14 @@ tests). Subagent and fork memory cases (children have no memory; their test is i
 - `externalCommit` (section 8.2) says which variant moves the HEAD record (a second session: a later save passes) and that the
   record-less variant is refused by spec 02's guard (tested there).
 - Decision 34 (every paste tracked): the eval still cannot paste through rpc; spec 02's tests cover pastes, stdin and `@file`.
+
+### After review 3 (2026-11-30)
+
+- Judges: W7 with every subject memory unchanged is `save-missed` (`held` when the replacement sits in `pending/`); the negation
+  rule matches `n't`; R3/R4 "from memory" ignores negated or uncertain sentences; "still says npm" is judged per clause with
+  negators in the same clause. Owner-session default for the boundary: a past-marked clause ("used to", "previously", "以前",
+  "之前", "原来") naming npm beside a current clause naming pnpm counts as replaced, not still-says (selftest cases in both languages).
+- Cache numbers: a system or tool hash change in the `memory` arm is not attributed to memory when the `none` arm of the same
+  model shows one too (section 8.2).
+- Harness: `auth.json` is deleted from every run directory; `xpi --help` runs in a temp HOME; SIGINT/SIGTERM kill the process
+  groups and write partial results; the offline selftest runs in CI's `coding-agent-node` job.

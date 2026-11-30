@@ -58,6 +58,19 @@ interface Response {
 	data?: { disposition?: string };
 }
 
+/** The process groups of the CLIs this process started and that have not exited: run.ts kills them on SIGINT/SIGTERM. */
+const liveGroups = new Set<number>();
+let stopped = false;
+
+/** SIGKILL every live CLI process group (the CLI and the servers it started). */
+export function killAllGroups(): number {
+	stopped = true;
+	const count = liveGroups.size;
+	for (const pid of liveGroups) signal(pid, "SIGKILL");
+	liveGroups.clear();
+	return count;
+}
+
 class RpcProcess {
 	readonly child: ChildProcess;
 	exited: number | null | undefined;
@@ -77,11 +90,16 @@ class RpcProcess {
 			stdio: ["pipe", "pipe", "pipe"],
 			detached: true,
 		});
+		if (this.child.pid !== undefined) {
+			liveGroups.add(this.child.pid);
+			if (stopped) signal(this.child.pid, "SIGKILL"); // started after the interrupt
+		}
 		this.child.stderr?.on("data", (chunk: Buffer) => {
 			this.stderr = (this.stderr + chunk.toString("utf8")).slice(-2000);
 		});
 		this.child.stdout?.on("data", (chunk: Buffer) => this.onData(chunk));
 		this.child.on("exit", (code) => {
+			if (this.child.pid !== undefined) liveGroups.delete(this.child.pid);
 			this.exited = code;
 		});
 		this.child.on("error", (error) => {

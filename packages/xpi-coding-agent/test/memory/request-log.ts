@@ -74,6 +74,15 @@ export default function (pi: ExtensionAPI) {
 		compacting = false;
 		append({ kind: "compact-end" });
 	});
+	// A compaction that was cancelled or failed never fires session_compact: a new turn or agent run is not a summary call.
+	pi.on("agent_start", () => {
+		compacting = false;
+		return undefined;
+	});
+	pi.on("turn_start", () => {
+		compacting = false;
+		return undefined;
+	});
 	pi.on("before_provider_request", (event) => {
 		n++;
 		append({ kind: "request", n, compacting, ...summarisePayload(event.payload) });

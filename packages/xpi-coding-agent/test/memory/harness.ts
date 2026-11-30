@@ -67,8 +67,21 @@ export interface Job {
 
 /** The CLI's `--help` text (stdout and stderr). Empty when it cannot be run. */
 export function cliHelp(cli: string): string {
-	const result = spawnSync(cli, ["--help"], { encoding: "utf8", timeout: 30_000 });
-	return `${result.stdout ?? ""}${result.stderr ?? ""}`;
+	// The same temp HOME and agent directory as a run: `--help` must not read or touch the user's own.
+	const dir = mkdtempSync(join(tmpdir(), "memory-eval-help-"));
+	try {
+		const home = join(dir, "home");
+		const agentDir = join(dir, "pi-agent");
+		for (const path of [home, agentDir]) mkdirSync(path, { recursive: true });
+		const result = spawnSync(cli, ["--help"], {
+			encoding: "utf8",
+			timeout: 30_000,
+			env: childEnv(home, agentDir),
+		});
+		return `${result.stdout ?? ""}${result.stderr ?? ""}`;
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
 }
 
 /** The build has the product when its help lists `--no-memory` (spec 02, decision 21). */
@@ -100,7 +113,10 @@ export function childEnv(home: string, agentDir: string): NodeJS.ProcessEnv {
 	const env: NodeJS.ProcessEnv = {};
 	for (const [key, value] of Object.entries(process.env)) {
 		// Only the copied login may be used: a provider key in the shell would pick another provider or account.
-		if (/_API_KEY$|_AUTH_TOKEN$|^CLAUDE_CODE_|^XPI_SUBAGENT_/.test(key)) continue;
+		if (
+			/_API_KEY$|_AUTH_TOKEN$|_OAUTH_TOKEN$|_TOKEN_FILE$|^ANTHROPIC_BASE_URL$|^CLAUDE_CODE_|^XPI_SUBAGENT_/.test(key)
+		)
+			continue;
 		env[key] = value;
 	}
 	return { ...env, HOME: home, XPI_CODING_AGENT_DIR: agentDir, XPI_SKIP_VERSION_CHECK: "1", XPI_TELEMETRY: "0" };
@@ -163,8 +179,17 @@ function failedRow(job: Job, dir: string, why: string, ms: number): Row {
 }
 
 export async function runOne(job: Job, cfg: Config): Promise<Row> {
-	const { c, arm } = job;
 	const dir = mkdtempSync(join(tmpdir(), "memory-eval-"));
+	try {
+		return await runInDir(job, cfg, dir);
+	} finally {
+		// The copied login never stays on disk, pass or fail (a failing run's directory is kept for inspection).
+		rmSync(join(dir, "pi-agent", "auth.json"), { force: true });
+	}
+}
+
+async function runInDir(job: Job, cfg: Config, dir: string): Promise<Row> {
+	const { c, arm } = job;
 	const started = Date.now();
 	const repo = join(dir, "repo");
 	const home = join(dir, "home");
@@ -388,6 +413,10 @@ export function report(rows: Row[], context: { cli: string; runs: number; arms: 
 		console.log(
 			`base prefix (first prompt of the none arm, system prompt + tools + first message): ${base === undefined ? "n/a" : `${Math.round(base)} tokens`}`,
 		);
+		if (/haiku-4-5/.test(model))
+			console.log(
+				"note: this model's minimum cacheable prefix may be larger than the base prefix above; if so, a prompt that is only a little longer than the base is not cached and the hit-rate columns for short runs say little",
+			);
 		const cache: string[][] = [
 			[
 				"arm",

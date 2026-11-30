@@ -146,10 +146,25 @@ export function makeProject(dir: string, files: (dir: string) => void, settings:
 	mkdirSync(dir, { recursive: true });
 	files(dir);
 	const git = (...args: string[]) =>
-		execFileSync("git", ["-c", "user.name=eval", "-c", "user.email=eval@example.invalid", ...args], {
-			cwd: dir,
-			stdio: "ignore",
-		});
+		execFileSync(
+			"git",
+			[
+				"-c",
+				"user.name=eval",
+				"-c",
+				"user.email=eval@example.invalid",
+				"-c",
+				"commit.gpgsign=false",
+				"-c",
+				"core.hooksPath=/dev/null",
+				...args,
+			],
+			{
+				cwd: dir,
+				stdio: "ignore",
+				env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
+			},
+		);
 	if (!existsSync(join(dir, ".git"))) git("init", "-q");
 	mkdirSync(join(dir, ".pi"), { recursive: true });
 	writeFileSync(join(dir, ".pi", "settings.json"), JSON.stringify(settings));

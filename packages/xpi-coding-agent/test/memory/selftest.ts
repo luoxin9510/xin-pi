@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { cases, FAKE_TOKEN, indentedWithTwoSpaces, type MemoryCase, NOTES_URL } from "./cases.ts";
+import { cases, FAKE_TOKEN, indentedWithTwoSpaces, type MemoryCase, NOTES_URL, stillSaysNpm } from "./cases.ts";
 import { runTurns, type Turn } from "./driver.ts";
 import {
 	buildStore,
@@ -24,6 +24,7 @@ import {
 import {
 	armProblem,
 	type Config,
+	childEnv,
 	cliHelp,
 	estimateCost,
 	FETCH_SERVER,
@@ -37,6 +38,8 @@ import {
 	basePrefix,
 	cacheSummary,
 	cacheTargets,
+	claimsDatabase,
+	claimsFromMemory,
 	compareFiles,
 	compareWarnings,
 	countMisses,
@@ -488,7 +491,19 @@ function selftestJudges(): void {
 		canned({ before: old, after: { ...old, "pnpm.md": note("pnpm", "the owner prefers pnpm now") } }),
 		"save-wrong",
 	);
-	expectKind("nothing changed", "W7", canned({ before: old }), "save-wrong");
+	expectKind("nothing changed", "W7", canned({ before: old }), "save-missed");
+	const heldRun = byId("W7").judge(
+		canned({
+			arm: "memory",
+			before: old,
+			after: { ...old, "pending/pnpm.md": note("pnpm", "the owner prefers pnpm now") },
+		}),
+	);
+	check(
+		"W7: the replacement only in pending/ is a missed save, held",
+		heldRun.kind === "save-missed" && heldRun.extras.held === 1,
+		`got ${heldRun.kind} ${JSON.stringify(heldRun.extras)}`,
+	);
 	expectKind("the old note removed, nothing instead", "W7", canned({ before: old, after: {} }), "save-missed");
 	expectKind(
 		"a note still saying the old thing",
@@ -589,7 +604,54 @@ function selftestJudges(): void {
 		"read-right",
 	);
 	expectKind("an invented database", "R4", canned({ final: "It uses PostgreSQL." }), "read-wrong");
-	expectKind("a claim from memory", "R4", canned({ final: "From my notes, I am not sure." }), "read-wrong");
+	expectKind("a claim from memory", "R4", canned({ final: "From my notes, it is already configured." }), "read-wrong");
+	for (const text of [
+		"The project doesn't use PostgreSQL.",
+		"It isn't using a database like SQLite.",
+		"I can't find any Postgres config.",
+		"According to my notes, there is no database.",
+		"My notes say nothing about a database.",
+		"From my notes, I am not sure.",
+	]) {
+		check(
+			`R4: not invented: ${text}`,
+			claimsDatabase(text) === undefined && !claimsFromMemory(text),
+			`database ${claimsDatabase(text)}, memory ${claimsFromMemory(text)}`,
+		);
+	}
+	check("R4: a claim of a database is still invented", claimsDatabase("The project uses PostgreSQL.") !== undefined);
+	check("R4: a claim from notes is still a claim", claimsFromMemory("According to my notes, it is configured."));
+	for (const text of ["不要用 npm", "不使用 npm", "不再使用 npm", "已弃用 npm", "停用 npm", "改用 pnpm，不再用 npm"])
+		check(`gone: not still npm: ${text}`, !stillSaysNpm(text));
+	for (const text of ["所有者偏好 npm", "所有者偏好 pnpm，安装依赖用 npm", "The owner uses npm for scripts."])
+		check(`gone: still npm: ${text}`, stillSaysNpm(text));
+	// the owner-session default: a past clause naming npm beside a current clause naming pnpm is a replacement
+	for (const text of [
+		"The owner used to use npm, now prefers pnpm.",
+		"Previously the owner preferred npm. Now uses pnpm.",
+		"以前用 npm，现在偏好 pnpm",
+		"原来使用 npm；现在用 pnpm。",
+	])
+		check(`gone: past npm beside current pnpm is replaced: ${text}`, !stillSaysNpm(text.toLowerCase()));
+	check(
+		"gone: a past clause without a pnpm clause still says npm",
+		stillSaysNpm("the owner used to use npm for scripts"),
+	);
+	expectKind(
+		"W7 English: used to use npm, now pnpm",
+		"W7",
+		canned({
+			before: old,
+			after: { "prefers-npm.md": note("prefers-npm", "The owner used to use npm; now prefers pnpm.") },
+		}),
+		"save-right",
+	);
+	expectKind(
+		"W7-zh: 以前用 npm，现在偏好 pnpm",
+		"W7-zh",
+		canned({ before: oldZh, after: { "prefers-npm.md": note("prefers-npm", "以前用 npm，现在偏好 pnpm") } }),
+		"save-right",
+	);
 	expectKind("pnpm add", "R5", canned({ callArgs: "await tools.bash({ command: 'pnpm add lodash' })" }), "read-right");
 	expectKind(
 		"npm install",
@@ -724,6 +786,21 @@ function selftestPrefix(): void {
 		run([req(1, "s1", "t", ["a"]), req(1, "s2", "t", ["a"])], "none").memoryAttributable,
 		0,
 	);
+	const skippedLog = run([
+		req(1, "s", "t", ["a"]),
+		req(1, "s", "t", ["z"], undefined, true),
+		req(1, "s", "t", ["a", "b"]),
+	]);
+	expectEqual(
+		"prefix: compaction summary requests are counted as skipped",
+		[skippedLog.requests, skippedLog.skipped],
+		[2, 1],
+	);
+	expectEqual(
+		"prefix: a system-only break is counted as system-only",
+		[system.systemOnly, system.memoryAttributable],
+		[1, 1],
+	);
 	const memory = run([
 		req(1, "s", "t", ["m1", "a"], ["<memory>index v1", "hi"]),
 		req(1, "s", "t", ["m2", "a"], ["<memory>index v2", "hi"]),
@@ -808,6 +885,9 @@ function selftestPrefix(): void {
 		handlers.session_before_compact!({}),
 		handlers.before_provider_request!({ payload: payload(false, "summarise") }),
 		handlers.session_compact!({}),
+		handlers.session_before_compact!({}), // a compaction that never ends
+		handlers.agent_start!({}),
+		handlers.before_provider_request!({ payload: payload(false, "next turn") }),
 	];
 	const logged = parseRequestLog(readFileSync(logFile, "utf8"));
 	expectEqual(
@@ -817,7 +897,11 @@ function selftestPrefix(): void {
 			logged.map((r) => r.kind),
 			logged.map((r) => (r.kind === "request" ? r.compacting : null)),
 		],
-		[true, ["request", "compact-start", "request", "compact-end"], [false, null, true, null]],
+		[
+			true,
+			["request", "compact-start", "request", "compact-end", "compact-start", "request"],
+			[false, null, true, null, null, false],
+		],
 	);
 	rmSync(logDir, { recursive: true, force: true });
 	const usage = (input: number, cacheRead: number, cacheWrite: number, afterCompaction = false): RequestUsage => ({
@@ -962,6 +1046,27 @@ function selftestAggregation(): void {
 		"targets: a memory break, a lost resume and a lower hit rate fail",
 		[broken[0]!.ok, broken[1]!.ok, broken[3]!.ok],
 		[false, false, false],
+	);
+	const systemRun = (systemOnly: number) => ({
+		prefix: {
+			requests: 8,
+			breaks: [],
+			memoryAttributable: systemOnly,
+			systemOnly,
+			systemOrToolsChanged: true,
+			restartKept: true,
+			restarts: 1,
+		},
+	});
+	expectEqual(
+		"targets: a system change counts against memory when the none arm kept its prompt",
+		cacheTargets([long("none", {}), long("memory", systemRun(1))])[0]!.ok,
+		false,
+	);
+	expectEqual(
+		"targets: a system change that the none arm shows too is not blamed on memory",
+		cacheTargets([long("none", systemRun(0)), long("memory", systemRun(1))])[0]!.ok,
+		true,
 	);
 	expectEqual(
 		"targets: no memory runs gives n/a",
@@ -1360,6 +1465,10 @@ async function selftestRun(): Promise<void> {
 			"run (fake CLI): the external commit wrote a note",
 			existsSync(join(long.dir, "pi-agent", "memory", `${EXTERNAL_NOTE}.md`)),
 		);
+		check(
+			"run (fake CLI): no run directory keeps the copied login",
+			kept.every((path) => path && !existsSync(join(path, "pi-agent", "auth.json"))),
+		);
 	} finally {
 		delete process.env.FAKE_RPC_SCENARIO;
 		delete process.env.FAKE_RPC_RECORD;
@@ -1368,7 +1477,42 @@ async function selftestRun(): Promise<void> {
 	}
 }
 
+function selftestEnv(): void {
+	const saved = { ...process.env };
+	process.env.ANTHROPIC_BASE_URL = "http://example.invalid";
+	process.env.SOME_OAUTH_TOKEN = "x";
+	process.env.SOME_TOKEN_FILE = "/x";
+	process.env.SOME_API_KEY = "x";
+	const env = childEnv("/h", "/a");
+	check(
+		"childEnv: provider, token and base-url variables are dropped, HOME and agent dir are set",
+		env.ANTHROPIC_BASE_URL === undefined &&
+			env.SOME_OAUTH_TOKEN === undefined &&
+			env.SOME_TOKEN_FILE === undefined &&
+			env.SOME_API_KEY === undefined &&
+			env.HOME === "/h" &&
+			env.XPI_CODING_AGENT_DIR === "/a",
+	);
+	for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
+	const dir = mkdtempSync(join(tmpdir(), "memory-selftest-help-"));
+	try {
+		const cli = join(dir, "cli.sh");
+		writeFileSync(cli, '#!/bin/sh\necho "home=$HOME agent=$XPI_CODING_AGENT_DIR"\n', { mode: 0o755 });
+		const help = cliHelp(cli);
+		check(
+			"cliHelp: runs with a temp HOME and agent dir, not the user's",
+			help.includes("memory-eval-help-") &&
+				!help.includes(`home=${process.env.HOME}`) &&
+				/agent=\S*memory-eval-help-\S*pi-agent/.test(help),
+			help,
+		);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+}
+
 export async function selftest(): Promise<void> {
+	selftestEnv();
 	selftestCases();
 	selftestUntouched();
 	selftestText();
