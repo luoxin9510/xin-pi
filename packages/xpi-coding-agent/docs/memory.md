@@ -164,7 +164,7 @@ extension, an absolute or `~/` path; URLs and globs are skipped) and keeps the o
 file, at most 8, as `anchors:` in
 the file (relative to the project root for a project memory, absolute with `~` for a global one; a global memory drops relative
 ones). A directory, `/tmp` and `/private/tmp` (and anything under them; only these two count as temp, not `os.tmpdir()` elsewhere), a dotfile in the home directory and a common file name (`package.json`,
-`package-lock.json`, `README`, `LICENSE`, `CHANGELOG` (with or without `.md`, `.txt`, `.rst`; a source file such as `src/README.ts` is a fine anchor), `.gitignore`, `tsconfig.json`, `Cargo.toml`, `go.mod`, `pyproject.toml`,
+`package-lock.json`, `README`, `LICENSE`, `COPYING`, `CHANGELOG` (with or without `.md`, `.txt`, `.rst`, `.adoc`; `LICENSE-MIT` style names too; a source file such as `src/README.ts` is a fine anchor), `.gitignore`, `tsconfig.json`, `Cargo.toml`, `go.mod`, `pyproject.toml`,
 `Makefile`, `GNUmakefile`, `Dockerfile` in any case) are not anchors: they exist anyway and prove nothing. The save result says `anchors: N`. When a new session starts, each anchor is checked with `stat` (no file is read; at most 200
 per start; a check that throws counts as not found). A path that is gone puts `(unverified: <path> not found)` on the memory's line.
 An anchor proves only that the path exists, not that the memory about it is right. When you confirm a memory or edit it, the anchors are

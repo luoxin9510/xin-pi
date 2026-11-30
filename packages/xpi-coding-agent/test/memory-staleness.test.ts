@@ -309,7 +309,28 @@ describe("anchors: a project or home under /tmp", () => {
 	});
 });
 
+describe("anchors: written outside the project", () => {
+	it("a relative path that climbs out of the project hits the dotfile and /tmp rules", () => {
+		const exists = () => true;
+		const opts = { layer: "project" as const, root: "/home/u/proj", home: "/home/u", exists };
+		expect(extractAnchors("../.zshrc ../../../tmp/x.ts ../other/y.ts /tmp/../srv/z.ts src/a.ts", opts)).toEqual([
+			"~/other/y.ts",
+			"/srv/z.ts",
+			"src/a.ts",
+		]);
+	});
+});
+
 describe("anchors: common names by stem", () => {
+	it("COPYING, LICENSE variants and README.adoc are weak", () => {
+		const exists = () => true;
+		const out = extractAnchors(
+			"COPYING.md docs/COPYING LICENSE-MIT LICENSE.APACHE LICENSE-APACHE-2.0 README.adoc src/license.ts",
+			{ layer: "project", root: "/r", exists },
+		);
+		expect(out).toEqual(["src/license.ts"]);
+	});
+
 	it("README/LICENSE/CHANGELOG by stem and Makefile/Dockerfile in any case are weak; source files named like them are not", () => {
 		const exists = () => true;
 		const out = extractAnchors(
@@ -749,6 +770,47 @@ describe("replaces with the same body (decision 52)", () => {
 		expect(existsSync(join(store.root, "projects", KEY, "side-call-note.md"))).toBe(false);
 	});
 
+	it("a changed body keeps a gone anchor the new words still name, and drops one they no longer name", async () => {
+		const ctx = setup({ files: ["src/core/side-call.ts", "src/core/other.ts"] });
+		await saveMemory(
+			ctx.env,
+			observed({
+				description: "side calls live in src/core/side-call.ts and src/core/other.ts",
+				body: "In `src/core/side-call.ts` and `src/core/other.ts`.\n",
+			}),
+		);
+		rmSync(join(ctx.repo, "src", "core", "side-call.ts"));
+		rmSync(join(ctx.repo, "src", "core", "other.ts"));
+		await saveMemory(
+			ctx.env,
+			observed({
+				replaces: "side-call-note",
+				description: "side calls live in src/core/side-call.ts",
+				body: "Reworded: `src/core/side-call.ts` only.\n",
+			}),
+		);
+		const after = (await ctx.store.readLayer("project")).memories[0] as Stored;
+		expect(after.anchors).toEqual(["src/core/side-call.ts"]);
+	});
+
+	it("the same words with other spacing are the same body, and a same-body rename keeps created and extra", async () => {
+		const { later, store } = await seeded();
+		const before = read(store);
+		await saveMemory(
+			later,
+			observed({
+				replaces: "side-call-note",
+				name: "renamed-note",
+				body: `  ${observed().body.replace(/ /g, "   ")}\n`,
+			}),
+		);
+		const parsed = parseMemory(readFileSync(join(store.root, "projects", KEY, "renamed-note.md"), "utf8"));
+		if ("error" in parsed) throw new Error(parsed.error);
+		expect(parsed.memory.updated).toBe(before.updated);
+		expect(parsed.memory.created).toBe(before.created);
+		expect(parsed.memory.suspect).toBe("looks off");
+	});
+
 	it("an identical rewrite changes nothing and makes no commit", async () => {
 		const { later, store } = await seeded();
 		await saveMemory(later, observed({ replaces: "side-call-note", description: "d2" }));
@@ -814,8 +876,8 @@ describe("anchors after a verdict", () => {
 		const { env, store, repo, marks } = await goneAnchor();
 		await confirmMemory(env, { name: "side-call-note", how: "read the files, the helper moved" });
 		expect((await store.readLayer("project")).memories[0]?.anchors).toEqual([
-			"src/core/other.ts",
 			"src/core/side-call.ts",
+			"src/core/other.ts",
 		]);
 		expect(await marks()).toContain("(unverified: src/core/side-call.ts not found)");
 		// the owner's confirm recomputes wholesale
@@ -827,6 +889,27 @@ describe("anchors after a verdict", () => {
 		rmSync(join(repo, "src", "core", "other.ts"));
 		await applyConfirm(env, (await store.readLayer("project")).memories[0] as Stored, { origin: "owner" });
 		expect(readFileSync(join(store.root, "projects", KEY, "side-call-note.md"), "utf8")).not.toContain("anchors:");
+	});
+
+	it("a model confirm with no resolvable project root leaves the anchors untouched", async () => {
+		const { env, store } = await goneAnchor();
+		const before = (await store.readLayer("project")).memories[0]?.anchors;
+		await confirmMemory({ ...env, projectRoot: undefined }, { name: "side-call-note", how: "read the files" });
+		expect((await store.readLayer("project")).memories[0]?.anchors).toEqual(before);
+	});
+
+	it("a model confirm keeps the gone anchors first when the cap is hit", async () => {
+		const files = Array.from({ length: 9 }, (_, i) => `src/f${i}.ts`);
+		const ctx = setup({ files });
+		const text = files.join(" ");
+		await saveMemory(ctx.env, observed({ description: text.slice(0, 190), body: `${text}\n` }));
+		const stored = (await ctx.store.readLayer("project")).memories[0] as Stored;
+		expect(stored.anchors?.length).toBe(8);
+		rmSync(join(ctx.repo, "src", "f7.ts"));
+		await confirmMemory(ctx.env, { name: "side-call-note", how: "read the files" });
+		const after = (await ctx.store.readLayer("project")).memories[0]?.anchors ?? [];
+		expect(after.length).toBe(8);
+		expect(after[0]).toBe("src/f7.ts");
 	});
 
 	it("refreshAnchors (the owner's edit) takes the anchors from the edited words", async () => {

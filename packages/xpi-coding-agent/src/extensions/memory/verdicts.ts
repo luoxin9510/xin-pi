@@ -2,6 +2,7 @@
 // memory and does not know the right value, `confirm` when it checked and the memory holds. Both are files-and-commits like
 // every write; the owner's "still true" in `/memory review` shares the confirm code.
 
+import { MAX_ANCHORS } from "./anchors.ts";
 import { renderMemory, type Stored, setExtra } from "./format.ts";
 import { type GateEnv, GateError, locateMemory, missingAnchors, refreshAnchors, todayLocal } from "./gate.ts";
 import { subjectOf } from "./git.ts";
@@ -107,10 +108,16 @@ export async function applyConfirm(
 		// Confirming says the memory holds as written: what it names is looked at again, so a gone path stops being marked.
 		// Only the owner's confirm or edit recomputes the anchors wholesale: the model's check must not clear a gone path.
 		const before = fresh.anchors ?? [];
+		const missing = by.origin === "model" && before.length > 0 ? await missingAnchors(env, next.layer, before) : [];
 		await refreshAnchors(env, next);
-		if (by.origin === "model" && before.length > 0) {
-			const kept = (await missingAnchors(env, next.layer, before)).filter((a) => !(next.anchors ?? []).includes(a));
-			if (kept.length > 0) next.anchors = [...(next.anchors ?? []), ...kept];
+		if (missing === undefined) {
+			// Could not check them (no project root): leave the anchors exactly as they were.
+			if (fresh.anchors !== undefined) next.anchors = fresh.anchors;
+			else delete next.anchors;
+		} else if (by.origin === "model" && before.length > 0) {
+			const kept = before.filter((a) => missing.includes(a));
+			const merged = [...kept, ...(next.anchors ?? []).filter((a) => !kept.includes(a))].slice(0, MAX_ANCHORS);
+			if (merged.length > 0) next.anchors = merged;
 		}
 		return {
 			changes: [{ path: file, content: renderMemory(next) }],

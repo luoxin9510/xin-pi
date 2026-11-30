@@ -4,7 +4,7 @@
 
 import { statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 import type { Layer } from "./paths.ts";
 
 export const MAX_ANCHORS = 8;
@@ -33,22 +33,28 @@ export interface ExtractOptions {
 const COMMON_NAMES = new Set(
 	"package.json package-lock.json .gitignore tsconfig.json Cargo.toml go.mod pyproject.toml".split(" "),
 );
-const COMMON_STEMS = /^(readme|license|licence|changelog)(\.(md|txt|rst|markdown))?$/i;
+const COMMON_STEMS = /^(readme|license|licence|changelog)(\.(md|txt|rst|markdown|adoc))?$/i;
+/** `COPYING`, `LICENSE-MIT`, `LICENSE.APACHE`, `COPYING.LESSER`: licence files by name. */
+const LICENSE_FILES =
+	/^(?:copying(?:[.-][a-z0-9.+-]+)?|(?:license|licence)(?:-[a-z0-9.+-]+|\.(?:mit|apache|bsd|gpl|lgpl|agpl|mpl|isc|unlicense)))$/i;
 const COMMON_BUILD = /^(makefile|gnumakefile|dockerfile)$/i;
 const TMP_ROOTS = ["/tmp", "/private/tmp"];
 
 const underTmp = (path: string): boolean => TMP_ROOTS.some((root) => path === root || path.startsWith(`${root}/`));
 
 /** Whether `absolute` (written as `token`) is too common or too loose to anchor a memory (decision 51). */
-export function weakAnchor(token: string, absolute: string, home: string): boolean {
+export function weakAnchor(token: string, absolute: string, home: string, root?: string): boolean {
 	if (token.endsWith("/")) return true;
 	// Both rules read the path as the memory wrote it: a relative path under a project that lives in /tmp is a fine anchor.
-	if (underTmp(token)) return true;
-	const written = token.startsWith("~/") || isAbsolute(token);
+	// A relative token that climbs out of the project (`../.zshrc`, `../../tmp/x`) names a place outside it: it counts as written.
+	const climbs =
+		!isAbsolute(token) && !token.startsWith("~/") && root !== undefined && relative(root, absolute).startsWith("..");
+	const written = token.startsWith("~/") || isAbsolute(token) || climbs;
+	if (underTmp(isAbsolute(token) ? normalize(token) : climbs ? absolute : token)) return true;
 	if (written && dirname(absolute) === home && basename(absolute).startsWith(".")) return true;
 	const name = basename(absolute);
 	if (COMMON_NAMES.has(name)) return true;
-	return COMMON_STEMS.test(name) || COMMON_BUILD.test(name);
+	return COMMON_STEMS.test(name) || LICENSE_FILES.test(name) || COMMON_BUILD.test(name);
 }
 
 function isRegularFile(path: string): boolean {
@@ -106,9 +112,14 @@ export function extractAnchors(text: string, options: ExtractOptions): string[] 
 		if (out.length >= MAX_ANCHORS) break;
 		let absolute: string | undefined;
 		if (token.startsWith("~/")) absolute = join(home, token.slice(2));
-		else if (isAbsolute(token)) absolute = token;
+		else if (isAbsolute(token)) absolute = normalize(token);
 		else if (options.layer === "project" && options.root !== undefined) absolute = resolve(options.root, token);
-		if (absolute === undefined || weakAnchor(token, absolute, home) || !exists(absolute) || !isFile(absolute))
+		if (
+			absolute === undefined ||
+			weakAnchor(token, absolute, home, options.root) ||
+			!exists(absolute) ||
+			!isFile(absolute)
+		)
 			continue;
 		let stored: string;
 		if (options.layer === "project" && options.root !== undefined) {

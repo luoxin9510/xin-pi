@@ -2,7 +2,7 @@
 // atomic write and one commit. Cheap string stages first. Later specs insert stages at the marked seam with `insertAfter`.
 
 import type { CompleteOptions, CompleteResult } from "../../core/side-call.ts";
-import { checkAnchors, extractAnchors } from "./anchors.ts";
+import { candidatePaths, checkAnchors, extractAnchors, MAX_ANCHORS, resolveAnchor } from "./anchors.ts";
 import { stageAudience } from "./audience.ts";
 import { stageDuplicate } from "./dedup.ts";
 import { GateError } from "./errors.ts";
@@ -166,9 +166,9 @@ function candidate(c: SaveContext, now = c.today): Stored {
 		type: c.input.type,
 		origin: c.input.origin,
 		session: c.env.sessionId,
-		created: c.existing?.created ?? now,
+		created: c.existing?.created ?? same?.created ?? now,
 		updated: same?.updated ?? now,
-		extra: c.existing && c.existing.origin === c.input.origin ? [...c.existing.extra] : [],
+		extra: c.existing && c.existing.origin === c.input.origin ? [...c.existing.extra] : same ? [...same.extra] : [],
 		body: c.input.body,
 	};
 	if (c.input.evidence !== undefined) memory.evidence = c.input.evidence;
@@ -308,7 +308,7 @@ function replaceRules(
 	if (c.target && !c.existing && c.target.layer === c.layer && c.target.name === input.name) c.existing = c.target;
 	// Decision 52: rewriting a memory with its own body is not a confirmation.
 	// Same words under another name are the same memory: a rename must not clear the suspect mark or renew the dates.
-	const words = (text: string): string => text.replace(/\r\n/g, "\n").trimEnd();
+	const words = (text: string): string => text.replace(/\s+/g, " ").trim();
 	c.sameBody =
 		c.target !== undefined &&
 		c.target.origin === input.origin &&
@@ -348,17 +348,24 @@ export async function anchorsFor(env: GateEnv, layer: Layer, text: string): Prom
 	}
 }
 
-/** The anchors among `anchors` that do not exist now (a model confirm keeps these: it must not clear them unverified). Never throws. */
-export async function missingAnchors(env: GateEnv, layer: Layer, anchors: readonly string[]): Promise<string[]> {
+/**
+ * The anchors among `anchors` that do not exist now (a model confirm keeps these: it must not clear them unverified).
+ * `undefined` when they could not be checked (a project memory with no resolvable project root). Never throws.
+ */
+export async function missingAnchors(
+	env: GateEnv,
+	layer: Layer,
+	anchors: readonly string[],
+): Promise<string[] | undefined> {
 	try {
 		const root = layer === "project" && env.projectRoot ? await gitToplevel(env.projectRoot) : undefined;
-		if (layer === "project" && root === undefined) return [];
+		if (layer === "project" && root === undefined) return undefined;
 		const check = checkAnchors([{ ref: "x", layer, anchors: [...anchors] }], root, {
 			budget: Number.MAX_SAFE_INTEGER,
 		});
 		return check.failed.flatMap((f) => f.missing);
 	} catch {
-		return [];
+		return undefined;
 	}
 }
 
@@ -372,10 +379,32 @@ export async function refreshAnchors(env: GateEnv, memory: Stored): Promise<void
 /** Paths the memory names that exist now (spec 04 section 2). Never fails a save. */
 async function stageAnchors(c: SaveContext): Promise<void> {
 	c.anchors = undefined;
-	const anchors = await anchorsFor(c.env, c.layer, `${c.input.description}\n${c.input.body}`);
-	if (anchors.length === 0) return;
-	c.anchors = anchors;
-	c.notes.push(`anchors: ${anchors.length}`);
+	const text = `${c.input.description}\n${c.input.body}`;
+	const anchors = await anchorsFor(c.env, c.layer, text);
+	// A model rewrite of a memory must not drop a gone path the new words still name: that would clear its (unverified) mark.
+	const carried = await carriedAnchors(c, text, anchors);
+	const all = [...carried, ...anchors.filter((a) => !carried.includes(a))].slice(0, MAX_ANCHORS);
+	if (all.length === 0) return;
+	c.anchors = all;
+	c.notes.push(`anchors: ${all.length}`);
+}
+
+/** The target's stored anchors a `replaces` save keeps: gone now (or unchecked) and still named by the new words. */
+async function carriedAnchors(c: SaveContext, text: string, fresh: readonly string[]): Promise<string[]> {
+	const stored = c.target?.anchors;
+	if (!c.target || c.confirmed || c.target.layer !== c.layer || stored === undefined || stored.length === 0) return [];
+	try {
+		const root = c.layer === "project" && c.env.projectRoot ? await gitToplevel(c.env.projectRoot) : undefined;
+		const gone = (await missingAnchors(c.env, c.layer, stored)) ?? stored;
+		const tokens = candidatePaths(text);
+		const named = (anchor: string): boolean => {
+			const abs = resolveAnchor(anchor, root);
+			return tokens.some((t) => t === anchor || (abs !== undefined && resolveAnchor(t, root) === abs));
+		};
+		return stored.filter((a) => gone.includes(a) && !fresh.includes(a) && named(a));
+	} catch {
+		return [];
+	}
 }
 
 function estimateWith(env: GateEnv, global: readonly Stored[], project: readonly Stored[]): number {
