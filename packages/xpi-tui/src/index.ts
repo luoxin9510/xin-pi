@@ -112,7 +112,7 @@ export { type RenderLatexOptions, renderLatex } from "./latex.ts";
 // Native platform integration
 export { getNativeClipboard, type NativeClipboard } from "./native-platform.ts";
 export { oklabToOkhslLightness } from "./oklab.ts";
-export { type PastedSpan, trimWithSpans } from "./paste-spans.ts";
+export { adjustSpans, applyEdit, diffEdit, normalizeSpans, type PastedSpan, trimWithSpans } from "./paste-spans.ts";
 // Program resume reporting (OSC 7577)
 export {
 	formatProgramResume,

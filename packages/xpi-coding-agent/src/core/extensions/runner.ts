@@ -4,7 +4,7 @@
 
 import type { AgentMessage, AgentTool } from "xpi-agent-core";
 import { getCurrentSystemMessage, type ImageContent, type Model, type Provider, type ProviderHeaders } from "xpi-ai";
-import type { KeyId } from "xpi-tui";
+import { applyEdit, diffEdit, type KeyId, normalizeSpans } from "xpi-tui";
 import { type Theme, theme } from "../../modes/interactive/theme/theme.ts";
 import type { CacheWarmingAction } from "../cache-warmer.ts";
 import type { ResourceDiagnostic } from "../diagnostics.ts";
@@ -1640,7 +1640,8 @@ export class ExtensionRunner {
 		const ctx = this.createContext();
 		let currentText = text;
 		let currentImages = images;
-		// The ranges belong to the text as received: a handler that transformed it makes them meaningless.
+		// A handler that rewrote the text moves the ranges along (conservatively), and what the rewrite inserted counts as
+		// pasted too: text an extension inserted is not the owner's.
 		let currentPasted = pasted && pasted.length > 0 ? pasted : undefined;
 
 		for (const { ext, handlers } of snapshotEventHandlers(this.extensions, "input")) {
@@ -1657,8 +1658,11 @@ export class ExtensionRunner {
 					const result = (await handler(event, ctx)) as InputEventResult | undefined;
 					if (result?.action === "handled") return result;
 					if (result?.action === "transform") {
+						const { at, removed, added } = diffEdit(currentText, result.text);
+						const moved = applyEdit(currentPasted ?? [], at, removed, added);
+						if (added > 0) moved.push([at, at + added]);
+						currentPasted = moved.length > 0 ? normalizeSpans(moved) : undefined;
 						currentText = result.text;
-						currentPasted = undefined;
 						currentImages = result.images ?? currentImages;
 					}
 				} catch (err) {

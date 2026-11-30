@@ -141,3 +141,5 @@ are fixed as the review proposes.
     pastes in coordinates where each valid marker is one placeholder character (a renumbered marker moves nothing) and
     derives long pastes from the markers. A bare `git` that changes nothing in the project is read as a write to `.`, which
     is allowed; only registered directories and protected patterns make it matter.
+39. (Q39) A draft edited in an external editor keeps its paste spans by a conservative remap: spans shift with the edit, and a span overlapping a changed region grows to cover the whole inserted text; text pasted inside $EDITOR is not recognised (documented).
+40. (review of #187, owner session default) The memory store's directories are registered with protect by protect itself from `getAgentDir()`, not by `builtin:memory`, so the store is protected in subagent children and when memory is off (spec 02 §12).

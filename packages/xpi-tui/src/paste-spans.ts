@@ -17,8 +17,9 @@ export function normalizeSpans(spans: readonly PastedSpan[]): PastedSpan[] {
 
 /**
  * The spans after the text changed at `at`: `removed` characters were replaced by `added` ones. Text inserted at the edge
- * of a span is outside it, text inserted inside a span stays inside (conservative: still counts as pasted), the part of
- * a span that was deleted is gone and a span deleted entirely disappears.
+ * of a span is outside it, text inserted inside a span stays inside (conservative: still counts as pasted). A span that
+ * overlaps the replaced region grows to cover all of the text that replaced it; when nothing replaced it, the deleted
+ * part is gone and a span deleted entirely disappears.
  */
 export function applyEdit(spans: readonly PastedSpan[], at: number, removed: number, added: number): PastedSpan[] {
 	const cutEnd = at + removed;
@@ -28,11 +29,10 @@ export function applyEdit(spans: readonly PastedSpan[], at: number, removed: num
 		if (e <= at) out.push([s, e]);
 		else if (s >= cutEnd) out.push([s + delta, e + delta]);
 		else {
-			const left = s < at;
-			const right = e > cutEnd;
-			if (left && right) out.push([s, e + delta]);
-			else if (left) out.push([s, at]);
-			else if (right) out.push([at + added, e + delta]);
+			// The span overlaps the replaced region: it grows to cover the whole inserted text (never shrinks around it).
+			const start = Math.min(s, at);
+			const end = Math.max(e + delta, at + added);
+			if (end > start) out.push([start, end]);
 		}
 	}
 	return normalizeSpans(out);

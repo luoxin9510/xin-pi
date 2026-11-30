@@ -361,6 +361,7 @@ export class Editor implements Component, Focusable {
 	private history: string[] = [];
 	private historyIndex: number = -1; // -1 = not browsing, 0 = most recent, 1 = older, etc.
 	private historyDraft: EditorState | null = null;
+	private historyDraftPastes: PastedSpan[] = [];
 
 	// Kill ring for Emacs-style kill/yank operations
 	private killRing = new KillRing();
@@ -480,7 +481,9 @@ export class Editor implements Component, Focusable {
 		// Capture state when first entering history browsing mode
 		if (this.historyIndex === -1 && newIndex >= 0) {
 			this.pushUndoSnapshot();
+			this.syncPasteRanges();
 			this.historyDraft = structuredClone(this.state);
+			this.historyDraftPastes = this.shortPastes;
 		}
 
 		this.historyIndex = newIndex;
@@ -490,6 +493,8 @@ export class Editor implements Component, Focusable {
 			this.historyDraft = null;
 			if (draft) {
 				this.state = draft;
+				this.shortPastes = this.historyDraftPastes;
+				this.syncedText = this.markerText();
 				this.preferredVisualCol = null;
 				this.snappedFromCursorCol = null;
 				this.scrollOffset = 0;
@@ -499,6 +504,9 @@ export class Editor implements Component, Focusable {
 			}
 		} else {
 			this.setTextInternal(this.history[this.historyIndex] || "", direction === -1 ? "start" : "end");
+			// A recalled prompt was not typed just now: it counts as pasted in full.
+			this.resetPasteRanges();
+			this.shortPastes = normalizeSpans([[0, this.syncedText.length]]);
 		}
 	}
 
@@ -1179,7 +1187,7 @@ export class Editor implements Component, Focusable {
 		return { line: this.state.cursorLine, col: this.state.cursorCol };
 	}
 
-	setText(text: string): void {
+	setText(text: string, options?: { pastedSpans?: Array<[number, number]> }): void {
 		this.cancelAutocomplete();
 		this.lastAction = null;
 		this.exitHistoryBrowsing();
@@ -1192,6 +1200,36 @@ export class Editor implements Component, Focusable {
 		this.pasteCounter = 0;
 		this.setTextInternal(normalized);
 		this.resetPasteRanges();
+		if (options?.pastedSpans && options.pastedSpans.length > 0) {
+			// `pastes` is empty, so the buffer text is its own marker text: spans only need mapping through the normalization.
+			const map = this.normalizedOffsets(text);
+			const last = map[map.length - 1] ?? 0;
+			this.shortPastes = normalizeSpans(
+				options.pastedSpans.map(
+					([a, b]): PastedSpan => [
+						map[Math.min(Math.max(a, 0), text.length)] ?? last,
+						map[Math.min(Math.max(b, 0), text.length)] ?? last,
+					],
+				),
+			);
+		}
+	}
+
+	/** For each offset of `text` (and its end), the offset in `normalizeText(text)`. */
+	private normalizedOffsets(text: string): number[] {
+		const map: number[] = [];
+		let pos = 0;
+		for (let i = 0; i < text.length; i++) {
+			map.push(pos);
+			const ch = text[i];
+			if (ch === "\r" && text[i + 1] === "\n") {
+				map.push(pos + 1); // the "\n" of "\r\n" is absorbed into the one newline
+				i++;
+				pos += 1;
+			} else pos += ch === "\t" ? 4 : 1;
+		}
+		map.push(pos);
+		return map;
 	}
 
 	/**
@@ -1207,6 +1245,26 @@ export class Editor implements Component, Focusable {
 		this.exitHistoryBrowsing();
 		this.insertTextAtCursorInternal(text);
 		this.syncPasteRanges();
+	}
+
+	/**
+	 * Like `insertTextAtCursor`, and the inserted text counts as pasted (the app's Ctrl+V clipboard paste). Unlike a
+	 * bracketed paste it never turns into a `[paste #n]` marker.
+	 */
+	insertPastedText(text: string): void {
+		if (!text) return;
+		this.cancelAutocomplete();
+		this.pushUndoSnapshot();
+		this.lastAction = null;
+		this.exitHistoryBrowsing();
+		this.syncPasteRanges();
+		const at = this.markerText(this.state.lines.join("\n").slice(0, this.cursorOffset())).length;
+		const before = this.syncedText.length;
+		this.insertTextAtCursorInternal(text);
+		const after = this.markerText();
+		const added = after.length - before;
+		this.shortPastes = normalizeSpans([...applyEdit(this.shortPastes, at, 0, added), [at, at + added]]);
+		this.syncedText = after;
 	}
 
 	/**
@@ -2083,7 +2141,7 @@ export class Editor implements Component, Focusable {
 		this.pushUndoSnapshot();
 
 		const text = this.killRing.peek()!;
-		this.insertYankedText(text);
+		this.insertYankedAsPasted(text);
 
 		this.lastAction = "yank";
 	}
@@ -2106,9 +2164,24 @@ export class Editor implements Component, Focusable {
 
 		// Insert the new most recent entry (now at end after rotation)
 		const text = this.killRing.peek()!;
-		this.insertYankedText(text);
+		this.insertYankedAsPasted(text);
 
 		this.lastAction = "yank";
+	}
+
+	/**
+	 * Yanked text always counts as pasted: the kill ring does not remember where its text came from, so the conservative
+	 * choice is to treat every yank as a paste, even when the killed text was typed.
+	 */
+	private insertYankedAsPasted(text: string): void {
+		this.syncPasteRanges();
+		const at = this.markerText(this.state.lines.join("\n").slice(0, this.cursorOffset())).length;
+		const before = this.syncedText.length;
+		this.insertYankedText(text);
+		const after = this.markerText();
+		const added = after.length - before;
+		this.shortPastes = normalizeSpans([...applyEdit(this.shortPastes, at, 0, added), [at, at + added]]);
+		this.syncedText = after;
 	}
 
 	/**

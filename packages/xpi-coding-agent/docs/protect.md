@@ -107,12 +107,21 @@ later is a write). The target is the directory git runs in: the `-C` chain (each
 relative to the current directory), else the directory the command runs in after `cd` or `env -C`. A write also checks
 every `--git-dir` and `--work-tree` value, `-c core.worktree=`, and `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE` and
 `GIT_OBJECT_DIRECTORY` given as a prefix (`GIT_DIR=x git commit`), by `env NAME=x git ...`, or earlier in the command with
-`export` or an assignment. The global options are read with a loop of their own, so `git commit -C HEAD` (reuse a
+`export` or an assignment. The values of `--git-dir`, `GIT_DIR`, `GIT_INDEX_FILE` and `GIT_OBJECT_DIRECTORY` name the
+repository itself (usually `.git`), so they are tested against the [registered directories](#registered-directories) only,
+never against the pattern lists: `git --git-dir=.git commit` and `GIT_DIR=.git git commit` in a project are not blocked by
+the `.git/` pattern. `git config -f FILE` / `--file FILE` and `--output=FILE` of the read-only subcommands (`git log
+--output=FILE`) name a file the command writes, and that file is checked like a redirection target. `env -P PATH` is read
+like `env -u NAME`: its argument is skipped. The global options are read with a loop of their own, so `git commit -C HEAD` (reuse a
 message) is not a `-C` directory.
 
 Read-only, nothing checked: `status log show diff blame rev-parse rev-list ls-files ls-tree cat-file grep shortlog describe
-show-ref for-each-ref name-rev merge-base diff-tree diff-index diff-files whatchanged`; `branch`, `tag`, `remote`, `config`
-with no argument or only list flags (`-l`, `--list`, `-v`, `--show-current`, `--get*`; `remote show NAME`); `reflog` and
+show-ref for-each-ref name-rev merge-base diff-tree diff-index diff-files whatchanged version help ls-remote check-ignore
+check-attr show-branch count-objects cherry range-diff var`, and `git --version`; `branch`, `tag`, `remote`, `config`
+with no argument or only list flags (`-l`, `--list`, `-v`, `--show-current`, `--get*`; `remote show NAME`). Any flag that
+changes something makes `branch` or `tag` a write, whatever else the command lists: `-d -D --delete -m -M -c -C -f --force
+-u --set-upstream-to --unset-upstream --edit-description -t --track` (also bundled, `-dr`, and as an unambiguous prefix of
+the long form), and for `tag` also `-a -s -u -F -e`; `-a` lists branches but annotates a tag. `reflog` and
 `reflog show`; `stash list`, `stash show` and `worktree list`. Everything else is a write: `add commit reset checkout switch
 restore revert merge rebase cherry-pick rm mv clean apply am pull fetch push gc prune filter-branch update-ref symbolic-ref
 hash-object commit-tree stash` (bare), an unknown subcommand, and a subcommand word the reader cannot resolve.
@@ -189,9 +198,11 @@ defaults still apply.
 
 ## Registered directories
 
-An extension can ask protect to guard whole directories, with the `readOnly` level (no write) or the `secret` level (no
-read, no write), by calling `registerProtectedDirs({ readOnlyDirs, secretDirs })` from `src/extensions/protect/dirs.ts`
-(absolute paths; it returns the function that withdraws them). They are not patterns and not settings:
+Protect guards whole directories besides the patterns, with the `readOnly` level (no write) or the `secret` level (no
+read, no write). A built-in extension can register them by calling `registerProtectedDirs({ readOnlyDirs, secretDirs })`
+from `src/extensions/protect/dirs.ts` (absolute paths; it returns the function that withdraws them). That module is
+internal: it is not exported to extensions or the SDK, and a registration lives in one process only. They are not patterns
+and not settings:
 
 - A path is inside when its real path, or its resolved path, is the directory or starts with `<dir>/` (case-insensitive on
   macOS and Windows, like the patterns). Symlinks into the directory and paths that do not exist yet match too.
@@ -200,6 +211,19 @@ read, no write), by calling `registerProtectedDirs({ readOnlyDirs, secretDirs })
   off` (a command the model cannot run) and `-builtin:protect` turn them off.
 - A path in both a `secretDirs` entry and a `readOnly` pattern is a secret.
 - `/protect` lists them.
+
+**The memory store** is guarded by protect itself, not registered by an extension: on each check protect derives the directories from
+the agent directory (`~/.pi/agent`, or `--agent-dir`). `<agentDir>/memory/` (the store, a git repository) and
+`<agentDir>/memory-state/` (the record of the store's HEAD) are `readOnly`; `<agentDir>/memory/pending/` (memory held for
+the owner's review) and `<agentDir>/memory/archive/` are `secret`. Because protect does this, the store is guarded in a
+subagent or workflow child process and when the memory extension is off or not loaded; only `/protect off` or turning protect
+off lifts it. The file tools read the live store (`read`, `grep`, `find`, `ls` of the memories pass); `bash` may read it too,
+and `git -C <store> commit` is a write.
+
+Not covered: a path argument that is a directory *above* a protected one is not blocked, because only the paths a command
+names are tested, so `grep -r KEY ~/.pi/agent` and `ls ~/.pi/agent/memory` can list or match inside `pending/`, and a write
+to an ancestor directory (`rm -rf ~/.pi/agent`) does not hit the store, because the command names no path inside it. A `git` read subcommand into the store (`git -C <store> show`, `log -p`, `grep`) can show the content of
+files in `pending/`; that gap is closed in the second step of the memory work.
 
 ## How a path is matched
 

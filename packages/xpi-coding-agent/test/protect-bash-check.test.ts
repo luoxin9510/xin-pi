@@ -156,6 +156,25 @@ describe("registered directories and git", () => {
 			`sudo git -C ${store} commit -m x`,
 			`git -C ${store} commit -m x | cat`,
 			`bash -c 'git -C ${store} add .'`,
+			`git -C ${store} tag -a v1 -m x`,
+			`git -C ${store} tag -d v1`,
+			`git -C ${store} tag -l -f v1`,
+			`git -C ${store} branch -d -r origin/x`,
+			`git -C ${store} branch -dr origin/x`,
+			`git -C ${store} branch --list -D foo`,
+			`git -C ${store} branch --delete --list foo`,
+			`git -C ${store} branch -m old new`,
+			`git -C ${store} branch -u origin/main`,
+			`git -C ${store} branch --set-upstream-to=origin/main`,
+			`git -C ${store} branch --unset-upstream`,
+			`git -C ${store} branch --edit-description`,
+			`git -C ${store} branch -t new origin/main`,
+			`git config -f ${store}/x.cfg a b`,
+			`git config --file ${store}/x.cfg a b`,
+			`git config --file=${store}/x.cfg a b`,
+			`git -C ${other} log --output=${store}/x.patch`,
+			`git -C ${other} diff --output ${store}/x.patch`,
+			`env -P /usr/bin git -C ${store} commit -m x`,
 		];
 		for (const command of blocked) {
 			it(`blocks ${command}`, () => {
@@ -188,12 +207,46 @@ describe("registered directories and git", () => {
 			`env -C ${other} git commit -m x`,
 			"git -C ../other-repo commit -m x",
 			"git $UNKNOWN_SUBCOMMAND_PLACEHOLDER",
+			`git -C ${store} tag`,
+			`git -C ${store} tag -l`,
+			`git -C ${store} tag --list 'v*'`,
+			`git -C ${store} branch -a`,
+			`git -C ${store} branch -r -v`,
+			`git -C ${store} branch --list 'f*' --contains HEAD`,
+			`git -C ${other} log --output=${other}/o.patch`,
+			`git -C ${store} log --oneline > /dev/null`,
+			`env -P /usr/bin git -C ${store} log`,
+			"git --version",
+			`git -C ${store} version`,
+			`git -C ${store} help log`,
+			`git -C ${store} ls-remote origin`,
+			`git -C ${store} check-ignore x`,
+			`git -C ${store} check-attr -a x`,
+			`git -C ${store} show-branch`,
+			`git -C ${store} count-objects -v`,
+			`git -C ${store} cherry -v`,
+			`git -C ${store} range-diff a...b`,
+			`git -C ${store} var -l`,
+			// Values naming the repository itself are tested against registered directories only, not against `.git/`.
+			"git --git-dir=.git commit -m x",
+			"git --git-dir .git add .",
+			"GIT_DIR=.git git commit -m x",
+			"GIT_INDEX_FILE=.git/index git add x",
+			"GIT_OBJECT_DIRECTORY=.git/objects git gc",
+			"export GIT_DIR=.git; git commit -m x",
+			"env GIT_DIR=.git git commit -m x",
 		];
 		for (const command of allowed) {
 			it(`allows ${command}`, () => {
 				expect(check(command)).toBeUndefined();
 			});
 		}
+
+		it("still blocks a repository value that points into a registered directory", () => {
+			expect(check(`git --git-dir=${store}/.git commit -m x`)).toContain("(read-only)");
+			expect(check(`GIT_INDEX_FILE=${store}/.git/index git add x`)).toContain("(read-only)");
+			expect(check(`GIT_OBJECT_DIRECTORY=${store}/.git/objects git gc`)).toContain("(read-only)");
+		});
 
 		it("does not emit for an unresolved directory", () => {
 			expect(check("cd $X && git commit -m x")).toBeUndefined();

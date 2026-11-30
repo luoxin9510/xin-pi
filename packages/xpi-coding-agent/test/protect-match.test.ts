@@ -3,9 +3,9 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SETTINGS_DEFAULTS } from "../src/core/settings-defaults.ts";
-import { registerProtectedDirs } from "../src/extensions/protect/dirs.ts";
+import { memoryStoreDirs, registerProtectedDirs } from "../src/extensions/protect/dirs.ts";
 import protect from "../src/extensions/protect/index.ts";
 import {
 	dirLevelOf,
@@ -374,6 +374,9 @@ describe("protected directories", () => {
 	});
 
 	describe("registered by an extension", () => {
+		// Protect adds the memory store of the agent directory itself: keep it away from the real ~/.pi/agent.
+		beforeEach(() => vi.stubEnv("XPI_CODING_AGENT_DIR", join(store, "..", "agent-dir")));
+		afterEach(() => vi.unstubAllEnvs());
 		function install(settings: Record<string, unknown> = {}) {
 			const handlers = new Map<string, (...args: never[]) => unknown>();
 			const commands = new Map<string, { handler: (args: string, ctx: unknown) => Promise<void> }>();
@@ -428,8 +431,8 @@ describe("protected directories", () => {
 				expect(view.file("write", join(store, "a.md"))).toMatchObject({ block: true });
 				expect(view.file("read", join(inbox, "a.md"))).toBeUndefined();
 				await view.command("");
-				expect(view.notes.at(-1)).toContain(`registered directories (no write, bash included): ${store}`);
-				expect(view.notes.at(-1)).not.toContain("secret: no read");
+				expect(view.notes.at(-1)).toContain(store);
+				expect(view.notes.at(-1)).not.toContain(inbox);
 			} finally {
 				off();
 			}
@@ -446,5 +449,20 @@ describe("protected directories", () => {
 				off();
 			}
 		});
+	});
+});
+
+describe("the memory store directories", () => {
+	it("are derived from the agent directory, with the inbox and archive secret", () => {
+		const dirs = memoryStoreDirs("/agent");
+		expect(dirs.readOnlyDirs).toEqual(["/agent/memory", "/agent/memory-state"]);
+		expect(dirs.secretDirs).toEqual(["/agent/memory/pending", "/agent/memory/archive"]);
+		const level = dirLevelOf({ secret: [], readOnly: [], ...dirs });
+		expect(level("/agent/memory/global/a.md", "/p")).toBe("readOnly");
+		expect(level("/agent/memory-state/head", "/p")).toBe("readOnly");
+		expect(level("/agent/memory/pending/x.md", "/p")).toBe("secret");
+		expect(level("/agent/memory/archive/x.md", "/p")).toBe("secret");
+		expect(level("/agent/memory-other/a.md", "/p")).toBeUndefined();
+		expect(level("/agent/settings.json", "/p")).toBeUndefined();
 	});
 });

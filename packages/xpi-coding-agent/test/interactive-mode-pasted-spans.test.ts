@@ -4,8 +4,23 @@ import { getKeybindings, setKeybindings, type TUI, TuiMainScreen } from "xpi-tui
 import { VirtualTerminal } from "../../xpi-tui/test/virtual-terminal.ts";
 import { KeybindingsManager } from "../src/core/keybindings.ts";
 import { CustomEditor } from "../src/modes/interactive/components/custom-editor.ts";
+import { editInExternalEditor } from "../src/modes/interactive/external-editor.ts";
 import { InteractiveMode } from "../src/modes/interactive/interactive-mode.ts";
 import { getEditorTheme, initTheme } from "../src/modes/interactive/theme/theme.ts";
+import { readClipboardFilePaths, readClipboardText } from "../src/utils/clipboard.ts";
+
+vi.mock("../src/utils/clipboard.ts", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../src/utils/clipboard.ts")>()),
+	readClipboardFilePaths: vi.fn(async () => null),
+	readClipboardText: vi.fn(async () => "clip text"),
+}));
+vi.mock("../src/utils/clipboard-image.ts", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../src/utils/clipboard-image.ts")>()),
+	readClipboardImage: vi.fn(async () => undefined),
+}));
+vi.mock("../src/modes/interactive/external-editor.ts", () => ({
+	editInExternalEditor: vi.fn(async () => ({ status: "complete", content: "" })),
+}));
 
 type Spans = Array<[number, number]>;
 type Queued = { text: string; mode: "steer" | "followUp"; pastedSpans?: Spans };
@@ -245,5 +260,149 @@ describe("the real editor and the submit handler together", () => {
 		const [, options] = ctx.session.prompt.mock.calls[0] as [string, { pastedSpans: Spans }];
 		expect(ctx.session.prompt.mock.calls[0]?.[0]).toBe("q pasted bit");
 		expect(options.pastedSpans).toEqual([[2, 12]]);
+	});
+});
+
+describe("text that came back to the editor counts as pasted", () => {
+	let previousKeybindings: ReturnType<typeof getKeybindings>;
+	let keybindings: KeybindingsManager;
+	let ui: TUI;
+	beforeAll(() => initTheme("dark"));
+	beforeEach(() => {
+		previousKeybindings = getKeybindings();
+		keybindings = new KeybindingsManager();
+		setKeybindings(keybindings);
+		ui = new TuiMainScreen(new VirtualTerminal());
+	});
+	afterEach(() => {
+		setKeybindings(previousKeybindings);
+		vi.mocked(readClipboardFilePaths).mockReset().mockResolvedValue(null);
+		vi.mocked(readClipboardText).mockReset().mockResolvedValue("clip text");
+	});
+
+	const priv = InteractiveMode.prototype as unknown as Record<string, (...args: never[]) => unknown>;
+	const helpers = () => ({
+		clearAllQueues: priv.clearAllQueues,
+		updatePendingMessagesDisplay: vi.fn(),
+		showError: vi.fn(),
+		showStatus: vi.fn(),
+		ui: { requestRender: vi.fn(), stop: vi.fn(), start: vi.fn() },
+	});
+	const newEditor = () => new CustomEditor(ui, getEditorTheme(), keybindings);
+	const type = (editor: CustomEditor, text: string) => {
+		for (const char of text) editor.handleInput(char);
+	};
+	const spansOf = (editor: CustomEditor): string[] => {
+		const { text, pastedSpans } = editor.getExpandedSubmission();
+		return pastedSpans.map(([a, b]) => text.slice(a, b));
+	};
+
+	it("Ctrl+V of clipboard text records a span, and so does a clipboard file path", async () => {
+		const editor = newEditor();
+		const ctx = { ...helpers(), editor, isBashMode: false };
+		type(editor, "see ");
+		await (priv.handleClipboardPaste as (this: unknown) => Promise<void>).call(ctx);
+		expect(editor.getText()).toBe("see clip text");
+		expect(spansOf(editor)).toEqual(["clip text"]);
+
+		vi.mocked(readClipboardFilePaths).mockResolvedValue(["/tmp/a.txt"]);
+		type(editor, "!");
+		await (priv.handleClipboardPaste as (this: unknown) => Promise<void>).call(ctx);
+		expect(spansOf(editor)).toEqual(["clip text", " /tmp/a.txt"]);
+	});
+
+	it("setEditorText, fork text and tree text count as pasted in full", () => {
+		const editor = newEditor();
+		const ctx = { ...helpers(), editor, ui: { requestRender: vi.fn() } };
+		const uiContext = (
+			priv.createExtensionUIContext as (this: unknown) => { setEditorText(text: string): void }
+		).call(ctx);
+		uiContext.setEditorText("from an extension");
+		expect(spansOf(editor)).toEqual(["from an extension"]);
+		uiContext.setEditorText("");
+		expect(editor.getExpandedSubmission().pastedSpans).toEqual([]);
+	});
+
+	it("a message submitted while startup is in progress keeps its spans in the editor", () => {
+		const editor = newEditor();
+		const ctx = { ...helpers(), editor };
+		(priv.handleStartupSubmit as (this: unknown, text: string, o?: { pastedSpans?: Spans }) => void).call(
+			ctx,
+			"go PASTE",
+			{ pastedSpans: [[3, 8]] },
+		);
+		expect(spansOf(editor)).toEqual(["PASTE"]);
+		expect(ctx.showStatus).toHaveBeenCalled();
+	});
+
+	it("dequeue: session-queued messages are pasted in full, compaction-queued ones keep their spans shifted", () => {
+		const editor = newEditor();
+		type(editor, "cur ");
+		editor.handleInput("\x1b[200~PASTE\x1b[201~");
+		const ctx = {
+			...helpers(),
+			editor,
+			session: { clearQueue: () => ({ steering: ["sess"], followUp: [] }), abort: vi.fn() },
+			compactionQueuedMessages: [{ text: "b PASTE", mode: "followUp", pastedSpans: [[2, 7]] }],
+		};
+		const restored = (priv.restoreQueuedMessagesToEditor as (this: unknown) => number).call(ctx);
+		expect(restored).toBe(2);
+		expect(editor.getText()).toBe("sess\n\nb PASTE\n\ncur PASTE");
+		expect(spansOf(editor)).toEqual(["sess", "PASTE", "PASTE"]);
+	});
+
+	it("external editor: spans shift with the edit and a touched span grows over what replaced it", async () => {
+		const run = async (after: string): Promise<string[]> => {
+			const editor = newEditor();
+			type(editor, "go ");
+			editor.handleInput("\x1b[200~PASTE\x1b[201~");
+			type(editor, " now");
+			vi.mocked(editInExternalEditor).mockResolvedValue({ status: "complete", content: after } as never);
+			const ctx = { ...helpers(), editor, settingsManager: { getExternalEditorCommand: () => "ed" } };
+			await (priv.handleOpenExternalEditor as (this: unknown) => Promise<void>).call(ctx);
+			expect(editor.getText()).toBe(after);
+			return spansOf(editor);
+		};
+		expect(await run("# title\ngo PASTE now")).toEqual(["PASTE"]);
+		expect(await run("go PASTE now, please")).toEqual(["PASTE"]);
+		expect(await run("go PQ now")).toEqual(["PQ"]);
+		expect(await run("go PASxxTE now")).toEqual(["PASxxTE"]);
+		expect(await run("go typed now")).toEqual(["typed"]);
+	});
+
+	it("replacing the editor component hands the spans to the new editor", () => {
+		const oldEditor = newEditor();
+		type(oldEditor, "go ");
+		oldEditor.handleInput("\x1b[200~PASTE\x1b[201~");
+		const fresh = { setText: vi.fn(), handleInput: vi.fn(), render: () => [], invalidate: () => {} };
+		const defaultEditor = {
+			onSubmit: undefined,
+			onChange: undefined,
+			borderColor: (t: string) => t,
+			getPaddingX: () => 0,
+			getAutocompleteMaxVisible: () => 5,
+			actionHandlers: new Map(),
+			setText: vi.fn(),
+		};
+		const ctx = {
+			...helpers(),
+			editor: oldEditor,
+			defaultEditor,
+			extensionDialogs: [],
+			disposeActiveSelector: vi.fn(),
+			editorContainer: { clear: vi.fn(), addChild: vi.fn() },
+			keybindings,
+			autocompleteProvider: undefined,
+			activeStatusIndicator: undefined,
+			ui: { requestRender: vi.fn(), setFocus: vi.fn() },
+			editorComponentFactory: undefined,
+		};
+		(priv.setCustomEditorComponent as (this: unknown, f: unknown) => void).call(ctx, () => fresh);
+		expect(fresh.setText).toHaveBeenCalledWith("go PASTE", { pastedSpans: [[3, 8]] });
+		(priv.setCustomEditorComponent as (this: unknown, f: unknown) => void).call(
+			{ ...ctx, editor: oldEditor },
+			undefined,
+		);
+		expect(defaultEditor.setText).toHaveBeenCalledWith("go PASTE", { pastedSpans: [[3, 8]] });
 	});
 });

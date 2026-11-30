@@ -122,7 +122,7 @@ relative to the repo root; `coding-agent/` stands for `packages/xpi-coding-agent
     levels, reads at `secret` only; `protect.bashExempt` (default `node_modules/`) lifts `readOnly` for bash writes, never
     `secret`; `protect.bash: false` skips the pattern rules and the exemption list, not the registered directories.
     `dirs.ts` is a registry (`registerProtectedDirs({ readOnlyDirs, secretDirs })`) of absolute directories guarded by
-    real path with the same two levels; settings and `bashExempt` cannot lift them. `shell.ts` reads `git` (global options
+    real path with the same two levels; settings and `bashExempt` cannot lift them. `dirs.ts` is internal (not exported). `memoryStoreDirs(getAgentDir())` gives the memory store's directories (`memory/` and `memory-state/` read-only, `memory/pending/` and `memory/archive/` secret), which protect itself adds on each check, so they hold in subagent children and with memory off. `shell.ts` reads `git` (global options
     `-C`/`--git-dir`/`--work-tree`/`-c`, default-deny subcommands, `GIT_DIR` and friends from prefix assignments, `env` and
     `export`) and unwraps `env NAME=v` and `env -C dir`. `powershell` and codemode `exec` are not parsed. Core change:
     `mergeProtect` in `settings-manager.ts` concatenates the three lists across layers. Loads in subagents. User docs:

@@ -38,7 +38,7 @@ describe("pasted spans reach input handlers; getGlobalSettings", () => {
 		expect(events.map((e) => e.pasted)).toEqual([[[4, 10]], undefined, undefined]);
 	});
 
-	it("does not pass spans to a handler after one that transformed the text", async () => {
+	it("passes moved spans, with the inserted text marked pasted, to a handler after one that transformed the text", async () => {
 		const seen: Array<InputEvent["pasted"]> = [];
 		const { harness } = await setup({
 			extensionFactories: [
@@ -52,7 +52,7 @@ describe("pasted spans reach input handlers; getGlobalSettings", () => {
 		});
 		harness.setResponses([fauxAssistantMessage("a")]);
 		await harness.session.prompt("abc", { pastedSpans: [[0, 3]] });
-		expect(seen).toEqual([undefined]);
+		expect(seen).toEqual([[[0, 5]]]);
 	});
 
 	it("passes spans for a message queued while streaming, by prompt, steer and followUp", async () => {

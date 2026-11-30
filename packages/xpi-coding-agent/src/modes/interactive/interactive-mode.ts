@@ -33,6 +33,7 @@ import type {
 } from "xpi-tui";
 import * as TuiLayouts from "xpi-tui";
 import {
+	adjustSpans,
 	CombinedAutocompleteProvider,
 	type Component,
 	Container,
@@ -282,6 +283,9 @@ type ExtensionDialogComponent = Component & { dispose?(): void };
 /** `[start, end)` ranges of a submitted text that the user pasted (see `InputEvent.pasted`). */
 type PastedSpans = Array<[number, number]>;
 
+/** A queued message taken back out of a queue, with the ranges of it that count as pasted. */
+type QueuedItem = { text: string; pastedSpans?: PastedSpans };
+
 type CompactionQueuedMessage = {
 	text: string;
 	mode: "steer" | "followUp";
@@ -290,6 +294,34 @@ type CompactionQueuedMessage = {
 
 /** A message the user submitted: its text and the ranges of it that were pasted. */
 type UserSubmission = { text: string; pastedSpans?: PastedSpans };
+
+/** The whole text counts as pasted: it came back from somewhere else (history, a fork, a queue), not from typing. */
+const allPasted = (text: string): { pastedSpans?: PastedSpans } =>
+	text.length > 0 ? { pastedSpans: [[0, text.length]] } : {};
+
+/** The editor's text with paste markers expanded and the ranges of it that were pasted (none if it cannot tell). */
+function getEditorSubmission(editor: EditorComponent): { text: string; pastedSpans: PastedSpans } {
+	const submission = editor.getExpandedSubmission?.();
+	if (submission) return submission;
+	return { text: editor.getExpandedText?.() ?? editor.getText(), pastedSpans: [] };
+}
+
+/** Text that did not come from the user's typing in this editor: it counts as pasted in full. */
+function setEditorTextPasted(editor: EditorComponent, text: string): void {
+	setEditorWithSpans(editor, text, text.length > 0 ? [[0, text.length]] : []);
+}
+
+/** `setText`, with the ranges only when there are some (an editor without paste tracking never sees a second argument). */
+function setEditorWithSpans(editor: EditorComponent, text: string, pastedSpans: PastedSpans | undefined): void {
+	if (pastedSpans && pastedSpans.length > 0) editor.setText(text, { pastedSpans });
+	else editor.setText(text);
+}
+
+/** Ctrl+V and other app-level pastes: the inserted text counts as pasted. */
+function insertPastedText(editor: EditorComponent, text: string): void {
+	if (editor.insertPastedText) editor.insertPastedText(text);
+	else editor.insertTextAtCursor?.(text);
+}
 
 const spanOptions = (pastedSpans: PastedSpans | undefined): { pastedSpans?: PastedSpans } =>
 	pastedSpans && pastedSpans.length > 0 ? { pastedSpans } : {};
@@ -1098,7 +1130,7 @@ export class InteractiveMode {
 		// Accept text while startup completes, but only enable interrupt, exit, and submission feedback.
 		this.defaultEditor.onAction("app.clear", () => this.handleCtrlC());
 		this.defaultEditor.onCtrlD = () => this.handleCtrlD();
-		this.defaultEditor.onSubmit = (text) => this.handleStartupSubmit(text);
+		this.defaultEditor.onSubmit = (text, options) => this.handleStartupSubmit(text, options);
 		this.ui.setFocus(this.editor);
 
 		// An external SIGTSTP (kill -TSTP) restores the terminal like Ctrl+Z (#12272).
@@ -2154,7 +2186,7 @@ export class InteractiveMode {
 					try {
 						const result = await this.runtimeHost.fork(entryId, options);
 						if (!result.cancelled) {
-							this.editor.setText(result.selectedText ?? "");
+							setEditorTextPasted(this.editor, result.selectedText ?? "");
 							this.showStatus("Forked to new session");
 						}
 						return { cancelled: result.cancelled };
@@ -2176,7 +2208,7 @@ export class InteractiveMode {
 					this.chatContainer.clear();
 					this.renderInitialMessages();
 					if (result.editorText && !this.editor.getText().trim()) {
-						this.editor.setText(result.editorText);
+						setEditorTextPasted(this.editor, result.editorText);
 					}
 					this.showStatus("Navigated to selected point");
 					void this.flushCompactionQueue({ willRetry: false });
@@ -2851,7 +2883,8 @@ export class InteractiveMode {
 				this.ui.requestRender();
 			},
 			setEditorText: (text) => {
-				this.editor.setText(text);
+				// Extension-set text is not the owner's typing.
+				setEditorTextPasted(this.editor, text);
 				this.ui.requestRender();
 			},
 			getEditorText: () => this.editor.getExpandedText?.() ?? this.editor.getText(),
@@ -3039,7 +3072,7 @@ export class InteractiveMode {
 		this.editorComponentFactory = factory;
 
 		// Save text from current editor before switching
-		const currentText = this.editor.getExpandedText?.() ?? this.editor.getText();
+		const current = getEditorSubmission(this.editor);
 
 		// An open extension dialog keeps the editor slot; the new editor is shown when the last dialog closes.
 		const dialogOpen = this.extensionDialogs.length > 0;
@@ -3057,7 +3090,8 @@ export class InteractiveMode {
 			newEditor.onChange = this.defaultEditor.onChange;
 
 			// Copy text from previous editor
-			newEditor.setText(currentText);
+			// An editor without paste tracking ignores the spans: the text then counts as typed (documented in docs/extensions.md).
+			setEditorWithSpans(newEditor, current.text, current.pastedSpans);
 
 			// Copy appearance settings if supported
 			if (newEditor.borderColor !== undefined) {
@@ -3100,7 +3134,7 @@ export class InteractiveMode {
 			this.editor = newEditor;
 		} else {
 			// Restore default editor with text from custom editor
-			this.defaultEditor.setText(currentText);
+			setEditorWithSpans(this.defaultEditor, current.text, current.pastedSpans);
 			this.editor = this.defaultEditor;
 		}
 
@@ -3144,7 +3178,7 @@ export class InteractiveMode {
 			blocked?: BlockedStatus;
 		},
 	): Promise<T> {
-		const savedText = this.editor.getExpandedText?.() ?? this.editor.getText();
+		const saved = getEditorSubmission(this.editor);
 		const isOverlay = options?.overlay ?? false;
 
 		return new Promise((resolve, reject) => {
@@ -3157,7 +3191,7 @@ export class InteractiveMode {
 
 			const restoreEditor = () => {
 				if (component) this.removeExtensionDialog(component);
-				this.editor.setText(savedText);
+				setEditorWithSpans(this.editor, saved.text, saved.pastedSpans);
 				this.ui.requestRender();
 			};
 
@@ -3347,7 +3381,7 @@ export class InteractiveMode {
 				const characterAfterCursor = cursor ? currentLine[cursor.col] : "";
 				const leadingSpace = characterBeforeCursor && !/\s/.test(characterBeforeCursor) ? " " : "";
 				const trailingSpace = characterAfterCursor && !/\s/.test(characterAfterCursor) ? " " : "";
-				this.editor.insertTextAtCursor?.(`${leadingSpace}${paths}${trailingSpace}`);
+				insertPastedText(this.editor, `${leadingSpace}${paths}${trailingSpace}`);
 				this.ui.requestRender();
 				return;
 			}
@@ -3360,14 +3394,14 @@ export class InteractiveMode {
 				const filePath = path.join(tmpDir, fileName);
 				fs.writeFileSync(filePath, Buffer.from(image.bytes));
 
-				this.editor.insertTextAtCursor?.(filePath);
+				insertPastedText(this.editor, filePath);
 				this.ui.requestRender();
 				return;
 			}
 
 			const text = await readClipboardText();
 			if (text) {
-				this.editor.insertTextAtCursor?.(text);
+				insertPastedText(this.editor, text);
 				this.ui.requestRender();
 			}
 		} catch (error) {
@@ -3375,8 +3409,8 @@ export class InteractiveMode {
 		}
 	}
 
-	private handleStartupSubmit(text: string): void {
-		this.editor.setText(text);
+	private handleStartupSubmit(text: string, options?: { pastedSpans?: PastedSpans }): void {
+		setEditorWithSpans(this.editor, text, options?.pastedSpans);
 		this.showStatus("Startup is still in progress");
 	}
 
@@ -3537,7 +3571,7 @@ export class InteractiveMode {
 						this.showWarning(
 							`A bash command is already running. Press ${keyText("app.interrupt")} to cancel it first.`,
 						);
-						this.editor.setText(text);
+						setEditorWithSpans(this.editor, text, pastedSpans);
 						return;
 					}
 					this.editor.addToHistory?.(text);
@@ -4860,7 +4894,7 @@ export class InteractiveMode {
 
 	private async handleOpenExternalEditor(): Promise<void> {
 		const editorCmd = this.settingsManager.getExternalEditorCommand();
-		const content = this.editor.getExpandedText?.() ?? this.editor.getText();
+		const { text: content, pastedSpans: contentSpans } = getEditorSubmission(this.editor);
 		this.ui.stop();
 		try {
 			const result = await editInExternalEditor({
@@ -4868,7 +4902,9 @@ export class InteractiveMode {
 				content,
 			});
 			if (result.status === "complete") {
-				this.editor.setText(result.content);
+				// The spans follow the edit conservatively: a span the edit touches grows to cover the whole text that
+				// replaced it, and text typed or pasted inside $EDITOR is not recognised as pasted.
+				setEditorWithSpans(this.editor, result.content, adjustSpans(contentSpans, content, result.content));
 			} else {
 				this.showStatus(result.message);
 			}
@@ -4970,18 +5006,24 @@ export class InteractiveMode {
 	 * Clear all queued messages and return their contents.
 	 * Clears both session queue and compaction queue.
 	 */
-	private clearAllQueues(): { steering: string[]; followUp: string[] } {
+	private clearAllQueues(): { steering: QueuedItem[]; followUp: QueuedItem[] } {
 		const { steering, followUp } = this.session.clearQueue();
+		// The session keeps no spans for what it queued: that text comes back counted as pasted in full.
+		const fromSession = (text: string): QueuedItem => ({ text, ...allPasted(text) });
+		const fromCompaction = (msg: CompactionQueuedMessage): QueuedItem => ({
+			text: msg.text,
+			...spanOptions(msg.pastedSpans),
+		});
 		const compactionSteering = this.compactionQueuedMessages
 			.filter((msg) => msg.mode === "steer")
-			.map((msg) => msg.text);
+			.map(fromCompaction);
 		const compactionFollowUp = this.compactionQueuedMessages
 			.filter((msg) => msg.mode === "followUp")
-			.map((msg) => msg.text);
+			.map(fromCompaction);
 		this.compactionQueuedMessages = [];
 		return {
-			steering: [...steering, ...compactionSteering],
-			followUp: [...followUp, ...compactionFollowUp],
+			steering: [...steering.map(fromSession), ...compactionSteering],
+			followUp: [...followUp.map(fromSession), ...compactionFollowUp],
 		};
 	}
 
@@ -5008,7 +5050,7 @@ export class InteractiveMode {
 		}
 	}
 
-	private restoreQueuedMessagesToEditor(options?: { abort?: boolean; currentText?: string }): number {
+	private restoreQueuedMessagesToEditor(options?: { abort?: boolean }): number {
 		const { steering, followUp } = this.clearAllQueues();
 		const allQueued = [...steering, ...followUp];
 		if (allQueued.length === 0) {
@@ -5018,10 +5060,20 @@ export class InteractiveMode {
 			}
 			return 0;
 		}
-		const queuedText = allQueued.join("\n\n");
-		const currentText = options?.currentText ?? this.editor.getExpandedText?.() ?? this.editor.getText();
-		const combinedText = [queuedText, currentText].filter((t) => t.trim()).join("\n\n");
-		this.editor.setText(combinedText);
+		// The parts are joined with a blank line; each keeps its spans, shifted by where it lands.
+		const current = getEditorSubmission(this.editor);
+		const parts: QueuedItem[] = [...allQueued, { text: current.text, pastedSpans: current.pastedSpans }].filter(
+			(part) => part.text.trim(),
+		);
+		let combinedText = "";
+		const combinedSpans: PastedSpans = [];
+		for (const part of parts) {
+			if (combinedText) combinedText += "\n\n";
+			for (const [a, b] of part.pastedSpans ?? [])
+				combinedSpans.push([combinedText.length + a, combinedText.length + b]);
+			combinedText += part.text;
+		}
+		setEditorWithSpans(this.editor, combinedText, combinedSpans);
 		this.updatePendingMessagesDisplay();
 		if (options?.abort) {
 			void this.session.abort();
@@ -5791,7 +5843,7 @@ export class InteractiveMode {
 							return;
 						}
 
-						this.editor.setText(result.selectedText ?? "");
+						setEditorTextPasted(this.editor, result.selectedText ?? "");
 						this.showStatus("Forked to new session");
 					} catch (error: unknown) {
 						this.showError(error instanceof Error ? error.message : String(error));
@@ -5937,7 +5989,7 @@ export class InteractiveMode {
 						this.chatContainer.clear();
 						this.renderInitialMessages();
 						if (result.editorText && !this.editor.getText().trim()) {
-							this.editor.setText(result.editorText);
+							setEditorTextPasted(this.editor, result.editorText);
 						}
 						this.showStatus("Navigated to selected point");
 						void this.flushCompactionQueue({ willRetry: false });

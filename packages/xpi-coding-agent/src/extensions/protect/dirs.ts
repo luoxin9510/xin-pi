@@ -1,7 +1,10 @@
-// Directories an extension asks protect to guard. Protect reads this registry next to the settings lists; the
-// settings cannot remove an entry (the `!` negation and `protect.bashExempt` apply to patterns only) and
-// `protect.bash: false` does not stop the bash check of these directories. A built-in extension calls
-// `registerProtectedDirs` while it loads (or when its paths are known) and keeps the returned function to withdraw them.
+// Directories protect guards besides the pattern lists. Protect reads this registry and the memory store's own
+// directories (`memoryStoreDirs`) next to the settings lists; the settings cannot remove an entry (the `!` negation and
+// `protect.bashExempt` apply to patterns only) and `protect.bash: false` does not stop the bash check of these
+// directories. A built-in extension calls `registerProtectedDirs` while it loads (or when its paths are known) and keeps
+// the returned function to withdraw them. The registry is module-level: it is empty in a process that did not load that
+// extension, which is why the memory store does not go through it.
+import { join } from "node:path";
 
 export interface ProtectedDirs {
 	/** Absolute directories nothing may write (the file tools and `bash`); reads stay allowed. */
@@ -33,4 +36,17 @@ export function registeredProtectedDirs(): { readOnlyDirs: string[]; secretDirs:
 		for (const dir of entry.secretDirs ?? []) secretDirs.add(dir);
 	}
 	return { readOnlyDirs: [...readOnlyDirs], secretDirs: [...secretDirs] };
+}
+
+/**
+ * The memory store (spec 02 section 12): the store is read-only, so is the record of its HEAD, and the `pending/` inbox
+ * and `archive/` are secret (no read, no write). Derived from the agent directory by protect itself, so they hold in every
+ * process that loads protect (subagent children included) whether or not the memory extension is loaded.
+ */
+export function memoryStoreDirs(agentDir: string): { readOnlyDirs: string[]; secretDirs: string[] } {
+	const store = join(agentDir, "memory");
+	return {
+		readOnlyDirs: [store, join(agentDir, "memory-state")],
+		secretDirs: [join(store, "pending"), join(store, "archive")],
+	};
 }

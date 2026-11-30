@@ -4,10 +4,11 @@
 // (`shell.ts`, `bash-check.ts`); `powershell` and codemode `exec` are not parsed. `/protect off` and `/protect on`
 // switch it for this session.
 
+import { getAgentDir } from "../../config.ts";
 import type { ExtensionAPI, ExtensionContext } from "../../core/extensions/types.ts";
 import { SETTINGS_DEFAULTS } from "../../core/settings-defaults.ts";
 import { findProtectedAccess, reasonForCommand } from "./bash-check.ts";
-import { registeredProtectedDirs } from "./dirs.ts";
+import { memoryStoreDirs, registeredProtectedDirs } from "./dirs.ts";
 import { type ProtectLevel, type ProtectRules, protectLevel, validEntries } from "./match.ts";
 
 const SCHEME = /^@?[a-z][a-z0-9+.-]*:\/\//i;
@@ -20,7 +21,21 @@ function readRules(pi: ExtensionAPI): ProtectRules {
 	return {
 		secret: [...SETTINGS_DEFAULTS.protect.secret, ...list(settings?.secret)],
 		readOnly: [...SETTINGS_DEFAULTS.protect.readOnly, ...list(settings?.readOnly)],
-		...registeredProtectedDirs(),
+		...mergedDirs(),
+	};
+}
+
+/**
+ * The memory store's directories (from `getAgentDir()`, read on each call: the agent directory can move with
+ * `--agent-dir`) plus what built-in extensions registered. Protect adds the store itself, not `builtin:memory`, so the
+ * store is guarded in subagent children and when memory is off.
+ */
+function mergedDirs(): { readOnlyDirs: string[]; secretDirs: string[] } {
+	const store = memoryStoreDirs(getAgentDir());
+	const registered = registeredProtectedDirs();
+	return {
+		readOnlyDirs: [...new Set([...store.readOnlyDirs, ...registered.readOnlyDirs])],
+		secretDirs: [...new Set([...store.secretDirs, ...registered.secretDirs])],
 	};
 }
 

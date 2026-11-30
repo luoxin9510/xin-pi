@@ -16,8 +16,11 @@ export interface EditorComponent extends Component {
 	/** Get the current text content */
 	getText(): string;
 
-	/** Set the text content */
-	setText(text: string): void;
+	/**
+	 * Set the text content. `options.pastedSpans` marks `[start, end)` ranges of `text` as pasted (text that did not come
+	 * from the user's typing); an editor with no paste concept ignores it.
+	 */
+	setText(text: string, options?: { pastedSpans?: Array<[number, number]> }): void;
 
 	/** Handle raw terminal input (key presses, paste sequences, etc.) */
 	handleInput(data: string): void;
@@ -48,6 +51,9 @@ export interface EditorComponent extends Component {
 
 	/** Insert text at current cursor position */
 	insertTextAtCursor?(text: string): void;
+
+	/** Like `insertTextAtCursor`, and the inserted text counts as pasted (Ctrl+V clipboard paste). */
+	insertPastedText?(text: string): void;
 
 	/**
 	 * Get text with any markers expanded (e.g., paste markers).

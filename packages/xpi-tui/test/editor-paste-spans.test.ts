@@ -45,7 +45,16 @@ describe("span arithmetic", () => {
 		assert.deepStrictEqual(applyEdit([[4, 8]], 2, 4, 0), [[2, 4]]); // delete over the head
 		assert.deepStrictEqual(applyEdit([[4, 8]], 6, 4, 0), [[4, 6]]); // delete over the tail
 		assert.deepStrictEqual(applyEdit([[4, 8]], 3, 6, 0), []); // delete all of it
-		assert.deepStrictEqual(applyEdit([[4, 8]], 0, 12, 5), []); // replaced entirely
+		assert.deepStrictEqual(applyEdit([[4, 8]], 0, 12, 5), [[0, 5]]); // replaced entirely: grows to the new text
+		assert.deepStrictEqual(applyEdit([[4, 8]], 0, 12, 0), []); // deleted with nothing in its place
+	});
+
+	it("grows a span that a replacement overlaps to cover all of the inserted text", () => {
+		assert.deepStrictEqual(applyEdit([[4, 8]], 2, 4, 5), [[2, 9]]); // head overlap
+		assert.deepStrictEqual(applyEdit([[4, 8]], 6, 4, 5), [[4, 11]]); // tail overlap
+		assert.deepStrictEqual(applyEdit([[4, 8]], 5, 2, 6), [[4, 12]]); // inside
+		assert.deepStrictEqual(applyEdit([[4, 8]], 8, 2, 3), [[4, 8]]); // starts where the span ends: outside
+		assert.deepStrictEqual(applyEdit([[4, 8]], 0, 4, 3), [[3, 7]]); // ends where the span starts: outside
 	});
 
 	it("diffs two texts as one edit", () => {
@@ -266,5 +275,79 @@ describe("Editor paste spans", () => {
 		const s = submit();
 		assert.strictEqual(s.text, "aXYb");
 		assert.deepStrictEqual(spanTexts(s), ["XY"]);
+	});
+});
+
+describe("text that did not come from typing", () => {
+	it("setText with spans records them, mapped through the tab and line-ending normalization", () => {
+		const { editor, submit } = create();
+		editor.setText("a\tb\r\ncd", { pastedSpans: [[1, 2]] }); // the tab is the span; becomes four spaces
+		const s = submit();
+		assert.strictEqual(s.text, "a    b\ncd");
+		assert.deepStrictEqual(spanTexts(s), ["    "]);
+		editor.setText("plain text", { pastedSpans: [[6, 10]] });
+		assert.deepStrictEqual(spanTexts(submit()), ["text"]);
+		editor.setText("again");
+		assert.strictEqual(submit().options, undefined);
+	});
+
+	it("insertPastedText counts the text as pasted without making a marker", () => {
+		const { editor, submit } = create();
+		type(editor, "a ");
+		editor.insertPastedText(bigText("L"));
+		type(editor, " z");
+		const s = submit();
+		assert.strictEqual(s.text, `a ${bigText("L")} z`);
+		assert.deepStrictEqual(spanTexts(s), [bigText("L")]);
+	});
+
+	it("paste, Ctrl+U, Ctrl+Y: the yanked text is a pasted span", () => {
+		const { editor, submit } = create();
+		paste(editor, "secret paste");
+		editor.handleInput("\x15"); // Ctrl+U: kill to the line start
+		assert.strictEqual(editor.getText(), "");
+		type(editor, "typed ");
+		editor.handleInput("\x19"); // Ctrl+Y
+		const s = submit();
+		assert.strictEqual(s.text, "typed secret paste");
+		assert.deepStrictEqual(spanTexts(s), ["secret paste"]);
+	});
+
+	it("a yank of text that was typed counts as pasted too (conservative: the kill ring keeps no origin)", () => {
+		const { editor, submit } = create();
+		type(editor, "hello");
+		editor.handleInput("\x15");
+		editor.handleInput("\x19");
+		assert.deepStrictEqual(spanTexts(submit()), ["hello"]);
+	});
+
+	it("paste, Enter, Up, Enter: a recalled prompt is pasted in full", () => {
+		const { editor, submits, submit } = create();
+		editor.onSubmit = (text, options) => {
+			submits.push(options === undefined ? { text } : { text, options });
+			editor.addToHistory(text);
+		};
+		type(editor, "run ");
+		paste(editor, "pasted");
+		editor.handleInput("\r");
+		editor.handleInput("\x1b[A"); // Up: recall
+		const s = submit();
+		assert.strictEqual(s.text, "run pasted");
+		assert.deepStrictEqual(s.options?.pastedSpans, [[0, 10]]);
+	});
+
+	it("a draft survives browsing history and coming back, with its own ranges", () => {
+		const { editor, submit } = create();
+		editor.addToHistory("old");
+		type(editor, "x ");
+		paste(editor, "PASTE");
+		type(editor, " y");
+		editor.handleInput("\x01"); // Ctrl+A: Up browses history from the line start
+		editor.handleInput("\x1b[A");
+		assert.strictEqual(editor.getText(), "old");
+		editor.handleInput("\x1b[B");
+		const s = submit();
+		assert.strictEqual(s.text, "x PASTE y");
+		assert.deepStrictEqual(spanTexts(s), ["PASTE"]);
 	});
 });
