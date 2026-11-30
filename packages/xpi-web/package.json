@@ -1,6 +1,6 @@
 {
 	"name": "xpi-web",
-	"version": "1.20.1",
+	"version": "1.21.0",
 	"private": true,
 	"description": "Web page fetch and extraction, the private-network guard and the result store behind xpi's web tools (forked from pi-web-access)",
 	"type": "module",

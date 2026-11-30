@@ -1,6 +1,6 @@
 {
 	"name": "xpi-coding-agent",
-	"version": "1.20.1",
+	"version": "1.21.0",
 	"description": "xpi: a coding agent CLI from xin-pi, a fork of pi with built-in subagents",
 	"type": "module",
 	"piConfig": {
@@ -83,15 +83,15 @@
 		"protobufjs": "7.6.6"
 	},
 	"devDependencies": {
-		"xpi-agent-core": "1.20.1",
-		"xpi-ai": "1.20.1",
-		"xpi-codemode": "1.20.1",
-		"xpi-graph": "1.20.1",
-		"xpi-mcp": "1.20.1",
-		"xpi-relay": "1.20.1",
-		"xpi-roost": "1.20.1",
-		"xpi-tui": "1.20.1",
-		"xpi-web": "1.20.1",
+		"xpi-agent-core": "1.21.0",
+		"xpi-ai": "1.21.0",
+		"xpi-codemode": "1.21.0",
+		"xpi-graph": "1.21.0",
+		"xpi-mcp": "1.21.0",
+		"xpi-relay": "1.21.0",
+		"xpi-roost": "1.21.0",
+		"xpi-tui": "1.21.0",
+		"xpi-web": "1.21.0",
 		"@types/cross-spawn": "6.0.6",
 		"@types/hosted-git-info": "3.0.5",
 		"@types/node": "22.19.19",
