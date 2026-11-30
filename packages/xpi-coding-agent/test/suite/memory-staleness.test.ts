@@ -204,17 +204,16 @@ describe("spec 04 in a session", () => {
 		a.harness.cleanup();
 		harnesses.splice(harnesses.indexOf(a.harness), 1);
 
-		// a new session B sees the flag as a bare mark, never the reason (the anchor is back: no unverified mark, and the pass renews the review date)
+		// a new session B sees the flag with its reason (an untainted session set it: decision 53) (the anchor is back: no unverified mark, and the pass renews the review date)
 		const b = await setup({ agentDir, sessionManager: SessionManager.create(temp(), temp()) });
 		b.harness.setResponses([b.record]);
 		await b.harness.session.prompt("a new session");
 		const text = indexText(b.harness);
 		// the anchor passes again, which renews a memory without state words, so only the flag is left
-		expect(text).toMatch(/gone\.ts \(suspect\)\n/);
+		expect(text).toMatch(/gone\.ts \(suspect: the secret reason text\)\n/);
 		expect(readUsage(join(agentDir, "memory")).memories["global/all-three"]?.anchorPassed).toMatch(
 			/^\d{4}-\d{2}-\d{2}$/,
 		);
-		expect(text).not.toContain("secret reason");
 		expect(text).not.toContain("not found");
 		expect(readFileSync(file, "utf8")).toContain('suspect: "the secret reason text"');
 
@@ -322,7 +321,7 @@ describe("spec 04 in a session", () => {
 		).not.toContain("confirm");
 	}, 60000);
 
-	it("flagMemory from the owner side keeps the reason out of the frozen text and shows it in /memory show", async () => {
+	it("flagMemory from an untainted session shows the reason in the frozen text and in /memory show", async () => {
 		const agentDir = temp("memory-stale-agent-");
 		await seedStale(agentDir);
 		const store = new MemoryStore(agentDir, undefined);
@@ -338,8 +337,7 @@ describe("spec 04 in a session", () => {
 		});
 		harness.setResponses([record]);
 		await harness.session.prompt("hello");
-		expect(indexText(harness)).toContain("(suspect)");
-		expect(indexText(harness)).not.toContain("owner-visible reason");
+		expect(indexText(harness)).toContain("(suspect: owner-visible reason)");
 		await harness.session.prompt("/memory show all-three");
 		expect(out.mock.calls.flat().join("\n")).toContain("suspect: owner-visible reason");
 		mkdirSync(join(agentDir, "unused"), { recursive: true });

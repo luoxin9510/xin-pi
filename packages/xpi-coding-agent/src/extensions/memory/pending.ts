@@ -53,7 +53,8 @@ async function acceptFlag(env: GateEnv, item: PendingItem, reason: string): Prom
 		const live = (await env.store.readLayer(item.layer)).memories;
 		const fresh = live.find((m) => m.name === name);
 		if (!fresh) throw new GateError(`${item.layer}/${name} no longer exists: reject the held flag`);
-		const next: Stored = { ...fresh, suspect: reason };
+		// A held flag came from a tainted session; only a reason the owner rewrote is the owner's (decision 53).
+		const next: Stored = { ...fresh, suspect: reason, suspectFrom: reason === item.flag ? "tainted" : "owner" };
 		return {
 			changes: [
 				{ path: file, content: renderMemory(next) },

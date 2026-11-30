@@ -242,6 +242,7 @@ async function edit(
 	const today = todayLocal();
 	const memory: Stored = { ...parsed.memory, layer: found.layer, updated: today, confirmed: today };
 	delete memory.suspect;
+	delete memory.suspectFrom;
 	await refreshAnchors(env, memory);
 	if (parsed.memory.reviewAfter === found.reviewAfter) {
 		const next = reviewAfterFor(memory, today, rt.settings.review ?? defaultReview());

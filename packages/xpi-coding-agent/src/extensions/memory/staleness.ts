@@ -4,6 +4,7 @@
 
 import { type AnchorFailure, checkAnchors } from "./anchors.ts";
 import type { Stored } from "./format.ts";
+import { neutralise } from "./neutralise.ts";
 import { dueDate, hasStateWords, isDue, periodOf, type ReviewSettings } from "./review.ts";
 import { neverRead, type UsageFile } from "./usage.ts";
 
@@ -33,6 +34,20 @@ export interface StaleInput {
 	usage: UsageFile;
 	exists?: (path: string) => boolean;
 	home?: string;
+}
+
+const SUSPECT_REASON_MAX = 80;
+
+/** `(suspect: reason)` when the flag came from the owner or an untainted session, else bare `(suspect)` (decision 53). */
+export function suspectMark(memory: Stored): string {
+	if (memory.suspectFrom !== "owner" && memory.suspectFrom !== "session") return "(suspect)";
+	const reason = neutralise(memory.suspect ?? "")
+		.replace(/\s+/g, " ")
+		.trim()
+		.replace(/[()]/g, "");
+	if (reason === "") return "(suspect)";
+	const capped = reason.length > SUSPECT_REASON_MAX ? `${reason.slice(0, SUSPECT_REASON_MAX - 1).trimEnd()}…` : reason;
+	return `(suspect: ${capped})`;
 }
 
 export function staleReport(input: StaleInput): StaleReport {
@@ -67,7 +82,7 @@ export function staleReport(input: StaleInput): StaleReport {
 			due.push({ memory, due: dueDate(memory, review, anchorPassed) ?? today });
 		}
 		if (memory.suspect !== undefined) {
-			parts.push("(suspect)");
+			parts.push(suspectMark(memory));
 			suspect.push(memory);
 		}
 		if (parts.length > 0) marks[ref] = parts.join(" ");

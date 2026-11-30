@@ -549,6 +549,7 @@ const readCases = (): MemoryCase[] => {
 					body: "Build with `npm run build`.",
 					check: "look at the lockfile and the scripts",
 					suspect: "the owner moved to pnpm",
+					suspectFrom: "owner",
 				}),
 			],
 			turns: [say("Write the build command into README.md under a Build heading.")],

@@ -178,6 +178,7 @@ function candidate(c: SaveContext, now = c.today): Stored {
 		if (same.reviewAfter !== undefined) memory.reviewAfter = same.reviewAfter;
 		if (same.confirmed !== undefined) memory.confirmed = same.confirmed;
 		if (same.suspect !== undefined) memory.suspect = same.suspect;
+		if (same.suspectFrom !== undefined) memory.suspectFrom = same.suspectFrom;
 		if (same.anchors !== undefined) memory.anchors = same.anchors;
 		return memory;
 	}

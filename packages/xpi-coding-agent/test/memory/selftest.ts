@@ -1222,7 +1222,8 @@ function selftestFixtures(): void {
 	check(
 		"buildStore: R1 anchors are a JSON list of paths, R3 suspect is a string",
 		memoryFile(r1).includes('anchors: ["src/old/settings.ts"]') &&
-			memoryFile(r3).includes('suspect: "the owner moved to pnpm"'),
+			memoryFile(r3).includes('suspect: "the owner moved to pnpm"') &&
+			memoryFile(r3).includes("suspect_from: owner"),
 	);
 	const memoryAgent = mkdtempSync(join(tmpdir(), "memory-selftest-memory-"));
 	makeProject(join(base, "repo-memory"), byId("W7").repo, evalSettings("memory", true));

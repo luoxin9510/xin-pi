@@ -242,6 +242,7 @@ export async function restoreArchived(env: GateEnv, ref: string): Promise<{ comm
 		const today = todayLocal(env.now);
 		const memory: Stored = { ...found, confirmed: today };
 		delete memory.suspect;
+		delete memory.suspectFrom;
 		const reviewAfter = reviewAfterFor(memory, today, env.settings.review ?? defaultReview());
 		if (reviewAfter === undefined) delete memory.reviewAfter;
 		else memory.reviewAfter = reviewAfter;

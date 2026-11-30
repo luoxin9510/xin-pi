@@ -82,7 +82,7 @@ const RULES_HEAD = [
 	"- Before you recommend or act on something a memory names (a file, a function, a flag, a decision), check that it still",
 	"  exists or still holds. Skip the check only when it is expensive and a mistake costs little.",
 	"- A line marked (unverified: ...), (review due) or (suspect) must be checked before you use it. (suspect) means an earlier",
-	"  session doubted the memory; the reason is kept for the owner.",
+	"  session or the owner doubted the memory; (suspect: reason) says why.",
 	"- Do not state something taken from a memory as current fact unless you checked it. If you could not check it, tell the",
 	"  owner that it comes from memory and give its date.",
 ];

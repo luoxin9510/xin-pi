@@ -55,7 +55,7 @@ export async function flagMemory(env: GateEnv, input: { name: string; reason: st
 	const done = await env.store.transact([file], async () => {
 		const fresh = (await env.store.readLayer(target.layer)).memories.find((m) => m.name === target.name);
 		if (!fresh) throw new GateError(`${target.layer}/${target.name} no longer exists`);
-		const next: Stored = { ...fresh, suspect: reason };
+		const next: Stored = { ...fresh, suspect: reason, suspectFrom: env.taint === undefined ? "session" : "tainted" };
 		return {
 			changes: [{ path: file, content: renderMemory(next) }],
 			subject: subjectOf("flag", `${target.layer}/${target.name}`, reason),
@@ -74,7 +74,7 @@ async function holdFlag(env: GateEnv, target: Stored, reason: string): Promise<V
 			throw new GateError(
 				`pending/${target.layer}/${target.name} already waits for the owner's review: tell the owner instead`,
 			);
-		const held: Stored = { ...target, suspect: reason, extra: [...target.extra] };
+		const held: Stored = { ...target, suspect: reason, suspectFrom: "tainted", extra: [...target.extra] };
 		setExtra(held, "pending_kind", JSON.stringify(PENDING_FLAG));
 		setExtra(held, "pending_since", todayLocal(env.now));
 		setExtra(held, "pending_reason", JSON.stringify(`tainted: ${env.taint}`));
@@ -102,6 +102,7 @@ export async function applyConfirm(
 		const today = todayLocal(env.now);
 		const next: Stored = { ...fresh, confirmed: today };
 		delete next.suspect;
+		delete next.suspectFrom;
 		const reviewAfter = reviewAfterFor(next, today, env.settings.review ?? defaultReview());
 		if (reviewAfter === undefined) delete next.reviewAfter;
 		else next.reviewAfter = reviewAfter;

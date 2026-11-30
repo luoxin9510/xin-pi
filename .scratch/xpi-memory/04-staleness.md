@@ -34,7 +34,8 @@ New optional frontmatter fields (spec 02 section 3.1 keeps unknown keys, so olde
 | `review_after` | the gate at save, `confirm`, owner edit | `YYYY-MM-DD`; absent for `user` and `feedback` that are `told` |
 | `confirmed` | `confirm`, `/memory review` "still true", `/memory edit` | `YYYY-MM-DD` of the last confirmation |
 | `anchors` | the gate at save (section 2) | a list of `path` (paths only; `contains` is cut from v1) |
-| `suspect` | `flag` | the model's reason, one line, 120 characters. Shown only by `/memory review` and `/memory show`, never in the frozen text (review item 4) |
+| `suspect` | `flag` | the reason, one line, 120 characters. Shown in the frozen text only when `suspect_from` is `owner` or `session` (decision 53); always by `/memory review` and `/memory show` |
+| `suspect_from` | every writer of `suspect` | `owner`, `session` (a session that read no outside content) or `tainted` (a tainted session, or an accepted held flag whose reason the owner did not rewrite). Absent reads as bare `(suspect)` |
 
 Local state that is not history lives in `<store>/usage.json` (section 8) and is in the store's `.gitignore` (written by spec 02's `git init`, section 8.1: this spec adds no ignore rule), so a session
 that only reads never makes the store dirty (spec 02 section 8.3).
@@ -144,9 +145,10 @@ removes nothing); this is what a `told` memory allows without a new quote (decis
 (it only adds doubt); it is also what a tainted session does instead of a removal (spec 02 section 5.2). Flagging a flagged
 memory replaces the reason.
 
-**The reason is not shown to the model later** (review item 4). A reason written by a session that read outside content is a
-persistent injection channel if it enters every frozen index. The line is shown as `(suspect)` from the next session's frozen
-text, with no reason; the reason is stored in the file and shown only to the owner by `/memory review` and `/memory show`
+**The reason is shown to the model only when it is trusted** (review item 4, decision 53). A reason written by a session that read outside
+content is a persistent injection channel if it enters every frozen index, so a `tainted` flag stays a bare `(suspect)`; a flag from the
+owner or an untainted session is shown as `(suspect: <reason>)` (neutralised, whitespace collapsed, about 80 characters). The reason is always
+stored in the file and shown to the owner by `/memory review` and `/memory show`
 (neutralised like all store text). In this session the model knows its own reason from its tool result, and the interface line
 shows `memory: flagged global/x (<reason>)`.
 
@@ -203,8 +205,8 @@ description:
 
 - `(unverified: X not found)`: section 3; with several failed anchors the first and ` +N more`.
 - `(review due)`: `dueDate <= today` (section 4.2). For an `observed` memory the mark lasts until archive.
-- `(suspect)`: the `suspect` field is set (section 5.1). No reason is shown; the model is told to check the memory and the owner
-  reads the reason in `/memory review`.
+- `(suspect)` / `(suspect: <reason>)`: the `suspect` field is set (section 5.1). The reason is shown when `suspect_from` is `owner` or
+  `session`, bare otherwise; the model is told to check the memory and the owner reads the reason in `/memory review`.
 
 A marked memory stays in the index (decision 9). It is the model's job to verify it (section 9 rules); it is the owner's to
 resolve it (section 10). The `unverified` mark names a path the model wrote into a memory; the name is neutralised like all
@@ -258,7 +260,7 @@ How to use them
 - Before you recommend or act on something a memory names (a file, a function, a flag, a decision), check that it still
   exists or still holds. Skip the check only when it is expensive and a mistake costs little.
 - A line marked (unverified: ...), (review due) or (suspect) must be checked before you use it. (suspect) means an earlier
-  session doubted the memory; the reason is kept for the owner.
+  session or the owner doubted the memory; (suspect: reason) says why.
 - Do not state something taken from a memory as current fact unless you checked it. If you could not check it, tell the
   owner that it comes from memory and give its date.
 - If you find a memory wrong: when you know the right value, save it again with replaces; when it is useless, remove it; when
@@ -389,7 +391,7 @@ Unit (vitest, single files, no real model; `ctx.complete` faked; temp `XPI_CODIN
 - `usage.test.ts`: the hook counts a `read` of a memory file, a nested `tools.read`, a symlinked path; ignores other files;
   never blocks; does not append entries; `sessionsRead` once per session; the least-used sort feeds the cap error;
   `usage.json` is git-ignored (the store stays clean).
-- `marks.test.ts`: order of the three marks; `+N more`; `(suspect)` carries no reason, whatever the file holds; age text
+- `marks.test.ts`: order of the three marks; `+N more`; a `tainted` or unmarked `(suspect)` carries no reason, whatever the file holds; an `owner` or `session` one shows it neutralised and capped; age text
   boundaries (13 days, 8 weeks, 23 months); `/memory review` and `/memory show` print the reason neutralised.
 - `rules.test.ts`: the presentation text is exactly the section 9 draft (snapshot) and the read-only variant.
 - `tidy.test.ts`: the worktree is created from `HEAD`; an invalid op is dropped; `origin` and `evidence` never change; a `told`
@@ -400,7 +402,7 @@ Unit (vitest, single files, no real model; `ctx.complete` faked; temp `XPI_CODIN
 Suite (faux provider):
 
 - **cache**: with a store that has a failed anchor, a due date and a suspect flag, the first request's `memory-index`
-  contains the three marks (`(suspect)` without a reason); five requests later the same message is byte-identical, even after a `read` of a memory file,
+  contains the three marks (`(suspect)` with or without a reason by origin); five requests later the same message is byte-identical, even after a `read` of a memory file,
   a `flag`, and the store changing on disk (`usage.json` written in between); a resume rebuilds no marks; a compaction
   re-sends the recorded text.
 - a `flag` in session A is not visible in A's frozen text and is visible in a new session B.
@@ -425,7 +427,7 @@ Background extraction. Citations in every reply to count use (architecture 9, le
 contradiction between two stored memories (only `tidy` and the duplicate check look). Per-agent memory of subagents.
 Re-running the anchor check inside a long session. A mark for "never read". Automatic deletion of anything (only the
 archive, which keeps history). Import from Claude Code's memory. Sync between machines. Cut from v1 by review 1: the anchor
-`contains` check and the `check` path scan, a `distinct` list in `/memory review`, a `rewrite` op in `tidy` (decision 32), and the
+`contains` check and the `check` path scan, a `distinct` list in `/memory review`, a `rewrite` op in `tidy` (decision 32), and (until decision 53) the
 suspect reason in the frozen text.
 
 ## Open points

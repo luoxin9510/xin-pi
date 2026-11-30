@@ -25,8 +25,10 @@ export interface Memory {
 	confirmed?: string;
 	/** Paths the memory names that existed when it was saved (spec 04 section 2): relative to the project root, or absolute with `~`. */
 	anchors?: string[];
-	/** The model's reason for doubting the memory, one line. Never shown to the model: only `(suspect)` is. */
+	/** The reason for doubting the memory, one line. The frozen index shows it only when `suspectFrom` is owner or session. */
 	suspect?: string;
+	/** Where the flag came from (decision 53): the owner, a session that read no outside content, or a tainted one. */
+	suspectFrom?: SuspectFrom;
 	/** Unknown keys, in file order, with their raw value text. */
 	extra: Array<[string, string]>;
 	body: string;
@@ -40,6 +42,9 @@ export interface Stored extends Memory {
 const FREE_TEXT = new Set(["description", "evidence", "check", "suspect"]);
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+export const SUSPECT_FROM = ["owner", "session", "tainted"] as const;
+export type SuspectFrom = (typeof SUSPECT_FROM)[number];
 
 export type ParseResult = { memory: Memory } | { error: string };
 
@@ -106,6 +111,7 @@ export function parseMemory(text: string): ParseResult {
 			"confirmed",
 			"anchors",
 			"suspect",
+			"suspect_from",
 		];
 		if (known.includes(key)) {
 			if (values.has(key)) return { error: `line ${i + 1}: duplicate key ${key}` };
@@ -137,6 +143,10 @@ export function parseMemory(text: string): ParseResult {
 		const value = values.get(key);
 		if (value !== undefined) memory[key] = value;
 	}
+	// An unknown `suspect_from` value reads as absent: the mark then shows bare.
+	const from = values.get("suspect_from");
+	if (from !== undefined && (SUSPECT_FROM as readonly string[]).includes(from))
+		memory.suspectFrom = from as SuspectFrom;
 	for (const [key, field] of [
 		["review_after", "reviewAfter"],
 		["confirmed", "confirmed"],
@@ -178,6 +188,8 @@ export function renderMemory(memory: Memory): string {
 	if (memory.anchors !== undefined && memory.anchors.length > 0)
 		lines.push(`anchors: ${JSON.stringify(memory.anchors)}`);
 	if (memory.suspect !== undefined) lines.push(field("suspect", memory.suspect));
+	if (memory.suspect !== undefined && memory.suspectFrom !== undefined)
+		lines.push(`suspect_from: ${memory.suspectFrom}`);
 	for (const [key, raw] of memory.extra) lines.push(`${key}: ${raw}`);
 	lines.push("---");
 	const body = memory.body.endsWith("\n") ? memory.body : `${memory.body}\n`;

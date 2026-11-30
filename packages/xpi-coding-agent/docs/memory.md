@@ -60,7 +60,7 @@ Tests never execute `npm test`.
 
 `type` is `user`, `feedback`, `project` or `reference`. `origin: told` means you said it and carries `evidence`;
 `origin: observed` means the model learned it by working and carries `check`, one line saying how to verify it. Unknown keys
-are kept when a file is rewritten. `review_after`, `confirmed`, `anchors` and `suspect` are written by the staleness features (below); a told `user` or `feedback` memory has no `review_after`. A file that does not parse is listed by `/memory list` as unreadable and never loaded.
+are kept when a file is rewritten. `review_after`, `confirmed`, `anchors`, `suspect` and `suspect_from` are written by the staleness features (below); a told `user` or `feedback` memory has no `review_after`. A file that does not parse is listed by `/memory list` as unreadable and never loaded.
 
 ## The model's functions
 
@@ -196,9 +196,11 @@ temporary, this sprint, ongoing, 进行中, 待定, 等待, 评审中, 未合并
 | A read of the file, the memory being in the index | nothing (the read is counted in `usage.json`) |
 
 **Marks.** A line carries up to three, in this order: `(unverified: <path> not found)` (`+N more` for several), `(review due)`,
-`(suspect)`. A marked memory stays in the index; the model verifies it, you resolve it. `(suspect)` never shows the reason (a reason
-written by a session that read outside content would be a standing injection channel): `/memory review` and `/memory show` show it to
-you. The age on each line (`today`, `N days ago` up to 13, `N weeks ago` up to 8 weeks, `N months ago` up to 23, then years) and
+`(suspect)`. A marked memory stays in the index; the model verifies it, you resolve it. The mark shows the reason, `(suspect: <reason>)`
+(neutralised, one line, at most about 80 characters), when the flag came from you or from a session that had read no outside content;
+a flag set in a session that read outside content stays a bare `(suspect)`, since such a reason would be a standing injection channel.
+The file records the origin in `suspect_from: owner|session|tainted` (a held flag you accept is `tainted`, unless you rewrote its reason; a
+file without the field shows the bare mark). `/memory review` and `/memory show` always show the reason to you. The age on each line (`today`, `N days ago` up to 13, `N weeks ago` up to 8 weeks, `N months ago` up to 23, then years) and
 the marks are computed once when the session's index is built and stored with it: not per request, not on resume. So a long session
 works from a text as old as its first request, and a resume shows the marks of its first request however old they are.
 
