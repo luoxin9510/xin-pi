@@ -20,11 +20,11 @@ Two levels, each a list of patterns:
 
 A path in both lists is a secret.
 
-`codemode-templates/` keeps the model from rewriting codemode templates (the user's, a project's, a skill's): the entry is
-unanchored, so it matches a directory of that name at any depth, including the user directory outside the project. `read`
-stays allowed. The `/codemode-template save` command writes the file directly, not through a tool call, so it is not
-blocked. To edit a template directory with the agent, use `/protect off` or add `!codemode-templates/` to the project's
-`readOnly` list.
+`codemode-templates/` keeps the model from rewriting [codemode templates](codemode-templates.md) (the user's, a project's, a skill's). `read` stays allowed.
+
+Why the pattern has no leading directory: a path inside the project is matched relative to the project (`.pi/codemode-templates/x.js`), but a path outside it, such as the user directory `~/.pi/agent/codemode-templates/x.js`, is matched as the absolute path without its leading `/` (`Users/me/.pi/agent/codemode-templates/x.js`). A gitignore pattern with a trailing `/` and no other slash is unanchored: it matches a directory of that name at any depth. So the one entry covers the user directory, a project's `.pi/codemode-templates/`, a skill's `codemode-templates/` and another agent directory (`XPI_CODING_AGENT_DIR`). A pattern such as `.pi/agent/codemode-templates/` has an inner slash, is anchored to the project, and would miss the absolute path.
+
+Side effects: any directory of that name is protected, even one used for something else, and a skill author who edits their own skill's `codemode-templates/` with the agent must use `/protect off` or add `!codemode-templates/` to the project's `readOnly` list. The `/codemode-template save` command writes the file directly, not through a tool call, so it is not blocked, and neither is editing the file by hand. A `bash` command is not checked (see below), so protect keeps mistakes out, not a determined model.
 
 The check runs at `tool_call`, so codemode's nested calls are covered too. It applies to a tool whose effect is `read` or
 `write` and whose input has a string `path`: `read`, `write`, `edit`, `grep`, `find`, `ls`, and any extension or MCP tool

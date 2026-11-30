@@ -78,7 +78,7 @@ continued on indented lines is still invalid: quote it or use a `|` block.
 | Field | Handling |
 |---|---|
 | `name`, `description`, body | Same as Claude Code. The body replaces pi's default system prompt: the child gets a one-line preamble, the project context, then the body in an `<instructions>` section at the end. |
-| `tools`, `disallowedTools` | Without `tools` the agent gets your normal pi tools (`defaultTools`) and every installed extension. Otherwise mapped to `--tools` / `--exclude-tools`. `Read→read`, `Write→write`, `Edit→edit`, `Bash→bash`, `Grep→grep`, `Glob→find`, `LS→ls`, `WebSearch→web_search`, `WebFetch→web_fetch`, `mcp__*` unchanged. A `tools` list without `mcp__` entries also excludes all MCP tools. A `Bash(...)` deny rule removes the whole tool. Tools with no pi equivalent are dropped with a warning. |
+| `tools`, `disallowedTools` | Without `tools` the agent gets your normal pi tools (`defaultTools`) and every installed extension. Otherwise mapped to `--tools` / `--exclude-tools`. `Read→read`, `Write→write`, `Edit→edit`, `Bash→bash`, `Grep→grep`, `Glob→find`, `LS→ls`, `WebSearch→web_search`, `WebFetch→web_fetch`, `mcp__*` unchanged. A `tools` list without `mcp__` entries also excludes all MCP tools. A `Bash(...)` deny rule removes the whole tool. Tools with no pi equivalent are dropped with a warning. The built-in map is shared with skills' `allowed-tools` (`src/core/claude-tool-names.ts`). |
 | `codemode` | `false` keeps this agent on direct tools. Default: children see only the `codemode` tool and call their allowed tools from scripts. See [Codemode-only children](#codemode-only-children). |
 | `model` | See [Model selection](#model-selection). |
 | `effort` | `--thinking` |
@@ -1104,7 +1104,7 @@ Optional, in `.pi/settings.json` or `~/.pi/agent/settings.json`:
 "subagent": {
   "models": { "haiku": "anthropic/claude-haiku-5-5" },  // per-alias overrides of the defaults above
   "defaultModel": "haiku",                         // default "haiku"; "inherit" follows the session model
-  "toolMap": { "WebFetch": "mcp__fetch__fetch" },  // merged over the built-in map
+  "toolMap": { "WebFetch": "mcp__fetch__fetch" },  // merged over the built-in map; also used for a skill's allowed-tools
   "maxConcurrent": 20,                             // running children per pi process; extra calls queue. The first session's value wins for the process
   "maxAgentsPerScript": 1000,                      // agents one script run may start; the next Agent call throws
   "childCodemode": "only",                         // "only" (default): children see only `codemode`; "inherit": codemode off, direct tools
@@ -1117,6 +1117,10 @@ Optional, in `.pi/settings.json` or `~/.pi/agent/settings.json`:
   "piCommand": "xpi"                               // unset: children run the same build as this process; XPI_SUBAGENT_TEST_PI also overrides
 }
 ```
+
+### Codemode templates in children
+
+A child is a codemode session of its own, so it reads [codemode templates](codemode-templates.md) itself at start: the user directory, the project directory when the parent trusted the project (a child inherits `--approve` / `--no-approve`), the skills it loads and the directories its extensions register. It does not receive the parent's list, and rpc mode has no `/codemode-template` command. A child in a [git worktree](#worktree-isolation) sees only the templates committed in `.pi/codemode-templates/`, since an untracked file is not in the worktree.
 
 ## Cost, caching and limits
 
@@ -1347,6 +1351,12 @@ npm run eval:delegation -- --suite tools --arms solo --runs 3
 npm run eval:delegation -- --suite tools --arms solo --runs 3 --no-codemode
 # the change between two of them
 npm run eval:delegation -- --compare test/delegation/results/<a>.json test/delegation/results/<b>.json
+```
+
+`--templates` (tools suite only) writes three [codemode templates](codemode-templates.md) for the fake server into the run's agent directory, under `codemode-templates/mcp__fixture/` (`tool-templates.ts`): the restock of low-stock items, many conversions at once, and the ticket triage. It is off by default so earlier results stay comparable; run the same command with and without it to see what templates change in requests and tool errors:
+
+```bash
+npm run eval:delegation -- --suite tools --arms solo --runs 3 --templates
 ```
 
 Leave out `--suite tools` for the default small tasks. After a change to codemode, run the same command again on the new build

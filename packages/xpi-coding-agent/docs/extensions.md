@@ -3080,7 +3080,7 @@ The built-in MCP support connects registered servers. When nothing does, because
 
 ## Codemode Templates
 
-`pi.registerCodemodeTemplates(dir)` adds a directory of [codemode](codemode.md) templates, in the same layout as `~/.pi/agent/codemode-templates/`. `dir` is absolute, or relative to the extension's own directory (an extension without a directory of its own, such as an inline factory, must pass an absolute path). It returns a function that removes the directory again.
+`pi.registerCodemodeTemplates(dir)` adds a directory of [codemode](codemode.md) templates, in the same layout as `~/.pi/agent/codemode-templates/`. The file format and priority rules are in [Codemode templates](codemode-templates.md). `dir` is absolute, or relative to the extension's own directory (an extension without a directory of its own, such as an inline factory, must pass an absolute path). It returns a function that removes the directory again.
 
 ```typescript
 const remove = pi.registerCodemodeTemplates("./templates");

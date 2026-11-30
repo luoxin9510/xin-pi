@@ -41,6 +41,8 @@ The subagent extension starts every subagent as `<piCommand> --mode rpc ...` (`s
 build as the running process: its Node and entry script, or a compiled binary itself,
 `src/extensions/subagent/invocation.ts`), with stdin, stdout and stderr as pipes and the parent's cwd.
 
+The Claude-name to pi-name map (`BUILTIN_TOOL_MAP`, `mapClaudeToolName`) lives in `src/core/claude-tool-names.ts`, shared with `core/skills.ts` for a skill's `allowed-tools`; `resolve.ts` imports it, so copy that file with `resolve.ts`. A child also scans [codemode templates](codemode-templates.md) at its own start (the codemode unit's `template-session.ts`): the parent only has to pass the project-trust flags it already passes, and nothing about templates is sent over rpc.
+
 ### Command-line flags (`src/extensions/subagent/resolve.ts`, `src/extensions/subagent/runner.ts`)
 
 | Flag | Why |

@@ -259,6 +259,10 @@ Text results over 20 KB reach the model with their middle removed around a `…N
 
 Codemode scripts receive the complete MCP `CallToolResult`, including `content`, `structuredContent`, and `isError`. A result with `isError` resolves inside scripts but is reported as an error for direct calls. `image(result.content[0])` forwards an image block. Server instructions are not part of any tool description; scripts read them with `describeNamespace("mcp__<server>")`, which also returns the server's tool names.
 
+### Templates for a server
+
+A directory named `mcp__<server>` in a [codemode template](codemode-templates.md) directory (`~/.pi/agent/codemode-templates/mcp__<server>/`, the project's `.pi/codemode-templates/`, or a skill's) attaches its templates to that server with no configuration. The server's line in the codemode description counts them (`(14 tools, 2 templates)`), and `describeNamespace("mcp__<server>")` lists them after the tools. If the server has no tools in the session (not configured, disabled, not connected, or its connection failed), the directory is hidden and one diagnostic names its templates; a server that is still connecting counts as present.
+
 ## Use resources
 
 When a connected server offers [resources](https://modelcontextprotocol.io/specification/2025-11-25/server/resources), Pi adds the resource tools used by Codex and OpenCode:

@@ -50,6 +50,7 @@ graph TD
   graph --> codemode
   wait --> codemode
   adapter --> roost
+  codemode -. options .- o9[templates]
   subagents -. options .- o1[Agent tool, names and SendMessage, background, panel and screens, workflows, fork]
   roost -. options .- o2[schedules, login service, hub]
   checks -. options .- o5[commands, timeouts, error cap, subagents]
@@ -61,7 +62,7 @@ graph TD
 
 | Pick | Port these units | Host must have | Turn off what you do not want |
 |---|---|---|---|
-| [codemode](#codemode) | codemode | tool registration, worker threads (Node or Bun), WebAssembly; for the frozen description, `ToolLoadout.beforeRequest` and `recorded`, `pi.sendMessage` with `deliverAs` and `registerMessageRenderer` (without them the description is rebuilt as the registry changes) | `codemode.coreTools`, `codemode.indexBudget`, `codemode.describeBudget` |
+| [codemode](#codemode) | codemode | tool registration, worker threads (Node or Bun), WebAssembly; for the frozen description, `ToolLoadout.beforeRequest` and `recorded`, `pi.sendMessage` with `deliverAs` and `registerMessageRenderer` (without them the description is rebuilt as the registry changes); for templates (see the Templates option of [codemode](#codemode)), the file system, `pi.registerCommand` and a skills list with file paths | `codemode.coreTools`, `codemode.indexBudget`, `codemode.describeBudget`; templates (see the Templates option of [codemode](#codemode)) by removing the lines in `extensions/codemode/index.ts` that create the template session and register `/codemode-template` |
 | [Agent tool](#subagents-agent-tool) | codemode, subagents | rpc mode with xpi's flags, child processes, session files, the core changes listed under [subagents](#subagents) | the other subagent options, by settings or wiring lines |
 | [names and SendMessage](#subagents-names-and-sendmessage), [background](#subagents-background), [panel and screens](#subagents-panel-and-screens), [workflows](#workflows) | codemode, subagents | as the Agent tool, plus what each option lists | the options you do not want |
 | [relay](#relay) | relay, codemode | virtual models (`core/virtual-models.ts`), the `agent_before_settle` boundary with compaction drafts, `context_with_system`, and four core changes for codemode-only tools (unlisted tools, a nested `terminate`, repair of a direct call, the hand-off signal) | `-builtin:relay`; with codemode off its tools fall back to direct tools |
@@ -89,7 +90,7 @@ Paths below are relative to the repository root; `coding-agent/` stands for `pac
   the QuickJS WebAssembly file. Upstream pi has codemode; xpi adds the script controller (`scripts.ts`) and add-ons
   (`addons.ts`), which the subagents unit imports.
 - **Copy (one unit)**: `packages/xpi-codemode/` (no pi dependency); `coding-agent/src/extensions/codemode/`
-  (`index.ts`, `tool.ts`, `execute.ts`, `execute.lazy.ts`, `worker.ts`, `scripts.ts`, `addons.ts`, `renderer.ts`);
+  (`index.ts`, `tool.ts`, `execute.ts`, `execute.lazy.ts`, `worker.ts`, `scripts.ts`, `addons.ts`, `renderer.ts`, plus the template files named under Templates below);
   `coding-agent/src/extensions/tool-search/tool.ts` (its BM25 ranker, imported by `execute.ts`), plus `announce.ts` in the same directory. Core:
   `ExtensionToolContext.detachNestedCalls()` / `releaseNestedCalls()` (`src/core/nested-tool-calls.ts`,
   `src/core/agent-session.ts`, `src/core/extensions/types.ts`, `runner.ts`); optional to the host (the call is
@@ -126,6 +127,29 @@ Paths below are relative to the repository root; `coding-agent/` stands for `pac
   with calls still running (the record stays, state `ended`, `onKeep` instead of `onEnd`) and
   `codemodeScripts.release(scriptId)`, which the add-on's extension calls when those calls are over (`onRelease`, then
   `onEnd`). A host without them cancels every pending call at the end, as before.
+- **Templates** (option, spec 02 of `.scratch/xpi-codemode`; user guide [Codemode templates](codemode-templates.md)): scripts
+  call saved functions as `templates.<namespace>.<name>(params)`, and `loadSkill()` loads a skill with its templates.
+  Files (all in the codemode unit, imported by `index.ts`, `tool.ts` and `execute.ts`): `extensions/codemode/templates.ts` (parse
+  the header, wrap the source), `template-registry.ts` (scan the directories, priority and shadowing), `template-session.ts`
+  (the sources of a session, the `loadSkill` lookup), `template-select.ts` (which templates a script compiles),
+  `template-command.ts` (`/codemode-template`). The `templates` option of the sandbox is part of `packages/xpi-codemode`
+  (`CodemodeTemplate` in `src/types.ts`, `templates` in `runtime/protocol.ts` and `execution.ts`, the frozen `templates`
+  global in `runtime/prelude-source.ts`, and in `runtime/vm.ts` the host evaluates each wrapper `(tools, console) => template`
+  in the same QuickJS VM, under the script's limits); template sources are part of the deterministic fingerprint. The option
+  is in the sandbox base, so it reaches every backend (worker, inline, remote, cloudflare, portable) with no change of
+  their own. Core: `registerCodemodeTemplates` (`pi.registerCodemodeTemplates`, `getCodemodeTemplateDirs`,
+  `onCodemodeTemplateDirsChanged` in `src/core/extensions/types.ts` and `loader.ts`, the registry in
+  `src/core/codemode-template-dirs.ts`); `src/core/skills.ts` (`allowed-tools` parsing, `resolveSkillTools`, the `codemode`
+  hint of `formatSkillsForPrompt`, chosen in `system-prompt.ts`); `src/core/claude-tool-names.ts` (the Claude-to-pi tool-name
+  map, moved out of the subagent extension; skills and `resolve.ts` import it); `codemode-templates` in
+  `TRUST_REQUIRING_PROJECT_CONFIG_RESOURCES` (`src/core/trust-manager.ts`); and the `protect` default,
+  `codemode-templates/` in `SETTINGS_DEFAULTS.protect.readOnly` (`src/core/settings-defaults.ts`, unanchored so it also
+  covers the user directory outside the project; if you port templates without the protect unit, the model can rewrite them).
+  The `codemode-namespaces` message gains `details.templates` (`announce.ts`). A host without skills or without extensions
+  that own a directory still works: pass fewer sources to `scanTemplateSources`.
+  **Verify**: `packages/xpi-codemode/test/templates.test.ts`; in coding-agent `test/codemode-templates.test.ts`,
+  `test/codemode-template-command.test.ts`, `test/codemode-template-announce.test.ts` and
+  `test/extensions-codemode-templates.test.ts`. **Linux** first: nothing specific; **macOS**: the same.
 - **Rewrite**: `getCodemodeWorkerSpecifier()` and `getQuickJSWasmPath()` (`coding-agent/src/config.ts`): where your
   build puts the worker and the wasm file. xpi also lists `codemode` in `DEFAULT_TOOL_NAMES`
   (`coding-agent/src/core/settings-manager.ts`); keep that if you want it on by default.

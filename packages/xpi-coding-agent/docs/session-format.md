@@ -193,7 +193,7 @@ Fields:
 - `display`: `true` = show in TUI with distinct styling, `false` = hidden
 - `details`: Optional extension-specific metadata (not sent to LLM)
 
-The built-in `codemode` extension appends a `codemode-namespaces` message when a namespace appears or goes away after its description was committed (`details: { added: { name, line }[], removed: string[] }`; `content` lists the new lines). The description itself is not stored anywhere else: the leading system message and later `toolsAdded` declarations of the `codemode` tool hold the text, and a resumed or forked session reuses the last one (see [Codemode](codemode.md#the-description-is-frozen)).
+The built-in `codemode` extension appends a `codemode-namespaces` message when a namespace appears or goes away after its description was committed (`details: { added: { name, line }[], removed: string[], templates?: { added: string[], removed: string[] } }`; `content` lists the new lines). `details.templates` is present when a [codemode template](codemode-templates.md) appeared or went away; it holds dotted names (`mcp__tickets.triage`, or `triage` for a template with no namespace), and `content` has lines such as `- mcp__tickets: 1 new template (triage_open)`. The `codemode` tool result's `details.templates` is a different field: the names of the templates compiled for that script. The description itself is not stored anywhere else: the leading system message and later `toolsAdded` declarations of the `codemode` tool hold the text, and a resumed or forked session reuses the last one (see [Codemode](codemode.md#the-description-is-frozen)).
 
 ### Run markers and interrupted runs
 

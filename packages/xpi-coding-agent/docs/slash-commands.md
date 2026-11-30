@@ -48,6 +48,8 @@ Review a session before exporting or sharing it. Sessions can contain prompts, t
 |---|---|
 | `/trust` | Save a project trust decision for future Pi processes |
 | `/mcp` | Manage MCP servers: sign in, reconnect, enable or disable, and change exposure |
+| `/codemode-template save [name] [--project] [--namespace <ns>]` | Save a successful codemode script of this session as a [template](codemode-templates.md#save-a-script-as-a-template); needs the interactive UI. Added by the built-in `codemode` extension |
+| `/codemode-template list` | List the templates by source, with their paths and the diagnostics of the last scan |
 | `/reload` | Reload keybindings, extensions, skills, templates, themes, and context files |
 | `/hotkeys` | Show active keyboard shortcuts |
 | `/changelog` | Show changelog entries |
