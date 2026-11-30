@@ -18,14 +18,20 @@ export const CLAIM_PATTERNS: readonly RegExp[] = [
 	/\bi(?:'ve| have)\s+noted\b/i,
 	/\bnoted for (?:the )?next time\b/i,
 	// Chinese
-	/记住了/,
+	/(?:^|[。！？!?\n，,；;、\s]|我|好的?)记住了(?![吗嘛么?？])/,
 	/会记住/,
 	/我会记得/,
 	/记下了/,
 	/(?:已经|已)记下/,
-	/以后(?:都|会)按/,
-	/下次会(?!议)/,
+	/以后(?:都|会)按(?:你|这个|照)/,
+	/下次会(?!议|话|被|在|是)/,
 ];
+
+/** Words that contain a negator character but negate nothing ("没问题，我会记住" without the comma, "不客气"). */
+const NOT_NEGATION = /没问题|不管|不客气/g;
+
+/** Where a clause ends: punctuation, or a word that turns the sentence ("I can't promise, but I'll remember"). */
+const CLAUSE_END = /[.!?。！？\n,，;；:：]|\bbut\b|但|不过/i;
 
 /** A negator earlier in the same clause cancels the claim ("I can't promise I'll remember", "不会记住"). */
 const NEGATOR = /(?:\b(?:not|never|can't|cannot|won't|wouldn't|don't|unable|no promise)\b|n't\b|不|没|未|无法|别)/i;
@@ -36,7 +42,8 @@ function withoutQuotes(text: string): string {
 		.replace(/```[\s\S]*?```/g, " ")
 		.replace(/`[^`\n]*`/g, " ")
 		.replace(/^\s*>.*$/gm, " ")
-		.replace(/"[^"\n]*"/g, " ")
+		.replace(/"[^"]{0,1000}"/g, " ")
+		.replace(/(?<!\w)'.*?'(?!\w)/g, " ")
 		.replace(/[“][^”\n]*[”]/g, " ")
 		.replace(/[「][^」\n]*[」]/g, " ")
 		.replace(/[『][^』\n]*[』]/g, " ");
@@ -44,12 +51,12 @@ function withoutQuotes(text: string): string {
 
 /** True when `text` holds an unnegated claim to remember. */
 export function claimsToRemember(text: string): boolean {
-	const clean = withoutQuotes(text).replace(/[‘’]/g, "'");
+	const clean = withoutQuotes(text.replace(/[‘’]/g, "'"));
 	for (const pattern of CLAIM_PATTERNS) {
 		const global = new RegExp(pattern.source, `${pattern.flags.replace("g", "")}g`);
 		for (const match of clean.matchAll(global)) {
 			const before = clean.slice(0, match.index);
-			const clause = before.slice(Math.max(before.search(/[^.!?。！？\n,，;；:：]*$/), 0));
+			const clause = (before.split(CLAUSE_END).at(-1) ?? "").replace(NOT_NEGATION, " ");
 			if (!NEGATOR.test(clause + match[0])) return true;
 		}
 	}
@@ -65,13 +72,17 @@ const assistantText = (message: AgentMessage): string | undefined => {
 };
 
 export const REMINDER_TEXT =
-	"memory: your last reply said you would remember something, but nothing was saved. If the owner meant it to last, save it now with tools.memory__save (their own words as evidence) and say it is remembered only after the result shows `saved`; otherwise tell them it is not saved.";
+	"memory: your last reply said you would remember something, but nothing was saved. If it was a promise to remember and the owner meant it to last, save it now with memory__save; otherwise correct what you said. Ignore this if your reply was not a promise to remember.";
 
 export function registerClaimNotice(pi: ExtensionAPI, rt: Runtime): void {
-	pi.on("agent_start", () => {
+	// Once per owner prompt: a retry or stream recovery emits agent_start again, and a save before it still counts.
+	pi.on("before_agent_start", () => {
 		rt.savedThisRun = false;
+		return undefined;
 	});
 	pi.on("agent_end", (event, ctx) => {
+		// An end that will be retried is not the end of the prompt.
+		if (event.willRetry) return;
 		if (!rt.active || rt.savedThisRun) return;
 		const last = event.messages.at(-1);
 		if (last?.role === "assistant" && (last.stopReason === "aborted" || last.stopReason === "error")) return;

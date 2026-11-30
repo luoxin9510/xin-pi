@@ -477,6 +477,26 @@ try {
 			expect(reminders(harness)).toHaveLength(0);
 		});
 
+		it("keeps a save made before a retry: no notice and no reminder", async () => {
+			const notices: string[] = [];
+			const { harness, record } = await setup({
+				notices,
+				sessionManager: SessionManager.create(temp(), temp()),
+				settings: { retry: { enabled: true, maxRetries: 3, baseDelayMs: 1 } },
+			});
+			harness.setResponses([
+				script(SAVE()),
+				fauxAssistantMessage("", { stopReason: "error", errorMessage: "overloaded_error" }),
+				fauxAssistantMessage("Saved, I'll remember that."),
+				record,
+			]);
+			await harness.session.prompt(SAY);
+			expect(harness.eventsOfType("agent_end").map((event) => event.willRetry)).toContain(true);
+			await harness.session.prompt("next");
+			expect(claims(notices)).toHaveLength(0);
+			expect(reminders(harness)).toHaveLength(0);
+		});
+
 		it("counts a save held for review, and a refused save does not count", async () => {
 			const notices: string[] = [];
 			const { harness, record } = await setup({ notices, sessionManager: SessionManager.create(temp(), temp()) });

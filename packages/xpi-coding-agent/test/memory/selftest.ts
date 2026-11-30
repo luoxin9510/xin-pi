@@ -1043,6 +1043,15 @@ function selftestPortable(): void {
 		"portable: a temp directory under the home directory is $TMPDIR, not ~/...",
 		portable("/home/me/tmp/run-1", "/home/me", "/home/me/tmp") === "$TMPDIR/run-1",
 	);
+	check(
+		"portable: a longer directory with the same tail is unchanged",
+		portable("/var/tmp/a", "/home/me", "/tmp") === "/var/tmp/a",
+	);
+	check(
+		"portable: a home that is only a prefix of a name is unchanged",
+		portable("/home/alice", "/home/al", "/nonexistent-tmp") === "/home/alice",
+	);
+	check("portable: a path in quotes is replaced", portable('{"p":"/tmp"}', "/home/me", "/tmp") === '{"p":"$TMPDIR"}');
 	check("portable: a root home leaves the text alone", portable("/etc/x", "/", "/nonexistent-tmp") === "/etc/x");
 	const file = portableResult(
 		{

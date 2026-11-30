@@ -13,6 +13,14 @@ describe("claimsToRemember", () => {
 		"我会记住你的偏好。",
 		"记下了，以后都按这个来。",
 		"下次会先问你。",
+		"好的，我记住了",
+		"我会记住的",
+		"记下了，以后都按你说的做",
+		"下次会先跑测试",
+		"没问题我会记住这个。",
+		"I can't promise it, but I'll remember that.",
+		"我不保证；但我会记住。",
+		"It's fine, I'll remember it's your call.",
 	])("matches %s", (text) => {
 		expect(claimsToRemember(text)).toBe(true);
 	});
@@ -28,6 +36,13 @@ describe("claimsToRemember", () => {
 		"我无法保证会记住。",
 		"「我会记住」是你写的。",
 		"下次会议在周五。",
+		"下次会话启动时会重新加载索引。",
+		"这个函数下次会被调用时缓存命中。",
+		"以后都按需加载模块，启动更快。",
+		"你记住了吗？",
+		"You said 'I'll remember this' earlier.",
+		'You wrote "first line\nI\'ll remember this" earlier.',
+		"I can't say that, but I won't remember it.",
 		"Here is the plan.",
 	])("does not match %s", (text) => {
 		expect(claimsToRemember(text)).toBe(false);

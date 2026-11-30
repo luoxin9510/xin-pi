@@ -1102,6 +1102,8 @@ export interface AgentStartEvent {
 export interface AgentEndEvent {
 	type: "agent_end";
 	messages: AgentMessage[];
+	/** True when this end will be followed by an automatic retry or stream recovery, so it is not the end of the prompt. */
+	willRetry?: boolean;
 }
 
 export type AgentActivityOutcome = "completed" | "aborted" | "error";

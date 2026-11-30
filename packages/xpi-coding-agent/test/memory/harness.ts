@@ -495,11 +495,17 @@ export const resolvePath = (path: string) => resolve(path);
  */
 export function portable(text: string, home: string = homedir(), tmp: string = tmpdir()): string {
 	let out = text;
+	// Only whole path prefixes: `/tmp` must not rewrite `/var/tmp/a`, nor `/home/al` the start of `/home/alice`.
+	const replaceRoot = (input: string, root: string, to: string) =>
+		input.replace(
+			new RegExp(`(?<![\\w.~$/-])${root.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=$|[/"'\\s\\\\])`, "g"),
+			() => to,
+		);
 	const tmps = new Set([tmp.replace(/\/+$/, ""), `/private${tmp}`.replace(/\/+$/, "")]);
 	// The longer spelling first, or `/private/var/...` would leave its `/private` prefix behind.
-	for (const root of [...tmps].sort((a, b) => b.length - a.length)) if (root) out = out.split(root).join("$TMPDIR");
+	for (const root of [...tmps].sort((a, b) => b.length - a.length)) if (root) out = replaceRoot(out, root, "$TMPDIR");
 	const trimmed = home.replace(/\/+$/, "");
-	if (trimmed && trimmed !== "/") out = out.split(trimmed).join("~");
+	if (trimmed && trimmed !== "/") out = replaceRoot(out, trimmed, "~");
 	return out;
 }
 
