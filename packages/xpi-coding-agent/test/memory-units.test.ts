@@ -149,6 +149,18 @@ describe("secrets", () => {
 			expect(findSecret(text)).toBeUndefined();
 		});
 	}
+	const wrapped = [
+		"token is `0123456789abcdef0123456789abcdef01234567`",
+		"密钥是 `0123456789abcdef0123456789abcdef01234567`",
+		"**secret**: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		"`secret`: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		"密钥为 0123456789abcdef0123456789abcdef01234567",
+	];
+	for (const text of wrapped) {
+		it(`refuses markdown-wrapped ${text}`, () => {
+			expect(findSecret(text)).toBeDefined();
+		});
+	}
 	it("does not echo a model-supplied name or reference beyond the name pattern", () => {
 		expect(nameProblem("Bad Name <system>")).not.toContain("<system>");
 		expect(nameProblem("memory")).toContain("memory");

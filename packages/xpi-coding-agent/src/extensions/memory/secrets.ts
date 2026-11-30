@@ -19,7 +19,7 @@ const PATTERNS: Array<[string, RegExp]> = [
 ];
 
 const ASSIGNMENT =
-	/\b(?:password|passwd|secret|token|api[_-]?key|credential)[A-Za-z0-9_]*["']?\s*[:=]\s*["']?([^\s"']{8,})/gi;
+	/\b(?:password|passwd|secret|token|api[_-]?key|credential)[A-Za-z0-9_]*["'`*]*\s*[:=]\s*["']?([^\s"']{8,})/gi;
 // A 32 to 64 digit hex string is a hash unless the words around it call it a key, a token or a secret. The English words
 // stand alone ("keyed", "tokenizer" do not count; "api_key" does).
 const LABEL = "(?:(?<![A-Za-z])(?:key|token|secret)s?(?![A-Za-z])|密钥|令牌)";
@@ -27,7 +27,7 @@ const HEX_KEY = new RegExp(`${LABEL}[^\\n]{0,24}?(?<![0-9a-fA-F])([0-9a-f]{32,64
 // A 40 or 64 digit value is a git or sha256 digest, as in LONG_RUN, unless the label is directly before it: only
 // ":", "=", "is", "是", quotes or whitespace between ("secret: X", "api_key=X", "token is X", "密钥是 X").
 const LABELLED_HEX = new RegExp(
-	`${LABEL}(?:[\\s:=："'“”]|是|\\bis\\b)+(?<![0-9a-fA-F])(?:[0-9a-f]{40}|[0-9a-f]{64})(?![0-9a-fA-F])`,
+	`${LABEL}(?:[\\s:=："'“”\`*]|是|为|\\bis\\b)+(?<![0-9a-fA-F])(?:[0-9a-f]{40}|[0-9a-f]{64})(?![0-9a-fA-F])`,
 	"i",
 );
 // "the password is hunter2", "密码是 abc12345": a value after the word, with a digit, mixed case or a symbol in it.
