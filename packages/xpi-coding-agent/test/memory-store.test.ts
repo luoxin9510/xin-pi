@@ -771,7 +771,42 @@ describe("compaction re-send (the latest-entry rule)", () => {
 			user("u3"),
 		];
 		expect(afterCompaction(withReissue, "u3").changes?.details.lines).toEqual(result.changes?.details.lines);
-		expect(afterCompaction(withReissue, "m2").changes).toBeUndefined();
+		// the index before the cut is re-sent, so the consolidated changes follow it
+		const cutAtReissue = afterCompaction(withReissue, "m2");
+		expect(cutAtReissue.index?.details.reissued).toBe(true);
+		expect(cutAtReissue.changes?.details.lines).toEqual(result.changes?.details.lines);
+		// the index and the re-sent changes are both kept: nothing is sent
+		const bothKept = [
+			...branch,
+			entry("c1", { type: "compaction" }),
+			index("i2", "<memory>X</memory>", { reissued: true }),
+			withReissue.at(-2) as SessionEntry,
+			user("u3"),
+		];
+		expect(afterCompaction(bothKept, "i2")).toEqual({});
+	});
+
+	it("re-sends the consolidated changes after a re-sent index, even with no earlier changes message, and with a kept index only when a record fell out", () => {
+		const idx = index("i1", "<memory>X</memory>");
+		// the index is re-sent and a model write exists: the changes follow it, though no changes message exists
+		const a = [idx, written("w1", "a"), user("u1"), user("u2")];
+		const resent = afterCompaction(a, "u2");
+		expect(resent.index?.details.reissued).toBe(true);
+		expect(resent.changes?.details.lines).toEqual(["- saved global/a"]);
+		expect(resent.changes?.details.reissued).toBe(true);
+		// the index is re-sent and nothing changed: only the index
+		expect(afterCompaction([idx, user("u1"), user("u2")], "u2").changes).toBeUndefined();
+		// the index is kept; a model write before the cut: the consolidated changes are re-sent without the index
+		const b = [user("u0"), written("w1", "a"), user("u1"), idx, user("u2")];
+		const kept = afterCompaction(b, "u1");
+		expect(kept.index).toBeUndefined();
+		expect(kept.changes?.details.lines).toEqual(["- saved global/a"]);
+		// the index and the write are both kept: nothing
+		const c = [user("u0"), idx, written("w1", "a"), user("u1")];
+		expect(afterCompaction(c, "i1")).toEqual({});
+		// a changes message before the cut with the index kept
+		const d = [changes("m1", ["- replaced global/b: d"]), idx, user("u1")];
+		expect(afterCompaction(d, "i1").changes?.details.lines).toEqual(["- replaced global/b: d"]);
 	});
 });
 

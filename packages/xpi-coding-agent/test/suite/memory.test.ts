@@ -373,7 +373,17 @@ return JSON.stringify({ held, kept });`;
 		const copies = (type: string) =>
 			harness.session.messages.filter((m) => m.role === "custom" && m.customType === type).length;
 		expect(copies("memory-index")).toBe(1);
-		expect(copies("memory-changes")).toBeLessThanOrEqual(1);
+		// the index was re-sent, so the consolidated changes follow it (a kept changes message may stay beside it)
+		expect(copies("memory-changes")).toBeLessThanOrEqual(2);
+		const reissuedChanges = memoryEntries(harness, "memory-changes").filter(
+			(e) => e.type === "custom_message" && (e.details as { reissued?: boolean } | undefined)?.reissued,
+		);
+		expect(reissuedChanges.length).toBe(1);
+		const projected = harness.session.messages
+			.filter((m) => m.role === "custom" && (m.customType === "memory-index" || m.customType === "memory-changes"))
+			.map((m) => (m as { customType: string }).customType);
+		expect(projected.at(-1)).toBe("memory-changes");
+		expect(projected.indexOf("memory-index")).toBeLessThan(projected.length - 1);
 		const reissued = memoryEntries(harness, "memory-index").filter(
 			(e) => e.type === "custom_message" && (e.details as { reissued?: boolean } | undefined)?.reissued,
 		);

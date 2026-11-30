@@ -1,6 +1,6 @@
 // Frozen delivery and announcements (spec 02 section 9, decisions 13 and 25). The index is one appended message at the first
 // request; the transcript is the frozen state: resume, fork and `/reload` find it and send nothing, compaction re-sends
-// the recorded text only when the latest copy fell out of the kept region. Nothing here is recomputed per request.
+// the recorded text only when the latest copy fell out of the kept region, followed by the consolidated changes. Nothing here is recomputed per request.
 
 import { Box, Text } from "xpi-tui";
 import type { ExtensionAPI, MessageRenderer } from "../../core/extensions/types.ts";
@@ -148,20 +148,36 @@ export function afterCompaction(
 			details: { ...(index.entry.details as IndexDetails), reissued: true },
 		};
 	}
-	const changes = latestCustomMessage(branch, CHANGES_TYPE);
-	if (changes && cut !== -1 && changes.index < cut) {
-		const lines: string[] = [];
-		const push = (value: string) => {
-			if (!lines.includes(value)) lines.push(value);
-		};
-		for (const entry of branch) {
-			if (entry.type === "custom_message" && entry.customType === CHANGES_TYPE) {
-				for (const text of (entry.details as ChangesDetails | undefined)?.lines ?? []) push(text);
-			} else if (entry.type === "custom" && entry.customType === WRITE_ENTRY) {
-				const data = entry.data as { op?: string; layer?: string; name?: string; by?: string } | undefined;
-				if (data?.by === "model" && data.name) push(`- ${verbOf(data.op)} ${data.layer}/${data.name}`);
+	// The consolidated changes: every changes message and every model write on the branch, in order, without repeats.
+	const lines: string[] = [];
+	const push = (value: string) => {
+		if (!lines.includes(value)) lines.push(value);
+	};
+	let beforeCut = false;
+	let reissuedAt = -1;
+	branch.forEach((entry, i) => {
+		let found = false;
+		if (entry.type === "custom_message" && entry.customType === CHANGES_TYPE) {
+			for (const text of (entry.details as ChangesDetails | undefined)?.lines ?? []) {
+				push(text);
+				found = true;
+			}
+		} else if (entry.type === "custom" && entry.customType === WRITE_ENTRY) {
+			const data = entry.data as { op?: string; layer?: string; name?: string; by?: string } | undefined;
+			if (data?.by === "model" && data.name) {
+				push(`- ${verbOf(data.op)} ${data.layer}/${data.name}`);
+				found = true;
 			}
 		}
+		if (found && cut !== -1 && i < cut) beforeCut = true;
+		if (found && entry.type === "custom_message" && (entry.details as ChangesDetails | undefined)?.reissued)
+			reissuedAt = i;
+	});
+	// A re-sent changes message in the kept region already holds everything recorded before it.
+	if (cut !== -1 && reissuedAt >= cut) beforeCut = false;
+	// A re-sent index is stale by every change that came after it was built, so the changes follow it whenever any exist;
+	// a kept index needs them only when a record of a change fell out of the kept region.
+	if (lines.length > 0 && cut !== -1 && (result.index || beforeCut)) {
 		result.changes = { text: renderChanges(lines), details: { lines, reissued: true } };
 	}
 	return result;
