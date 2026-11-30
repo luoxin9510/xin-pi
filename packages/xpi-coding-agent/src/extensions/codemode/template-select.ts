@@ -39,11 +39,12 @@ export function selectTemplates(code: string, templates: readonly CodemodeTempla
 	let bytes = 0;
 	let overflow = false;
 	for (const template of wanted) {
-		if (bytes + template.wrapped.length > MAX_COMPILED_TEMPLATE_BYTES) {
+		const size = Buffer.byteLength(template.wrapped, "utf8");
+		if (bytes + size > MAX_COMPILED_TEMPLATE_BYTES) {
 			overflow = true;
 			continue;
 		}
-		bytes += template.wrapped.length;
+		bytes += size;
 		compiled.push(template);
 	}
 	const loaded = new Set(compiled);

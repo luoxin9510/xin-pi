@@ -108,7 +108,7 @@ allowed-tools: Read Bash(git:*) mcp__tickets__*
 
 ## Ship codemode templates
 
-A `codemode-templates/` directory next to `SKILL.md` holds [codemode templates](codemode-templates.md) that belong to the skill:
+A `codemode-templates/` directory next to `SKILL.md` holds [codemode templates](codemode-templates.md) that belong to the skill. Only a skill in its own directory (`<dir>/SKILL.md`) has one: a root-level `foo.md` skill shares its directory with other skills, so a `codemode-templates/` next to it is not read for it.
 
 ```text
 ticket-triage/

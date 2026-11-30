@@ -100,7 +100,7 @@ A subagent child is a codemode session of its own. It scans the same user direct
 ## Limits
 
 - A template file larger than 64 KiB is skipped. A session keeps at most 500 templates; the rest are skipped with a diagnostic.
-- A script gets at most 256 KiB of template source compiled. A template that does not fit throws `templates.X is not loaded: ...` when called. Name the templates the script uses.
+- A script gets at most 256 KiB (counted in UTF-8 bytes) of template source compiled. A template that does not fit throws `templates.X is not loaded: ...` when called. Name the templates the script uses.
 
 Only the templates a script spells out are compiled (see [Templates](codemode.md#templates)), so the limit matters for scripts that index `templates` dynamically.
 
