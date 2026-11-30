@@ -140,7 +140,7 @@ function resolveDefaultTools(entries: string[]): string[] {
 	return applyToolModifiers(plain.length > 0 || entries.length === 0 ? plain : DEFAULT_TOOL_NAMES, entries);
 }
 
-const PROTECT_LISTS = ["secret", "readOnly"] as const;
+const PROTECT_LISTS = ["secret", "readOnly", "bashExempt"] as const;
 
 /**
  * Merge the `protect` lists of two settings layers: the lists concatenate (base first), so the project adds to the

@@ -560,6 +560,20 @@ const ProtectSettingsSchema = Type.Object(
 				default: SETTINGS_DEFAULTS.protect.readOnly,
 			}),
 		),
+		bash: Type.Optional(
+			Type.Boolean({
+				description:
+					"Whether the built-in protect extension reads `bash` commands (redirections, `tee`, `cp`, `mv`, `rm`, `sed -i`, and reads of secret paths by `cat`, `grep` and the like) before they run and blocks those that touch a protected path. The file tools stay protected when it is off.",
+				default: SETTINGS_DEFAULTS.protect.bash,
+			}),
+		),
+		bashExempt: Type.Optional(
+			Type.Array(Type.String(), {
+				description:
+					"Gitignore patterns of paths a `bash` command may write although `protect.readOnly` lists them (default `node_modules/`). Never lifts `secret`; does not affect the file tools. The lists of user and project settings are concatenated, not replaced.",
+				default: SETTINGS_DEFAULTS.protect.bashExempt,
+			}),
+		),
 	},
 	{ additionalProperties: true, description: "Settings of the built-in protect extension (protected paths)." },
 );

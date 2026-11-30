@@ -738,6 +738,20 @@ describe("SettingsManager", () => {
 			expect(manager.getSettings().protect).toEqual({ secret: ["a", "b"], readOnly: ["c/"] });
 		});
 
+		it("concatenates bashExempt like the lists, and lets the project switch the bash check", () => {
+			writeFileSync(
+				join(agentDir, "settings.json"),
+				JSON.stringify({ protect: { bashExempt: ["a/"], bash: true } }),
+			);
+			writeFileSync(
+				join(projectDir, ".pi", "settings.json"),
+				JSON.stringify({ protect: { bashExempt: ["!a/", "b/"], bash: false } }),
+			);
+			const manager = SettingsManager.create(projectDir, agentDir);
+
+			expect(manager.getSettings().protect).toEqual({ bashExempt: ["a/", "!a/", "b/"], bash: false });
+		});
+
 		it("lets a malformed list replace, and applies to runtime overrides", () => {
 			writeFileSync(
 				join(agentDir, "settings.json"),

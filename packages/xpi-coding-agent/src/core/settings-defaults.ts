@@ -41,6 +41,8 @@ export const SETTINGS_DEFAULTS = {
 	protect: {
 		secret: [".env", ".env.*", "!.env.example", "!.env.sample", "*.pem", "*.key", "id_rsa*", "id_ed25519*", "!*.pub"],
 		readOnly: [".git/", "node_modules/", "codemode-templates/"],
+		bash: true,
+		bashExempt: ["node_modules/"],
 	},
 	hideThinkingBlock: false,
 	staleEditGuard: true,
