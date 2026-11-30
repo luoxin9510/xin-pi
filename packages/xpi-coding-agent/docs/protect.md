@@ -16,9 +16,15 @@ Two levels, each a list of patterns:
 | Level | Blocks | Default patterns |
 |---|---|---|
 | `secret` | read and write | `.env`, `.env.*`, `!.env.example`, `!.env.sample`, `*.pem`, `*.key`, `id_rsa*`, `id_ed25519*`, `!*.pub` |
-| `readOnly` | write | `.git/`, `node_modules/` |
+| `readOnly` | write | `.git/`, `node_modules/`, `codemode-templates/` |
 
 A path in both lists is a secret.
+
+`codemode-templates/` keeps the model from rewriting codemode templates (the user's, a project's, a skill's): the entry is
+unanchored, so it matches a directory of that name at any depth, including the user directory outside the project. `read`
+stays allowed. The `/codemode-template save` command writes the file directly, not through a tool call, so it is not
+blocked. To edit a template directory with the agent, use `/protect off` or add `!codemode-templates/` to the project's
+`readOnly` list.
 
 The check runs at `tool_call`, so codemode's nested calls are covered too. It applies to a tool whose effect is `read` or
 `write` and whose input has a string `path`: `read`, `write`, `edit`, `grep`, `find`, `ls`, and any extension or MCP tool

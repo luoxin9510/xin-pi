@@ -16,6 +16,7 @@ const testSkill: Skill = {
 	baseDir: "/skills/test-skill",
 	sourceInfo: createSyntheticSourceInfo("/skills/test-skill/SKILL.md", { source: "test" }),
 	disableModelInvocation: false,
+	allowedTools: [],
 };
 
 describe("buildSystemPrompt", () => {
@@ -241,6 +242,20 @@ describe("buildSystemPrompt", () => {
 			expect(prompt).not.toContain("Use read for files.");
 			expect(prompt).not.toContain("Use bash for file operations");
 			expect(prompt).toContain("- Prefer run.");
+		});
+
+		test("points at loadSkill when codemode is selected and no reader is declared", () => {
+			const build = (hiddenTools: string[]) =>
+				buildSystemPrompt({
+					selectedTools: ["read", "bash", "codemode"],
+					hiddenTools,
+					contextFiles: [],
+					skills: [testSkill],
+					cwd: process.cwd(),
+				});
+			expect(build(["read", "bash"])).toContain("Load a skill with `await loadSkill(name)` in a codemode script");
+			expect(build(["read"])).toContain("Use bash to load a skill's file");
+			expect(build([])).toContain("Use the read tool to load a skill's file");
 		});
 
 		test("keeps skills without naming a hidden reader", () => {

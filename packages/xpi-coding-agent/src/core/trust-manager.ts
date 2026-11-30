@@ -33,6 +33,7 @@ const TRUST_REQUIRING_PROJECT_CONFIG_RESOURCES = [
 	"extensions",
 	"skills",
 	"prompts",
+	"codemode-templates",
 	"themes",
 	"SYSTEM.md",
 	"APPEND_SYSTEM.md",

@@ -2350,6 +2350,10 @@ Register a selectable catalog entry that routes each request to a physical model
 
 Register an MCP server for the current session. See [MCP Servers](#mcp-servers).
 
+### pi.registerCodemodeTemplates(dir)
+
+Add a directory of codemode templates. See [Codemode Templates](#codemode-templates).
+
 ### pi.registerScheme(name, handler)
 
 Own `name://...` paths in the file tools. See [Path Schemes](#path-schemes).
@@ -3073,6 +3077,18 @@ pi.unregisterMcpServer("jira");
 Servers registered while the extension loads connect when the session starts, together with the `mcp.json` servers; servers registered later connect right away, and `pi.unregisterMcpServer()` closes the connection and makes the server's tools unreachable. Registrations are not saved: register again on every load, for example based on the extension's own settings. A server in `mcp.json` with the same name takes precedence, and `/mcp` shows the override. Registering the same name again replaces the extension's earlier registration; names registered by another extension, invalid names, and invalid configs throw.
 
 The built-in MCP support connects registered servers. When nothing does, because another extension replaced it (see [MCP](mcp.md#replace-the-built-in-mcp-support)), each registration is reported as an extension error. Other MCP extensions can connect registered servers too: read them with `pi.getMcpServers()` on `session_start` and handle the `mcp_servers_change` event for later changes.
+
+## Codemode Templates
+
+`pi.registerCodemodeTemplates(dir)` adds a directory of [codemode](codemode.md) templates, in the same layout as `~/.pi/agent/codemode-templates/`. `dir` is absolute, or relative to the extension's own directory (an extension without a directory of its own, such as an inline factory, must pass an absolute path). It returns a function that removes the directory again.
+
+```typescript
+const remove = pi.registerCodemodeTemplates("./templates");
+```
+
+Call it while the extension loads; calling it later makes the codemode extension rescan. The registration is not saved: register again on every load. A subagent child loads the same extension, so it scans the directory too. Diagnostics from the directory are attributed to the extension (`extension:<name>`).
+
+`pi.getCodemodeTemplateDirs()` (a list of `{ name, dir }`) and `pi.onCodemodeTemplateDirsChanged(listener)` (returns a function that stops the listener) exist for the built-in codemode extension, which scans the directories. Other extensions have no use for them.
 
 ## Path Schemes
 

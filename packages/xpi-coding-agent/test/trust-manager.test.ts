@@ -65,6 +65,23 @@ describe("ProjectTrustStore", () => {
 		}
 	});
 
+	it("asks for trust when a project has only .pi/codemode-templates", () => {
+		const originalHome = process.env.HOME;
+		process.env.HOME = tempDir;
+		try {
+			mkdirSync(join(cwd, ".pi"), { recursive: true });
+			expect(hasTrustRequiringProjectResources(cwd)).toBe(false);
+			mkdirSync(join(cwd, ".pi", "codemode-templates"), { recursive: true });
+			expect(hasTrustRequiringProjectResources(cwd)).toBe(true);
+		} finally {
+			if (originalHome === undefined) {
+				delete process.env.HOME;
+			} else {
+				process.env.HOME = originalHome;
+			}
+		}
+	});
+
 	// Regression test for https://github.com/earendil-works/pi/issues/10488
 	it("ignores the user .agents/skills dir when HOME differs only by case on Windows", () => {
 		const originalHome = process.env.HOME;

@@ -239,7 +239,11 @@ export function buildSystemPromptSections(input: BuildSystemPromptOptions): Syst
 	const readers = ["read", "bash"] as const;
 	const skillFileReadTool =
 		readers.find((tool) => declaredTools.includes(tool)) ??
-		(readers.some((tool) => selectedTools.includes(tool)) ? "indirect" : undefined);
+		(selectedTools.includes("codemode")
+			? "codemode"
+			: readers.some((tool) => selectedTools.includes(tool))
+				? "indirect"
+				: undefined);
 	const skillsPrompt =
 		skillFileReadTool && skills.length > 0 ? formatSkillsForPrompt(skills, skillFileReadTool).trim() : "";
 	const cwdText = cwd.replace(/\\/g, "/");

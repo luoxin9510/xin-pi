@@ -1267,7 +1267,8 @@
           "description": "Gitignore patterns of paths the file tools can read but not write. Read like `secret`; a path in both lists is a secret.",
           "default": [
             ".git/",
-            "node_modules/"
+            "node_modules/",
+            "codemode-templates/"
           ]
         }
       },

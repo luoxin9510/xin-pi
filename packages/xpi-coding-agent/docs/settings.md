@@ -241,7 +241,7 @@ trusted.
 | Setting | Type | Default | Description |
 |---|---|---|---|
 | `protect.secret` | string[] | `.env`, `.env.*`, `!.env.example`, `!.env.sample`, `*.pem`, `*.key`, `id_rsa*`, `id_ed25519*`, `!*.pub` | Patterns of paths that can be neither read nor written. Your entries come after the defaults. |
-| `protect.readOnly` | string[] | `.git/`, `node_modules/` | Patterns of paths that can be read but not written. |
+| `protect.readOnly` | string[] | `.git/`, `node_modules/`, `codemode-templates/` | Patterns of paths that can be read but not written. |
 
 ## Web search and fetch
 
