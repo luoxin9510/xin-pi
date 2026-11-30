@@ -22,11 +22,13 @@ export async function liveStale(
 	ctx: ExtensionContext,
 	env: GateEnv,
 	now = new Date(),
+	/** Read the memories as committed at this sha, not from the working tree (tidy builds its proposal on one commit). */
+	rev?: string,
 ): Promise<LiveStale> {
 	const store = env.store;
 	const layers = store.key !== undefined && env.trusted ? (["global", "project"] as const) : (["global"] as const);
 	const memories: Stored[] = [];
-	for (const layer of layers) memories.push(...(await store.readLayer(layer)).memories);
+	for (const layer of layers) memories.push(...(await store.readLayer(layer, rev)).memories);
 	const root = store.key !== undefined ? await gitToplevel(ctx.cwd) : undefined;
 	const report = staleReport({
 		memories,
