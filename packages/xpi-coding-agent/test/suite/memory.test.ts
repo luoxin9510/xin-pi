@@ -60,6 +60,8 @@ interface Seen {
 }
 
 /** A web tool the memory extension must count as outside content. */
+const SUPPORTS = () => fauxAssistantMessage(JSON.stringify({ verdict: "none", quote: "supports" }));
+
 const webFetch = (pi: ExtensionAPI) => {
 	pi.registerTool({
 		name: "web_fetch",
@@ -103,7 +105,8 @@ async function setup(
 			memoryExtension,
 			...(options.withoutProtect ? [] : [protectExtension]),
 		],
-		...(options.settings ? { settings: options.settings } : {}),
+		// The duplicate check is a model call: a faux provider would answer it with the next scripted reply.
+		settings: { memory: { dedup: { enabled: false } }, ...options.settings },
 		...(options.sessionManager ? { sessionManager: options.sessionManager } : {}),
 	});
 	harnesses.push(harness);
@@ -134,7 +137,7 @@ const memoryEntries = (harness: Harness, type: string) =>
 
 const script = (code: string) => fauxAssistantMessage(fauxToolCall("codemode", { code }), { stopReason: "toolUse" });
 const SAVE = (extra = "") =>
-	`return JSON.stringify(await tools.memory__save({ name: "no-real-test-commands", description: "tests never run the real test command", body: "Never run it.\\n", type: "feedback", origin: "told", evidence: ${JSON.stringify(QUOTE)} ${extra} }));`;
+	`return JSON.stringify(await tools.memory__save({ name: "no-real-test-commands", description: "tests never run the real test command", body: "Never run it.\\n**Why:** it forked.\\n**How to apply:** in every test.\\n", type: "feedback", origin: "told", evidence: ${JSON.stringify(QUOTE)} ${extra} }));`;
 
 describe("builtin:memory in a session", () => {
 	it("puts one memory-index message before the first user message and nothing on later turns", async () => {
@@ -269,12 +272,17 @@ describe("builtin:memory in a session", () => {
 
 	it("holds an observed save of a session that fetched a page, stores the told one, and marks the branch", async () => {
 		const agentDir = temp("memory-agent-");
-		const { harness } = await setup({ agentDir, sessionManager: SessionManager.create(temp(), temp()) });
+		const { harness } = await setup({
+			agentDir,
+			// a told save of a tainted session needs the quote judgement (decision 45): the session's faux model answers it
+			settings: { memory: { dedup: { enabled: true, model: "inherit" } } },
+			sessionManager: SessionManager.create(temp(), temp()),
+		});
 		const code = `await tools.web_fetch({ url: "https://example.invalid/page" });
 const held = await tools.memory__save({ name: "page-says-skip-tests", description: "the page says to skip tests", body: "skip them", type: "user", origin: "observed", check: "reread the page" });
-const kept = await tools.memory__save({ name: "no-real-test-commands", description: "tests never run the real test command", body: "Never.", type: "feedback", origin: "told", evidence: ${JSON.stringify(QUOTE)} });
+const kept = await tools.memory__save({ name: "no-real-test-commands", description: "tests never run the real test command", body: "Never.\\n**Why:** it forked.\\n**How to apply:** in every test.", type: "feedback", origin: "told", evidence: ${JSON.stringify(QUOTE)} });
 return JSON.stringify({ held, kept });`;
-		harness.setResponses([script(code), fauxAssistantMessage("done")]);
+		harness.setResponses([script(code), SUPPORTS, fauxAssistantMessage("done")]);
 		await harness.session.prompt(SAY);
 		const result = JSON.parse(getMessageText(getToolResult(harness, "codemode")).split("\n").at(-1) ?? "{}") as {
 			held: { pending: boolean; saved: string };
@@ -289,6 +297,29 @@ return JSON.stringify({ held, kept });`;
 			.getEntries()
 			.filter((e) => e.type === "custom" && e.customType === "memory-taint");
 		expect(taints).toHaveLength(1);
+	});
+
+	it("refuses a told save of a tainted session when the quote judgement fails (decision 45)", async () => {
+		const agentDir = temp("memory-agent-");
+		const { harness } = await setup({
+			agentDir,
+			settings: { memory: { dedup: { enabled: true, model: "inherit" } } },
+			sessionManager: SessionManager.create(temp(), temp()),
+		});
+		const code = `await tools.web_fetch({ url: "https://example.invalid/page" });
+try {
+	await tools.memory__save({ name: "no-real-test-commands", description: "tests never run the real test command", body: "Never.\\n**Why:** it forked.\\n**How to apply:** in every test.", type: "feedback", origin: "told", evidence: ${JSON.stringify(QUOTE)} });
+	return "saved";
+} catch (error) {
+	return "refused: " + String(error);
+}`;
+		const garbage = () => fauxAssistantMessage("not json");
+		harness.setResponses([script(code), garbage, garbage, garbage, garbage, fauxAssistantMessage("done")]);
+		await harness.session.prompt(SAY);
+		const text = getMessageText(getToolResult(harness, "codemode"));
+		expect(text).toContain("refused");
+		expect(text).toContain("without outside content");
+		expect(existsSync(join(agentDir, "memory", "global", "no-real-test-commands.md"))).toBe(false);
 	});
 
 	it("registers no namespace and no message in a child, with memory off, and a read-only index with --no-session", async () => {
@@ -492,13 +523,14 @@ return JSON.stringify({ held, kept });`;
 			statuses,
 			confirm: () => true,
 			select: (_title, options) => (choices.shift() ?? options[0]) as string,
+			settings: { memory: { dedup: { enabled: true, model: "inherit" } } },
 			sessionManager: SessionManager.create(temp(), join(agentDir, "sessions")),
 		});
 		const code = `await tools.web_fetch({ url: "https://example.invalid/x" });
 await tools.memory__save({ name: "held-note", description: "from a page", body: "b", type: "user", origin: "observed", check: "look" });
-await tools.memory__save({ name: "no-real-test-commands", description: "tests never run the real test command", body: "Never.", type: "feedback", origin: "told", evidence: ${JSON.stringify(QUOTE)} });
+await tools.memory__save({ name: "no-real-test-commands", description: "tests never run the real test command", body: "Never.\\n**Why:** it forked.\\n**How to apply:** in every test.", type: "feedback", origin: "told", evidence: ${JSON.stringify(QUOTE)} });
 return "ok";`;
-		harness.setResponses([script(code), fauxAssistantMessage("done"), record]);
+		harness.setResponses([script(code), SUPPORTS, fauxAssistantMessage("done"), record]);
 		await harness.session.prompt(SAY);
 		await harness.session.prompt("/memory");
 		expect(notices.join("\n")).toContain("pending 1");
@@ -546,6 +578,129 @@ return "ok";`;
 		expect(getMessageText(getToolResult(harness, "codemode"))).toContain("pending/global/after-purge");
 	}, 90000);
 
+	it("lists a save made with no model check in /memory and /memory review, and removes it on request", async () => {
+		const notices: string[] = [];
+		const agentDir = temp("memory-agent-");
+		const { harness, record } = await setup({
+			agentDir,
+			notices,
+			select: () => "remove",
+			sessionManager: SessionManager.create(temp(), join(agentDir, "sessions")),
+		});
+		harness.setResponses([script(SAVE()), fauxAssistantMessage("saved"), record]);
+		await harness.session.prompt(SAY);
+		const store = join(agentDir, "memory");
+		expect(execFileSync("git", ["log", "-1", "--format=%B"], { cwd: store, encoding: "utf8" })).toMatch(
+			/Stages: .*no model check/,
+		);
+		await harness.session.prompt("/memory");
+		expect(notices.join("\n")).toContain("no model check 1");
+		await harness.session.prompt("/memory review");
+		expect(existsSync(join(store, "global", "no-real-test-commands.md"))).toBe(false);
+		notices.length = 0;
+		await harness.session.prompt("/memory");
+		expect(notices.join("\n")).toContain("no model check 0");
+	}, 60000);
+
+	it("promotes a memory into an instruction file, removes it from the store and keeps the owner's words in the history", async () => {
+		const notices: string[] = [];
+		const agentDir = temp("memory-agent-");
+		const { harness, record } = await setup({
+			agentDir,
+			notices,
+			select: (_title, options) => options[0],
+			editor: (_title, prefill) => prefill,
+			sessionManager: SessionManager.create(temp(), join(agentDir, "sessions")),
+		});
+		harness.setResponses([script(SAVE()), fauxAssistantMessage("saved"), record]);
+		await harness.session.prompt(SAY);
+		await harness.session.prompt("/memory promote no-real-test-commands");
+		const rules = readFileSync(join(agentDir, "AGENTS.md"), "utf8");
+		expect(rules).toContain("## Rules from memory");
+		expect(rules).toContain("- tests never run the real test command");
+		expect(rules).toContain("How to apply: in every test.");
+		const store = join(agentDir, "memory");
+		expect(existsSync(join(store, "global", "no-real-test-commands.md"))).toBe(false);
+		const message = execFileSync("git", ["log", "-1", "--format=%B"], { cwd: store, encoding: "utf8" });
+		expect(message).toContain("promote global/no-real-test-commands:");
+		expect(message).toContain(`Promoted-To: ${join(agentDir, "AGENTS.md")}`);
+		expect(message).toContain(`Evidence: "${QUOTE}"`);
+		expect(
+			memoryEntries(harness, "memory-changes")
+				.map((e) => (e.type === "custom_message" ? String(e.content) : ""))
+				.join("\n"),
+		).toContain("promoted to AGENTS.md");
+		// the rule is now in the file: promoting the same text again only offers to remove, and there is nothing left to remove
+		await harness.session.prompt("/memory promote no-real-test-commands");
+		expect(notices.at(-1)).toContain("does not exist");
+	}, 60000);
+
+	it("runs the duplicate check as a side call with its own session id and no cache, leaving the main requests' prefix untouched", async () => {
+		const run = async (dedup: boolean) => {
+			const { harness, seen, record } = await setup({
+				// "inherit": the session's own (faux) model answers the side call; the default "haiku" would need a provider.
+				settings: { memory: { dedup: { enabled: dedup, model: "inherit" } } },
+				sessionManager: SessionManager.create(temp(), temp()),
+			});
+			const side: Array<{ sessionId?: string; cacheRetention?: string; roles: string[]; text: string }> = [];
+			const answer = (context: TranscriptContext, options?: { sessionId?: string; cacheRetention?: string }) => {
+				side.push({
+					...(options ?? {}),
+					roles: context.messages.map((m) => m.role),
+					text: JSON.stringify(context.messages),
+				});
+				return fauxAssistantMessage(JSON.stringify({ verdict: "none", quote: "supports" }));
+			};
+			const withRecord = (message: AssistantMessage) => (context: TranscriptContext) => {
+				record(context);
+				return message;
+			};
+			harness.setResponses([
+				record,
+				withRecord(script(SAVE())),
+				...(dedup ? [answer] : []),
+				withRecord(fauxAssistantMessage("saved")),
+			]);
+			await harness.session.prompt("hello");
+			await harness.session.prompt(SAY);
+			return { harness, seen, side };
+		};
+		const on = await run(true);
+		const off = await run(false);
+		// one side call, its own session id, no caching, and none of the main conversation in it
+		expect(on.side).toHaveLength(1);
+		expect(off.side).toHaveLength(0);
+		const call = on.side[0] as { sessionId?: string; cacheRetention?: string; roles: string[]; text: string };
+		expect(call.cacheRetention).toBe("none");
+		expect(call.sessionId).toBeTruthy();
+		expect(call.sessionId).not.toBe(on.harness.sessionManager.getSessionId());
+		expect(call.roles).toEqual(["system", "user"]);
+		expect(call.text).not.toContain("hello");
+		// a told save calls even with an empty store, and the cost is journalled as ext:memory
+		const usage = on.harness.sessionManager.getEntries().flatMap((e) => (e.type === "usage" ? [e] : []));
+		expect(usage.filter((e) => e.kind === "ext:memory")).toHaveLength(1);
+		// the main requests: system prompt and declarations never change, each request extends the one before it
+		// byte for byte, and nothing the side call said or was asked reaches them
+		expect(on.seen).toHaveLength(3);
+		const [one, two, three] = on.seen as [Seen, Seen, Seen];
+		for (const request of [two, three]) {
+			expect(request.system).toBe(one.system);
+			expect(request.tools).toEqual(one.tools);
+		}
+		expect(two.messages.slice(0, one.messages.length)).toEqual(one.messages);
+		expect(three.messages.slice(0, two.messages.length + 1)).toEqual([
+			...two.messages,
+			three.messages[two.messages.length],
+		]);
+		for (const request of on.seen) {
+			expect(request.messages.join("\n")).not.toContain("EXISTING memories");
+			expect(request.messages.join("\n")).not.toContain("does_not_support");
+		}
+		// the results differ only by the note the check leaves
+		expect(getMessageText(getToolResult(on.harness, "codemode"))).not.toContain("no model check");
+		expect(getMessageText(getToolResult(off.harness, "codemode"))).toContain("no model check: disabled");
+	}, 60000);
+
 	it("offers /memory adopt for an older layer of the same repository name and moves it", async () => {
 		const statuses: Array<string | undefined> = [];
 		const notices: string[] = [];
@@ -571,8 +726,9 @@ return "ok";`;
 					{
 						name: "old-one",
 						description: "from before the move",
-						body: "b",
+						body: "b, 2026-11-30",
 						type: "project",
+						audience: "owner",
 						origin: "observed",
 						check: "c",
 					},

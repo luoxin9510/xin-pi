@@ -533,6 +533,48 @@ const MemorySettingsSchema = Type.Object(
 				default: SETTINGS_DEFAULTS.memory.maxBodyBytes,
 			}),
 		),
+		dedup: Type.Optional(
+			Type.Object(
+				{
+					enabled: Type.Optional(
+						Type.Boolean({
+							description:
+								"Check a new memory against the saved ones with a small model (default true). false uses word overlap only, which warns and never refuses.",
+							default: SETTINGS_DEFAULTS.memory.dedup.enabled,
+						}),
+					),
+					model: Type.Optional(
+						Type.String({
+							description:
+								'Model for the duplicate check: an alias, "provider/id" or a pattern (default "haiku").',
+							default: SETTINGS_DEFAULTS.memory.dedup.model,
+						}),
+					),
+					timeoutMs: Type.Optional(
+						nonNegativeSafeInteger({
+							description:
+								"Milliseconds the duplicate check may take before word overlap is used (default 8000).",
+							default: SETTINGS_DEFAULTS.memory.dedup.timeoutMs,
+						}),
+					),
+					overlap: Type.Optional(
+						Type.Number({
+							description:
+								"Word-overlap score (0 to 1) at which the fallback warns about a repeat (default 0.6).",
+							default: SETTINGS_DEFAULTS.memory.dedup.overlap,
+						}),
+					),
+				},
+				{ additionalProperties: true, description: "The duplicate check of a new memory." },
+			),
+		),
+		instructionOverlap: Type.Optional(
+			Type.Number({
+				description:
+					"Share (0 to 1) of a sentence's 4-grams that an instruction file must already hold for the save to be refused (default 0.85).",
+				default: SETTINGS_DEFAULTS.memory.instructionOverlap,
+			}),
+		),
 	},
 	{
 		additionalProperties: true,

@@ -36,6 +36,7 @@ import requestLogExtension, { stripCacheControl, summarisePayload } from "./requ
 import {
 	type Arm,
 	basePrefix,
+	cacheCheckFailed,
 	cacheSummary,
 	cacheTargets,
 	claimsDatabase,
@@ -855,6 +856,30 @@ function selftestPrefix(): void {
 	);
 	const lost = run([req(1, "s", "t", ["a", "b"]), req(2, "s", "t", ["a", "z", "c"])]);
 	expectEqual("prefix: a resume that broke it", [lost.restartKept, lost.breaks[0]?.afterRestart], [false, true]);
+	// A break at a message with no text is told apart by its shape and the message counts.
+	const shaped = prefixCheck(
+		[
+			{
+				...req(1, "s", "t", ["a", "b", "c"]),
+				shapes: ["user:string", "assistant:thinking+tool_use", "user:tool_result"],
+			},
+			{
+				...req(2, "s", "t", ["a", "x", "c", "d"]),
+				shapes: ["user:string", "assistant:tool_use", "user:tool_result", "user:string"],
+			},
+		],
+		"memory",
+	);
+	expectEqual(
+		"prefix: a break reports the shapes and message counts",
+		[shaped.breaks[0]?.wasShape, shaped.breaks[0]?.nowShape, shaped.breaks[0]?.wasCount, shaped.breaks[0]?.nowCount],
+		["assistant:thinking+tool_use", "assistant:tool_use", 3, 4],
+	);
+	expectEqual(
+		"prefix: the run directory is kept for a broken resume or a memory-attributable break, not for a clean run",
+		[cacheCheckFailed(lost), cacheCheckFailed(system), cacheCheckFailed(middle), cacheCheckFailed(undefined)],
+		[true, true, false, false],
+	);
 	const compacted = run([
 		req(1, "s", "t", ["a"]),
 		req(1, "s", "t", ["a", "b"]),
@@ -938,6 +963,15 @@ function selftestPrefix(): void {
 			["request", "compact-start", "request", "compact-end", "compact-start", "request"],
 			[false, null, true, null, null, false],
 		],
+	);
+	const full = readFileSync(`${logFile}.full.jsonl`, "utf8").split("\n").filter(Boolean);
+	check(
+		"request-log extension: the full messages of each request are written beside the log",
+		full.length === 3 && JSON.parse(full[0]!).messages.length > 0 && !full[0]!.includes("cache_control"),
+	);
+	check(
+		"request-log: every record carries the shape of its messages",
+		logged.every((r) => r.kind !== "request" || (r.shapes?.length ?? -1) === r.messages.length),
 	);
 	rmSync(logDir, { recursive: true, force: true });
 	const usage = (input: number, cacheRead: number, cacheWrite: number, afterCompaction = false): RequestUsage => ({

@@ -1,0 +1,4 @@
+# Review of PR #189 (independent Opus, 2026-11-30)
+Blocker: B1 tainted told save fails open when the quote judgement fails (attacker can force it via schema/maxTokens) — decision 45. Should-fix: S1 judge prompt fields not delimited (body can forge OWNER'S WORDS / EXISTING sections; reason echoed raw); S2 maxTokens 150 vs reason 200; S3 instruction-file 4-gram union over the whole file refuses ordinary short sentences; S4 porting copy list. Owner decisions: lint false refusals (decision 46), promote targets (decision 47), no-model-check list cap (decision 48). Nits: unknown `of` marks quote unchecked; suite default hides the tainted path.
+
+Verified: prompt/schema match spec 5.2; index lines only; replaces excluded; overlap fallback; side call separate sessionId and no cache, main prefix byte-identical; frozen text reused on resume; settings user-only; promote flow order.

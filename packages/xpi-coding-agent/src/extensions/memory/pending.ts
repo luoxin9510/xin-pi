@@ -52,6 +52,8 @@ export async function acceptPending(env: GateEnv, item: PendingItem): Promise<Sa
 			origin: "observed",
 			...(m.check !== undefined ? { check: m.check } : {}),
 			layer: item.layer,
+			// The owner accepted it, so it is the owner's own memory.
+			audience: "owner",
 			...(item.replaces !== undefined ? { replaces: item.replaces } : {}),
 		},
 		{ skipTaint: true, origin: "owner", confirmedBy: "owner", op: "accept", deletePending: item.rel },

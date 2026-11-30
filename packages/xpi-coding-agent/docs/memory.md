@@ -9,10 +9,10 @@ Memory is not a progress log, not a place for facts the repository already recor
 not for anything only the current session needs. Saving nothing is the normal outcome of a session. There is no background
 extraction: the session's model writes only when you say to remember, correct how it works, or confirm an approach.
 
-This page describes the first release, which has the store, the gate, protection, the frozen index and `/memory`. It has **no
-duplicate check, no lint rules, no staleness marks and no judgement of whether a quote supports a memory**: the gate checks
-that a quote was typed by you in this session (see [Evidence](#evidence)), not that it says what the memory says. The
-interface line shows the quote so a paraphrase is visible at once.
+Before anything is written the gate checks what the model saves against what is already known: the other memories
+(a repeat or the opposite, and whether your quoted words support it), the instruction files the session loaded
+(`AGENTS.md` and the like), and the memory's own shape. A save that fails says why and what to do. The interface line shows
+the quote, so a paraphrase is visible at once. The staleness marks (anchors, review dates) are not in yet.
 
 ## Layers and files
 
@@ -62,7 +62,8 @@ are kept when a file is rewritten. A file that does not parse is listed by `/mem
 Codemode scripts call `tools.memory__save({...})`, `tools.memory__remove({ name, reason, evidence? })` and
 `tools.memory__list({ layer? })`; `await describeNamespace("memory")` shows the guidance. `save` takes `name`, `description`,
 `body`, `type`, `origin`, `evidence` (told), `check` (observed), `layer` (only when you said where it applies) and
-`replaces` (the memory this one rewrites). Each call that fails throws an error whose text says what to change.
+`replaces` (the memory this one rewrites), `audience` (required for a project memory) and `distinct` (see
+[Duplicates](#duplicates-and-the-quote)). Each call that fails throws an error whose text says what to change.
 
 The gate checks, in order: the layer; the shape (name rule `[a-z0-9-]`, one-line description, body size, evidence or check
 by origin); the index line (at most `memory.maxLineChars`, 200); characters (control, invisible and bidi characters, the
@@ -70,9 +71,61 @@ Unicode tag block and text that imitates the prompt's markup such as `</memory>`
 API tokens, GitLab tokens, JWTs, bearer tokens, passwords in URLs, `password=` assignments, "the password is ..." in words, a 32 to 64 digit hex
 string next to the word key, token or secret, and long random strings that mix digits and letters (an identifier of letters only is fine) are refused, and the
 refusal never repeats the value; there is no switch to turn the scan off); the evidence; the replace rules (a name that exists
-needs `replaces`; a held (pending) save never overwrites an item with the same name that waits for your review; a `told` memory can only be rewritten or removed with a new quote from you); outside content (below); and the
+needs `replaces`; a held (pending) save never overwrites an item with the same name that waits for your review; a `told` memory can only be rewritten or removed with a new quote from you); [lint](#lint); [audience](#audience); the [instruction files](#instruction-files); the [duplicate check](#duplicates-and-the-quote); outside content (below); and the
 cap on the frozen index (`memory.maxIndexTokens`, 4000 estimated tokens: over it the save fails and names the five least
 recently updated memories, nothing is truncated).
+
+### Lint
+
+Rules that need no model, all reported at once. A `feedback` memory needs a `**Why:**` and a `**How to apply:**` line. A
+`project` memory that says how things are now (a state word: now, currently, at the moment, 现在, 目前, 正在, 当前, ...) needs an
+absolute date (`2026-11-30`, `2026年11月`, `2026/11/30`); a timeless fact needs none. `project` and `reference` memories may not
+use relative time ("yesterday", "last week", 昨天, 最近): it will mean nothing later (compounds such as 最近邻 are fine). A
+`project` memory may not look like a task progress log: at least two lines that start with a checkbox, `TODO`, `WIP`,
+`Step 3`, `待办：` or `进度：`. Other types, a single such line and words like "in progress" pass. The word lists are in
+`lint-words.ts`.
+
+### Audience
+
+A project memory carries `audience`: `owner` (your own preference or knowledge, true whoever else works on the repository) or
+`everyone` (a rule any contributor should follow). `everyone` is refused: the model is told to propose the line for the
+project's instruction file (the first of `AGENTS.override.md`, `AGENTS.md`, `CLAUDE.md` that the session loaded from the
+project root, else `AGENTS.md`) and not to save it. A global memory is yours by definition and `audience` is ignored.
+
+### Instruction files
+
+A memory is refused when the instruction files the session loaded already say it: the text is cut into sentences (those with
+fewer than 20 letters and digits are skipped, so short rules such as "Do not run the release." never count), and when at least
+`memory.instructionOverlap` (85 percent) of a sentence's character 4-grams occur within three adjacent lines of a file, for at
+least half of the counted sentences, the save fails and quotes the file's line. This
+works for Chinese, English and mixed text without a tokeniser. With `--no-context-files` the check passes.
+
+### Duplicates and the quote
+
+A save is checked by **one side model call** (`memory.dedup.model`, default `haiku`; the cost is recorded as usage
+`ext:memory`). It sees the new memory, your quoted words for a `told` memory, and the index lines (name, type, description,
+never the bodies) of both layers, without the memory `replaces` names. Each field travels in a block tagged with a random id
+that the memory text cannot know, and a memory whose name, description or body has a line that is one of those block tags (`<new_memory`, `<owner_words`, `<existing_memories`, open or close) is refused. The reason the judge gives is English, at most
+120 characters, and is cleaned before it is shown. It answers two things. First, whether the quote
+supports the memory: a quote that does not (the memory says more than you did) fails the save with the reason. Second, whether
+the memory repeats or contradicts a saved one: the save then fails with the old text, and the model either passes `replaces`
+(you changed your mind, or it is the same memory improved) or `distinct` with one sentence on why both should stay (recorded
+in the commit as `Distinct-From`). A `told` save always makes the call, an `observed` save only when something is saved to
+compare with.
+
+The call is a side call with its own request, session id and no prompt cache (like compaction), so it does not touch the main
+conversation's cache; only the tool result, a few lines, joins the conversation.
+
+When the call cannot run (offline, no credentials, no matching model, a timeout of `memory.dedup.timeoutMs`, a bad answer) or
+`memory.dedup.enabled` is `false`, **word overlap only warns and the save goes through**: a note tells the model which
+existing memory looks similar, the quote is not compared with the memory, and the commit carries `Stages: no model check`.
+`/memory` shows the count and `/memory review` lists those memories (edit, remove or skip) until they change; the list looks
+at the whole history of the memory files. If the judge names a memory that does not exist but supports the quote, only the
+duplicate part falls back and the quote is not marked unchecked.
+
+**In a session that took in outside content** (see below) the quote judgement is the only check that the text did not
+speak in your name, so a `told` save is **refused** when it did not run (any failure of the call, an abort, no `ctx.complete`,
+`memory.dedup.enabled: false`): say it again in a session without outside content.
 
 ### Evidence
 
@@ -137,14 +190,15 @@ not load them and leaves the question for the next interactive session. The froz
 
 | Command | What it does |
 |---|---|
-| `/memory` | Header (store path, entries per layer, frozen and current size, pending, writes of this session; a line when the store changed outside the program) and the list. With `--no-memory` it only says memory is off |
+| `/memory` | Header (store path, entries per layer, frozen and current size, pending, no model check, writes of this session; a line when the store changed outside the program) and the list. With `--no-memory` it only says memory is off |
 | `/memory list [global\|project]` | One line per memory |
 | `/memory show <name>` | The file and its last three commits (`name` or `layer/name`) |
 | `/memory edit <name>` | Edit the file in the editor; the result must pass the shape, character, secret and size checks; one commit, `Origin: owner`; announced to the model |
 | `/memory undo` | Undo this session's last write; with `<commit>` any commit that carries the trailer (asks first). Only the memory files that commit touched go back to their earlier state and the index is rebuilt from the files, so an older commit can be undone after later writes to other memories; it is refused when a later commit changed the same memory |
 | `/memory log [n]` | `git log --oneline` of the store |
 | `/memory purge <layer/name>` | Remove a memory from the store **and from its git history** (one `git filter-branch` index filter, reflog expiry, `gc`; the message reports the number of rewritten commits); needs a UI and a yes |
-| `/memory review` | The pending items: accept (one commit, `Confirmed-By: owner`), edit, reject, skip |
+| `/memory review` | The pending items: accept (one commit, `Confirmed-By: owner`; the checks run again), edit, reject, skip; then the memories saved with no model check: edit, remove, skip (a skip writes nothing, so the memory is listed again next time) |
+| `/memory promote <name>` | Turn a memory that proved itself into a rule: pick the instruction file (only `AGENTS.override.md`, `AGENTS.md` or `CLAUDE.md` in the project root (the git top directory of the working directory) for a project memory, or in the agent directory for a global one, default `AGENTS.md`; a symbolic link is refused), edit the drafted bullet (the description and its **How to apply:** line), and it is appended under `## Rules from memory`; only then the memory is removed (commit `promote ...` with `Promoted-To` and, for a told memory, your quote as `Evidence`). A project file is left uncommitted for you to review; it needs a trusted folder. If the file already says it, only removal is offered. The model cannot promote |
 | `/memory adopt` | Move the older project layer of a moved repository to the current key |
 
 Commands that change the store run only when the session is idle. `purge` cannot rewrite session files: the text of a purged
@@ -155,7 +209,8 @@ git remote still has the old history there.
 
 ## Settings and switches
 
-`memory.enabled` (default on), `memory.maxIndexTokens` (4000), `memory.maxLineChars` (200) and `memory.maxBodyBytes` (4096)
+`memory.enabled` (default on), `memory.maxIndexTokens` (4000), `memory.maxLineChars` (200), `memory.maxBodyBytes` (4096),
+`memory.dedup.enabled|model|timeoutMs|overlap` and `memory.instructionOverlap` (see [Settings](settings.md#memory))
 are read from your **user** settings only; a `memory` block in project or command-line settings is ignored and `/memory` says so
 once ([Settings](settings.md#memory)). `-builtin:memory` in your **user** `extensions` list, `memory.enabled: false` and `--no-memory` (one run) turn the
 extension off: no tools and no index; `/memory` stays registered and says memory is off. `-builtin:memory` in a repository's
@@ -178,6 +233,7 @@ paste. Reply in the session itself when you want the model to save what you say.
 ## Files
 
 Source: `src/extensions/memory/` (`paths.ts`, `format.ts`, `neutralise.ts`, `secrets.ts`, `evidence.ts`, `said.ts`, `git.ts`,
-`store.ts`, `gate.ts`, `startcheck.ts`, `taint.ts`, `pending.ts`, `inject.ts`, `commands.ts`, `settings.ts`, `runtime.ts`,
-`index.ts`). Tests, run singly from `packages/xpi-coding-agent`: `test/memory-units.test.ts`, `test/memory-store.test.ts`,
-`test/suite/memory.test.ts`. The measuring tool is the [memory eval](subagent.md#measuring-memory-the-memory-eval).
+`store.ts`, `gate.ts`, `lint.ts`, `lint-words.ts`, `audience.ts`, `instruction-files.ts`, `dedup.ts`, `overlap.ts`,
+`nomodel.ts`, `promote.ts`, `errors.ts`, `startcheck.ts`, `taint.ts`, `pending.ts`, `inject.ts`, `commands.ts`, `settings.ts`,
+`runtime.ts`, `index.ts`). Tests, run singly from `packages/xpi-coding-agent`: `test/memory-units.test.ts`,
+`test/memory-store.test.ts`, `test/memory-checks.test.ts`, `test/suite/memory.test.ts`. The measuring tool is the [memory eval](subagent.md#measuring-memory-the-memory-eval).

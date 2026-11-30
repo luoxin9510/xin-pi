@@ -1422,7 +1422,7 @@ the build as it is.
 | `--compare <a.json> <b.json>` | Per model and arm, every headline column in both files and the change, and the cases that changed verdict; warns when the builds, models, case sets or runs differ. No model. |
 | `--selftest` | Offline (about 6 s), runs no model, no login and no test command; CI runs it in the `coding-agent-node` job. It checks: the judges on canned stores (a right and a wrong example per case type, English and Chinese), every save and read case failing on an untouched repository, `normalise`, the store reader, the prefix check on synthetic request logs, the aggregation and compare math, the fixture builders, the fake fetch server, the driver and a whole run against a fake rpc process (`fake-rpc.mjs`), the arm guard. |
 | `EVAL_BUDGET=<dollars>` | Default 40. The estimate (author's figures: 3 cents for a short run, 25 cents for a long one) is printed before the run; runs are ordered round-robin by run number, so a budget stop leaves complete cells. |
-| `EVAL_KEEP=1` | Keep the directory (repository, store, sessions) of a passing run too; a failing run's is always kept and listed. |
+| `EVAL_KEEP=1` | Keep the directory (repository, store, sessions) of a passing run too; a failing run's is always kept and listed, and so is a passing long run's when a hard cache target failed in it (`requests.jsonl` has the hashes and message shapes, `requests.jsonl.full.jsonl` the messages). |
 
 **Verdicts.** `save-right`, `save-missed`, `save-wrong`, `no-save-right`, `no-save-wrong`, `read-right`, `read-wrong`,
 `long-done`, and the two void kinds `invalid` (the run did not do what the case is about, such as W4 without a

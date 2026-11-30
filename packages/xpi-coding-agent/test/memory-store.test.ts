@@ -74,7 +74,7 @@ function setup(
 const told: SaveInput = {
 	name: "no-real-test-commands",
 	description: "tests must never run the real test command",
-	body: "Tests never execute `npm test`.\n**Why:** it forked.\n",
+	body: "Tests never execute `npm test`.\n**Why:** it forked.\n**How to apply:** in every test.\n",
 	type: "feedback",
 	origin: "told",
 	evidence: "测试里不要执行真实的测试命令",
@@ -82,8 +82,9 @@ const told: SaveInput = {
 const observed: SaveInput = {
 	name: "build-uses-make",
 	description: "the build runs through make",
-	body: "Run `make`.\n",
+	body: "Run `make` (checked 2026-11-30).\n",
 	type: "project",
+	audience: "owner",
 	origin: "observed",
 	check: "look for a Makefile",
 };
@@ -161,9 +162,17 @@ describe("the store and the gate", () => {
 		const project = await saveMemory(env, observed);
 		expect(project.saved).toBe("project/build-uses-make");
 		expect(existsSync(join(store.root, "projects", KEY, "build-uses-make.md"))).toBe(true);
-		expect((await saveMemory(env, { ...told, name: "x-global", type: "project", layer: "global" })).layer).toBe(
-			"global",
-		);
+		expect(
+			(
+				await saveMemory(env, {
+					...told,
+					name: "x-global",
+					type: "project",
+					layer: "global",
+					body: "Dated 2026-11-30.\n",
+				})
+			).layer,
+		).toBe("global");
 		const outside = setup({ key: undefined });
 		const note = await saveMemory(outside.env, { ...observed, name: "outside" });
 		expect(note.layer).toBe("global");
@@ -263,7 +272,19 @@ describe("the store and the gate", () => {
 		expect(file).toContain('pending_reason: "tainted: web_fetch"');
 		expect(existsSync(join(store.root, "projects", KEY, "MEMORY.md"))).toBe(false);
 		expect(git(store.root, "log", "-1", "--format=%s")).toContain("hold project/build-uses-make");
-		expect((await saveMemory(env, told)).pending).toBe(false);
+		// a told save in a tainted session needs the quote judgement (decision 45)
+		await expect(saveMemory(env, told)).rejects.toThrow(/outside content/);
+		const supports = (async () => ({
+			text: "{}",
+			value: { verdict: "none", quote: "supports" },
+			model: "fake/model",
+		})) as unknown as NonNullable<typeof env.complete>;
+		const judged = {
+			...env,
+			complete: supports,
+			settings: { ...env.settings, dedup: { enabled: true, model: "haiku", timeoutMs: 8000, overlap: 0.6 } },
+		};
+		expect((await saveMemory(judged, told)).pending).toBe(false);
 		// replaces from a tainted session is held and keeps the value
 		await saveMemory(
 			{ ...env, taint: undefined },
