@@ -257,6 +257,7 @@ async function prepareInitialMessage(
 ): Promise<{
 	initialMessage?: string;
 	initialImages?: ImageContent[];
+	initialPastedSpans?: Array<[number, number]>;
 }> {
 	if (parsed.fileArgs.length === 0) {
 		return buildInitialMessage({ parsed, stdinContent });
@@ -999,7 +1000,7 @@ export async function main(cliArgs: string[], options?: MainOptions) {
 	}
 	time("readPipedStdin");
 
-	const { initialMessage, initialImages } = await prepareInitialMessage(parsed, stdinContent);
+	const { initialMessage, initialImages, initialPastedSpans } = await prepareInitialMessage(parsed, stdinContent);
 	time("prepareInitialMessage");
 	initTheme(settingsManager.getTheme(), appMode === "interactive");
 	time("initTheme");
@@ -1061,6 +1062,7 @@ export async function main(cliArgs: string[], options?: MainOptions) {
 			autoTrustOnReloadCwd,
 			initialMessage,
 			initialImages,
+			initialPastedSpans,
 			initialMessages: parsed.messages,
 			verbose: parsed.verbose,
 			tuiMode: parsed.tuiMode,
@@ -1096,6 +1098,7 @@ export async function main(cliArgs: string[], options?: MainOptions) {
 			messages: parsed.messages,
 			initialMessage,
 			initialImages,
+			initialPastedSpans,
 		});
 		stopThemeWatcher();
 		restoreStdout();

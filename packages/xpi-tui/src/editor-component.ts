@@ -55,6 +55,12 @@ export interface EditorComponent extends Component {
 	 */
 	getExpandedText?(): string;
 
+	/**
+	 * Like `getExpandedText()`, with the `[start, end)` ranges of the expanded text that the user pasted. Used where a
+	 * message is sent without going through `onSubmit` (Alt+Enter follow-up). When it is missing, the text counts as typed.
+	 */
+	getExpandedSubmission?(): { text: string; pastedSpans: Array<[number, number]> };
+
 	// =========================================================================
 	// Autocomplete support (optional)
 	// =========================================================================

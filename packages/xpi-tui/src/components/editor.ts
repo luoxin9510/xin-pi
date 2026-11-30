@@ -1161,6 +1161,16 @@ export class Editor implements Component, Focusable {
 		return this.expandPasteMarkers(this.state.lines.join("\n"));
 	}
 
+	/**
+	 * The text with paste markers expanded, and the `[start, end)` ranges of it that were pasted (every paste, short or
+	 * long). The text is not trimmed; `trimWithSpans` trims both together.
+	 */
+	getExpandedSubmission(): { text: string; pastedSpans: Array<[number, number]> } {
+		this.syncPasteRanges();
+		const { text, spans } = this.expandWithSpans();
+		return { text, pastedSpans: spans };
+	}
+
 	getLines(): string[] {
 		return [...this.state.lines];
 	}

@@ -112,6 +112,24 @@ describe("runPrintMode", () => {
 		expect(session.extensionRunner.emit).toHaveBeenCalledWith({ type: "session_shutdown", reason: "quit" });
 	});
 
+	it("passes the spans of stdin and @file content with the first prompt, and none for later ones", async () => {
+		const runtimeHost = createRuntimeHost(createAssistantMessage({ text: "done" }));
+		const { session } = runtimeHost;
+
+		await runPrintMode(runtimeHost as unknown as Parameters<typeof runPrintMode>[0], {
+			mode: "text",
+			initialMessage: "stdin\nSay done",
+			initialPastedSpans: [[0, 6]],
+			messages: ["second"],
+		});
+
+		expect(session.prompt).toHaveBeenNthCalledWith(1, "stdin\nSay done", {
+			images: undefined,
+			pastedSpans: [[0, 6]],
+		});
+		expect(session.prompt).toHaveBeenNthCalledWith(2, "second");
+	});
+
 	it("emits session_shutdown in json mode", async () => {
 		const runtimeHost = createRuntimeHost(createAssistantMessage({ text: "done" }));
 		const { session } = runtimeHost;

@@ -53,6 +53,7 @@ import {
 	TuiMainScreen,
 	type TuiMouseEvent,
 	type TuiMouseEventResult,
+	trimWithSpans,
 	visibleWidth,
 } from "xpi-tui";
 import {
@@ -278,10 +279,20 @@ class BuiltInHeader extends ExpandableText {
 
 type ExtensionDialogComponent = Component & { dispose?(): void };
 
+/** `[start, end)` ranges of a submitted text that the user pasted (see `InputEvent.pasted`). */
+type PastedSpans = Array<[number, number]>;
+
 type CompactionQueuedMessage = {
 	text: string;
 	mode: "steer" | "followUp";
+	pastedSpans?: PastedSpans;
 };
+
+/** A message the user submitted: its text and the ranges of it that were pasted. */
+type UserSubmission = { text: string; pastedSpans?: PastedSpans };
+
+const spanOptions = (pastedSpans: PastedSpans | undefined): { pastedSpans?: PastedSpans } =>
+	pastedSpans && pastedSpans.length > 0 ? { pastedSpans } : {};
 
 type CompactionCostNotice = {
 	type: "compaction_cost";
@@ -431,6 +442,8 @@ export interface InteractiveModeOptions {
 	initialMessage?: string;
 	/** Images to attach to the initial message */
 	initialImages?: ImageContent[];
+	/** Ranges of `initialMessage` that came from stdin or `@file` arguments; sent as `InputEvent.pasted`. */
+	initialPastedSpans?: Array<[number, number]>;
 	/** Additional messages to send after the initial message */
 	initialMessages?: string[];
 	/** Force verbose startup (overrides quietStartup setting) */
@@ -536,8 +549,8 @@ export class InteractiveMode {
 	private keybindings: KeybindingsManager;
 	private version: string;
 	private isInitialized = false;
-	private onInputCallback?: (text: string) => void;
-	private pendingUserInputs: string[] = [];
+	private onInputCallback?: (submission: UserSubmission) => void;
+	private pendingUserInputs: UserSubmission[] = [];
 	private activeStatusIndicator: StatusIndicator | undefined = undefined;
 	private activeWorkingIndicatorEmbedded = false;
 	private readonly idleStatus = new IdleStatus();
@@ -1289,6 +1302,7 @@ export class InteractiveMode {
 			modelFallbackMessage,
 			initialMessage,
 			initialImages,
+			initialPastedSpans,
 			initialMessages,
 		} = this.options;
 
@@ -1315,7 +1329,7 @@ export class InteractiveMode {
 		// Process initial messages
 		if (initialMessage) {
 			try {
-				await this.session.prompt(initialMessage, { images: initialImages });
+				await this.session.prompt(initialMessage, { images: initialImages, pastedSpans: initialPastedSpans });
 			} catch (error: unknown) {
 				const errorMessage = error instanceof Error ? error.message : "Unknown error occurred";
 				this.showError(errorMessage);
@@ -1335,9 +1349,9 @@ export class InteractiveMode {
 
 		// Main interactive loop
 		while (true) {
-			const userInput = await this.getUserInput();
+			const submission = await this.getUserSubmission();
 			try {
-				await this.session.prompt(userInput);
+				await this.session.prompt(submission.text, spanOptions(submission.pastedSpans));
 			} catch (error: unknown) {
 				const errorMessage = error instanceof Error ? error.message : "Unknown error occurred";
 				this.showError(errorMessage);
@@ -3367,8 +3381,9 @@ export class InteractiveMode {
 	}
 
 	private setupEditorSubmitHandler(): void {
-		this.defaultEditor.onSubmit = async (text: string) => {
-			text = text.trim();
+		this.defaultEditor.onSubmit = async (rawText: string, submitOptions?: { pastedSpans?: PastedSpans }) => {
+			// Spans are given for the string as the editor passed it; they follow the trim.
+			const { text, pastedSpans } = trimWithSpans(rawText, submitOptions?.pastedSpans);
 			if (!text) return;
 
 			// Handle commands
@@ -3540,7 +3555,7 @@ export class InteractiveMode {
 					this.editor.setText("");
 					await this.session.prompt(text);
 				} else {
-					this.queueCompactionMessage(text, "steer");
+					this.queueCompactionMessage(text, "steer", pastedSpans);
 				}
 				return;
 			}
@@ -3550,7 +3565,7 @@ export class InteractiveMode {
 			if (this.session.isStreaming) {
 				this.editor.addToHistory?.(text);
 				this.editor.setText("");
-				await this.session.prompt(text, { streamingBehavior: "steer" });
+				await this.session.prompt(text, { streamingBehavior: "steer", ...spanOptions(pastedSpans) });
 				this.updatePendingMessagesDisplay();
 				this.ui.requestRender();
 				return;
@@ -3560,10 +3575,11 @@ export class InteractiveMode {
 			// First, move any pending bash components to chat
 			this.flushPendingBashComponents();
 
+			const submission: UserSubmission = { text, ...spanOptions(pastedSpans) };
 			if (this.onInputCallback) {
-				this.onInputCallback(text);
+				this.onInputCallback(submission);
 			} else {
-				this.pendingUserInputs.push(text);
+				this.pendingUserInputs.push(submission);
 			}
 			this.editor.addToHistory?.(text);
 		};
@@ -4471,15 +4487,20 @@ export class InteractiveMode {
 	}
 
 	async getUserInput(): Promise<string> {
+		return (await this.getUserSubmission()).text;
+	}
+
+	/** The next submitted message with the ranges of it that were pasted. */
+	private async getUserSubmission(): Promise<UserSubmission> {
 		const queuedInput = this.pendingUserInputs.shift();
 		if (queuedInput !== undefined) {
 			return queuedInput;
 		}
 
 		return new Promise((resolve) => {
-			this.onInputCallback = (text: string) => {
+			this.onInputCallback = (submission: UserSubmission) => {
 				this.onInputCallback = undefined;
-				resolve(text);
+				resolve(submission);
 			};
 		});
 	}
@@ -4712,7 +4733,11 @@ export class InteractiveMode {
 	}
 
 	private async handleFollowUp(): Promise<void> {
-		const text = (this.editor.getExpandedText?.() ?? this.editor.getText()).trim();
+		// The expanded text and the ranges of it that were pasted, trimmed together.
+		const submission = this.editor.getExpandedSubmission?.();
+		const { text, pastedSpans } = submission
+			? trimWithSpans(submission.text, submission.pastedSpans)
+			: { text: (this.editor.getExpandedText?.() ?? this.editor.getText()).trim(), pastedSpans: [] };
 		if (!text) return;
 
 		// Queue input during compaction (extension commands execute immediately)
@@ -4722,7 +4747,7 @@ export class InteractiveMode {
 				this.editor.setText("");
 				await this.session.prompt(text);
 			} else {
-				this.queueCompactionMessage(text, "followUp");
+				this.queueCompactionMessage(text, "followUp", pastedSpans);
 			}
 			return;
 		}
@@ -4732,14 +4757,15 @@ export class InteractiveMode {
 		if (this.session.isStreaming) {
 			this.editor.addToHistory?.(text);
 			this.editor.setText("");
-			await this.session.prompt(text, { streamingBehavior: "followUp" });
+			await this.session.prompt(text, { streamingBehavior: "followUp", ...spanOptions(pastedSpans) });
 			this.updatePendingMessagesDisplay();
 			this.ui.requestRender();
 		}
 		// If not streaming, Alt+Enter acts like regular Enter (trigger onSubmit)
 		else if (this.editor.onSubmit) {
 			this.editor.setText("");
-			this.editor.onSubmit(text);
+			if (pastedSpans.length > 0) this.editor.onSubmit(text, { pastedSpans });
+			else this.editor.onSubmit(text);
 		}
 	}
 
@@ -5003,8 +5029,8 @@ export class InteractiveMode {
 		return allQueued.length;
 	}
 
-	private queueCompactionMessage(text: string, mode: "steer" | "followUp"): void {
-		this.compactionQueuedMessages.push({ text, mode });
+	private queueCompactionMessage(text: string, mode: "steer" | "followUp", pastedSpans?: PastedSpans): void {
+		this.compactionQueuedMessages.push({ text, mode, ...spanOptions(pastedSpans) });
 		this.editor.addToHistory?.(text);
 		this.editor.setText("");
 		this.updatePendingMessagesDisplay();
@@ -5050,9 +5076,9 @@ export class InteractiveMode {
 					if (this.isExtensionCommand(message.text)) {
 						await this.session.prompt(message.text);
 					} else if (message.mode === "followUp") {
-						await this.session.followUp(message.text);
+						await this.session.followUp(message.text, undefined, spanOptions(message.pastedSpans));
 					} else {
-						await this.session.steer(message.text);
+						await this.session.steer(message.text, undefined, spanOptions(message.pastedSpans));
 					}
 				}
 				this.updatePendingMessagesDisplay();
@@ -5080,7 +5106,7 @@ export class InteractiveMode {
 
 			// Start a prompt when idle, or queue it into a run still finishing compaction.
 			const promptPromise = this.session
-				.prompt(firstPrompt.text, { streamingBehavior: firstPrompt.mode })
+				.prompt(firstPrompt.text, { streamingBehavior: firstPrompt.mode, ...spanOptions(firstPrompt.pastedSpans) })
 				.catch((error) => {
 					restoreQueue(error);
 				});
@@ -5090,9 +5116,9 @@ export class InteractiveMode {
 				if (this.isExtensionCommand(message.text)) {
 					await this.session.prompt(message.text);
 				} else if (message.mode === "followUp") {
-					await this.session.followUp(message.text);
+					await this.session.followUp(message.text, undefined, spanOptions(message.pastedSpans));
 				} else {
-					await this.session.steer(message.text);
+					await this.session.steer(message.text, undefined, spanOptions(message.pastedSpans));
 				}
 			}
 			this.updatePendingMessagesDisplay();
