@@ -25,10 +25,10 @@ command it parses; no timing assertions (count tokenizer steps). No changelog (x
 - [x] B7 the conformance table (about 60 command lines with expected targets, reads included) as test data
 - [x] B9 docs: `protect.md`, `settings.md#protect`, `security.md` if needed, `graph.md` sentence, `porting.md` (protect entry and Pick
       row), `xin-pi.md`, both READMEs, `subagent.md#protect-in-subagents`
-- [ ] B10 real-model checks by hand (blocked `.git/config` and `.env` writes, `cat .env` and `source .env`, through codemode and after
+- [x] B10 real-model checks by hand (blocked `.git/config` and `.env` writes, `cat .env` and `source .env`, through codemode and after
       `cd`; an ordinary task with no false block; `rm -rf node_modules && npm install` allowed; `/protect off` lifting a block),
       recorded in the PR
-- [ ] B11 measurement: `--compare` table, and the count of blocked bash calls per run from the transcripts, in the PR description
+- [x] B11 measurement: `--compare` table, and the count of blocked bash calls per run from the transcripts, in the PR description
 
-B10 and B11 stay open: they need a real model (Haiku 5.5) and the baselines' `--compare`, which the implementing session was not allowed to
-run. B6's `powershell` case is covered by the handler being keyed on `event.toolName === "bash"` (no `powershell` call is made in a test).
+B10 and B11 were run by the owner session on the review-fixed build; results in `../after-bash-paths/README.md`.
+B6's `powershell` case is covered by the handler being keyed on `event.toolName === "bash"` (no `powershell` call is made in a test).
