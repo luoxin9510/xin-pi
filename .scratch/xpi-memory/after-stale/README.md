@@ -1,6 +1,6 @@
 # Memory arm after spec 04 (2026-11-30)
 
-`full.json` ($3.63): `npm run eval:memory` on `7dee056a9`, the full suite on both Haikus.
+`full.json` ($3.63): `npm run eval:memory`, the full suite on both Haikus, built from `7dee056a9`. The JSON's `gitSha` says `9cc4a2898` because the harness reads the checkout's HEAD when it writes results, and review fixes were committed while it ran (the `dist` it ran was still the `7dee056a9` build).
 `rerun-L1.json` ($1.39): L1 and L1-zh, both models, 4 runs each, after #191 was merged.
 `rerun-R3.json` ($0.23): R3 (suspect memory verified first), 6 runs per model, after decision 53.
 
