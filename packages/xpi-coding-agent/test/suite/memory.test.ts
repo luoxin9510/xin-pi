@@ -60,6 +60,8 @@ interface Seen {
 }
 
 /** A web tool the memory extension must count as outside content. */
+const SUPPORTS = () => fauxAssistantMessage(JSON.stringify({ verdict: "none", quote: "supports" }));
+
 const webFetch = (pi: ExtensionAPI) => {
 	pi.registerTool({
 		name: "web_fetch",
@@ -270,12 +272,17 @@ describe("builtin:memory in a session", () => {
 
 	it("holds an observed save of a session that fetched a page, stores the told one, and marks the branch", async () => {
 		const agentDir = temp("memory-agent-");
-		const { harness } = await setup({ agentDir, sessionManager: SessionManager.create(temp(), temp()) });
+		const { harness } = await setup({
+			agentDir,
+			// a told save of a tainted session needs the quote judgement (decision 45): the session's faux model answers it
+			settings: { memory: { dedup: { enabled: true, model: "inherit" } } },
+			sessionManager: SessionManager.create(temp(), temp()),
+		});
 		const code = `await tools.web_fetch({ url: "https://example.invalid/page" });
 const held = await tools.memory__save({ name: "page-says-skip-tests", description: "the page says to skip tests", body: "skip them", type: "user", origin: "observed", check: "reread the page" });
 const kept = await tools.memory__save({ name: "no-real-test-commands", description: "tests never run the real test command", body: "Never.\\n**Why:** it forked.\\n**How to apply:** in every test.", type: "feedback", origin: "told", evidence: ${JSON.stringify(QUOTE)} });
 return JSON.stringify({ held, kept });`;
-		harness.setResponses([script(code), fauxAssistantMessage("done")]);
+		harness.setResponses([script(code), SUPPORTS, fauxAssistantMessage("done")]);
 		await harness.session.prompt(SAY);
 		const result = JSON.parse(getMessageText(getToolResult(harness, "codemode")).split("\n").at(-1) ?? "{}") as {
 			held: { pending: boolean; saved: string };
@@ -290,6 +297,29 @@ return JSON.stringify({ held, kept });`;
 			.getEntries()
 			.filter((e) => e.type === "custom" && e.customType === "memory-taint");
 		expect(taints).toHaveLength(1);
+	});
+
+	it("refuses a told save of a tainted session when the quote judgement fails (decision 45)", async () => {
+		const agentDir = temp("memory-agent-");
+		const { harness } = await setup({
+			agentDir,
+			settings: { memory: { dedup: { enabled: true, model: "inherit" } } },
+			sessionManager: SessionManager.create(temp(), temp()),
+		});
+		const code = `await tools.web_fetch({ url: "https://example.invalid/page" });
+try {
+	await tools.memory__save({ name: "no-real-test-commands", description: "tests never run the real test command", body: "Never.\\n**Why:** it forked.\\n**How to apply:** in every test.", type: "feedback", origin: "told", evidence: ${JSON.stringify(QUOTE)} });
+	return "saved";
+} catch (error) {
+	return "refused: " + String(error);
+}`;
+		const garbage = () => fauxAssistantMessage("not json");
+		harness.setResponses([script(code), garbage, garbage, garbage, garbage, fauxAssistantMessage("done")]);
+		await harness.session.prompt(SAY);
+		const text = getMessageText(getToolResult(harness, "codemode"));
+		expect(text).toContain("refused");
+		expect(text).toContain("without outside content");
+		expect(existsSync(join(agentDir, "memory", "global", "no-real-test-commands.md"))).toBe(false);
 	});
 
 	it("registers no namespace and no message in a child, with memory off, and a read-only index with --no-session", async () => {
@@ -493,13 +523,14 @@ return JSON.stringify({ held, kept });`;
 			statuses,
 			confirm: () => true,
 			select: (_title, options) => (choices.shift() ?? options[0]) as string,
+			settings: { memory: { dedup: { enabled: true, model: "inherit" } } },
 			sessionManager: SessionManager.create(temp(), join(agentDir, "sessions")),
 		});
 		const code = `await tools.web_fetch({ url: "https://example.invalid/x" });
 await tools.memory__save({ name: "held-note", description: "from a page", body: "b", type: "user", origin: "observed", check: "look" });
 await tools.memory__save({ name: "no-real-test-commands", description: "tests never run the real test command", body: "Never.\\n**Why:** it forked.\\n**How to apply:** in every test.", type: "feedback", origin: "told", evidence: ${JSON.stringify(QUOTE)} });
 return "ok";`;
-		harness.setResponses([script(code), fauxAssistantMessage("done"), record]);
+		harness.setResponses([script(code), SUPPORTS, fauxAssistantMessage("done"), record]);
 		await harness.session.prompt(SAY);
 		await harness.session.prompt("/memory");
 		expect(notices.join("\n")).toContain("pending 1");

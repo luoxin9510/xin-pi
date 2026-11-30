@@ -272,7 +272,19 @@ describe("the store and the gate", () => {
 		expect(file).toContain('pending_reason: "tainted: web_fetch"');
 		expect(existsSync(join(store.root, "projects", KEY, "MEMORY.md"))).toBe(false);
 		expect(git(store.root, "log", "-1", "--format=%s")).toContain("hold project/build-uses-make");
-		expect((await saveMemory(env, told)).pending).toBe(false);
+		// a told save in a tainted session needs the quote judgement (decision 45)
+		await expect(saveMemory(env, told)).rejects.toThrow(/outside content/);
+		const supports = (async () => ({
+			text: "{}",
+			value: { verdict: "none", quote: "supports" },
+			model: "fake/model",
+		})) as unknown as NonNullable<typeof env.complete>;
+		const judged = {
+			...env,
+			complete: supports,
+			settings: { ...env.settings, dedup: { enabled: true, model: "haiku", timeoutMs: 8000, overlap: 0.6 } },
+		};
+		expect((await saveMemory(judged, told)).pending).toBe(false);
 		// replaces from a tainted session is held and keeps the value
 		await saveMemory(
 			{ ...env, taint: undefined },
