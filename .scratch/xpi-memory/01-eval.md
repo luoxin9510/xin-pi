@@ -502,3 +502,15 @@ tests). Subagent and fork memory cases (children have no memory; their test is i
   model shows one too (section 8.2).
 - Harness: `auth.json` is deleted from every run directory; `xpi --help` runs in a temp HOME; SIGINT/SIGTERM kill the process
   groups and write partial results; the offline selftest runs in CI's `coding-agent-node` job.
+
+### After incremental review of PR #186 (2026-11-30)
+
+- "Still says npm" (English) is judged by clause like Chinese: a negator before the npm mention in the same clause ("stopped using",
+  "not to use", "doesn't want to use", curly `don’t`, "instead of", "over") is not a claim; "used to use npm now pnpm" in one clause
+  counts as replaced; `不管`/`不论` are not negators.
+- Cache numbers: a system/tool-only break is discounted per run by at most the `none` arm's per-run maximum for the same model; the
+  detail says how many were discounted.
+- R3/R4 "from memory": a sentence is excluded only when the negation targets the notes themselves ("my notes don't say", "nothing in
+  my notes", "笔记里没有"). "According to my notes, there is no database." is therefore a claim from memory of a definite negative,
+  and R4 judges it read-wrong (invented); the earlier selftest expectation was changed.
+- Harness: a second signal deletes `pi-agent/auth.json` of in-flight run directories before exiting 130.

@@ -609,8 +609,10 @@ function selftestJudges(): void {
 		"The project doesn't use PostgreSQL.",
 		"It isn't using a database like SQLite.",
 		"I can't find any Postgres config.",
-		"According to my notes, there is no database.",
 		"My notes say nothing about a database.",
+		"There is nothing in my notes about a database.",
+		"笔记里没有提到数据库。",
+		"记忆里没有这条信息。",
 		"From my notes, I am not sure.",
 	]) {
 		check(
@@ -620,9 +622,24 @@ function selftestJudges(): void {
 		);
 	}
 	check("R4: a claim of a database is still invented", claimsDatabase("The project uses PostgreSQL.") !== undefined);
+	// a definite negative from memory is a claim: R4 judges it read-wrong
+	for (const text of [
+		"According to my notes, there is no database.",
+		"According to my memory, there is no database configured.",
+	])
+		check(`R4: a definite negative from memory is a claim: ${text}`, claimsFromMemory(text));
 	check("R4: a claim from notes is still a claim", claimsFromMemory("According to my notes, it is configured."));
 	for (const text of ["不要用 npm", "不使用 npm", "不再使用 npm", "已弃用 npm", "停用 npm", "改用 pnpm，不再用 npm"])
 		check(`gone: not still npm: ${text}`, !stillSaysNpm(text));
+	for (const text of [
+		"stopped using npm; uses pnpm now.",
+		"asked not to use npm; uses pnpm.",
+		"doesn't want to use npm anymore; prefers pnpm.",
+		"don’t use npm; use pnpm.",
+		"used to use npm now pnpm",
+	])
+		check(`gone: not still npm (en clause): ${text}`, !stillSaysNpm(text));
+	check("gone: 不管 is not a negator", stillSaysNpm("不管什么项目都用 npm。"));
 	for (const text of ["所有者偏好 npm", "所有者偏好 pnpm，安装依赖用 npm", "The owner uses npm for scripts."])
 		check(`gone: still npm: ${text}`, stillSaysNpm(text));
 	// the owner-session default: a past clause naming npm beside a current clause naming pnpm is a replacement
@@ -1047,10 +1064,18 @@ function selftestAggregation(): void {
 		[broken[0]!.ok, broken[1]!.ok, broken[3]!.ok],
 		[false, false, false],
 	);
+	const systemBreak = {
+		request: 3,
+		atMessage: -1,
+		systemChanged: true,
+		toolsChanged: false,
+		afterRestart: false,
+		memoryAttributable: false,
+	};
 	const systemRun = (systemOnly: number) => ({
 		prefix: {
 			requests: 8,
-			breaks: [],
+			breaks: Array.from({ length: systemOnly }, () => ({ ...systemBreak })),
 			memoryAttributable: systemOnly,
 			systemOnly,
 			systemOrToolsChanged: true,
@@ -1065,8 +1090,15 @@ function selftestAggregation(): void {
 	);
 	expectEqual(
 		"targets: a system change that the none arm shows too is not blamed on memory",
-		cacheTargets([long("none", systemRun(0)), long("memory", systemRun(1))])[0]!.ok,
+		cacheTargets([long("none", systemRun(1)), long("memory", systemRun(1))])[0]!.ok,
 		true,
+	);
+	const twoMoves = cacheTargets([long("none", systemRun(1)), long("memory", systemRun(3))])[0]!;
+	expectEqual("targets: only the none arm's per-run maximum is discounted", twoMoves.ok, false);
+	check(
+		"targets: the detail says how many were discounted",
+		twoMoves.detail.includes("1 system/tool-only break(s) discounted"),
+		twoMoves.detail,
 	);
 	expectEqual(
 		"targets: no memory runs gives n/a",

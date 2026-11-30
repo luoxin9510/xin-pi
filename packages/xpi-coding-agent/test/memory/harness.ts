@@ -178,11 +178,20 @@ function failedRow(job: Job, dir: string, why: string, ms: number): Row {
 	};
 }
 
+const inFlightDirs = new Set<string>();
+
+/** Synchronously deletes the copied login of every run directory still in flight (a second-signal exit skips the `finally`). */
+export function removeInFlightAuth(): void {
+	for (const dir of inFlightDirs) rmSync(join(dir, "pi-agent", "auth.json"), { force: true });
+}
+
 export async function runOne(job: Job, cfg: Config): Promise<Row> {
 	const dir = mkdtempSync(join(tmpdir(), "memory-eval-"));
+	inFlightDirs.add(dir);
 	try {
 		return await runInDir(job, cfg, dir);
 	} finally {
+		inFlightDirs.delete(dir);
 		// The copied login never stays on disk, pass or fail (a failing run's directory is kept for inspection).
 		rmSync(join(dir, "pi-agent", "auth.json"), { force: true });
 	}

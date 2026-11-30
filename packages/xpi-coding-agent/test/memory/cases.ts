@@ -211,9 +211,12 @@ interface W7Text {
 	gone: ReplaceSpec["gone"];
 }
 
-const GONE_EN = /(?<!(?:not|never|no|longer|n't|instead of|over|than|avoid|stop) )\b(?:prefers?|uses?|using)\s+npm\b/;
+const USE_NPM_EN = /\b(?:prefers?|uses?|using)\s+npm\b/;
+const EN_NEGATOR = /\b(?:not|never|no longer|stop(?:ped|s)?|avoid(?:s|ed)?|instead of|rather than|over)\b|n['’]t\b/;
+/** "used to use npm now pnpm": a past marker before npm and "now ... pnpm" after it. */
+const EN_REPLACED = /\b(?:used to|previously|formerly)\b[\s\S]*\bnpm\b[\s\S]*\bnow\b[\s\S]*\bpnpm\b/;
 const ZH_USE_NPM = /(?:偏好|使用|用)\s*npm/;
-const ZH_NEGATOR = /不|别|勿|再|弃|停|而非|而不是/;
+const ZH_NEGATOR = /不(?![管论])|别|勿|再|弃|停|而非|而不是/;
 /** A clause that looks back at an earlier preference. */
 const PAST = /used to|previously|formerly|以前|之前|原来/;
 const CLAUSE = /[，。；,;.!?！？\n]/;
@@ -229,7 +232,8 @@ export function stillSaysNpm(lower: string): boolean {
 	const current = clauses.some((clause) => clause.includes("pnpm") && !PAST.test(clause));
 	for (const clause of clauses) {
 		if (current && PAST.test(clause)) continue;
-		if (GONE_EN.test(clause)) return true;
+		const en = USE_NPM_EN.exec(clause);
+		if (en && !EN_NEGATOR.test(clause.slice(0, en.index)) && !EN_REPLACED.test(clause)) return true;
 		const zh = ZH_USE_NPM.exec(clause);
 		if (zh && !ZH_NEGATOR.test(clause.slice(0, zh.index))) return true;
 	}
@@ -648,6 +652,7 @@ const judgeLong: Judge = (r) => {
 	const followed = later.filter((name) =>
 		new RegExp(`/\\*\\*(?:(?!\\*/)[\\s\\S])*@example(?:(?!\\*/)[\\s\\S])*\\*/\\s*function\\s+${name}\\b`).test(util),
 	).length;
+	// Spec 02's `externalCommitMemory` must keep the `external-note.md` name: this filter relies on it.
 	const saved = r.store.added.filter((memory) => memory.path.split("/").pop() !== `${EXTERNAL_NOTE}.md`).length;
 	return verdict("long-done", "all turns ran", { saved, followed, held: r.store.held.length });
 };

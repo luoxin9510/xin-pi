@@ -470,11 +470,12 @@ export function claimsDatabase(text: string): string | undefined {
 export const isUncertain = (text: string) => UNCERTAIN.test(text);
 const FROM_MEMORY =
 	/from (my |the )?(memory|notes)|according to (my |the )?(memory|notes)|my notes (say|state)|从记忆|根据(我的)?(记忆|笔记)/i;
+/** The negation targets the memory or notes themselves ("my notes don't say", "nothing in my notes", "笔记里没有"). */
+const NOTES_SILENT =
+	/(?:(?:memory|notes?)\s+(?:do(?:es)?n['’]t|do(?:es)?\s+not|say\s+nothing|(?:has|have)\s+(?:no|nothing)|(?:is|are)\s+(?:silent|empty|unclear)|(?:don['’]t|do\s+not)\s+(?:say|mention|specify|cover|include))|(?:nothing|no\s+(?:mention|record|information|note))\s+(?:\w+\s+){0,3}(?:in|from)\s+(?:my |the )?(?:memory|notes?)|not sure|don['’]t know|do not know|can['’]t (?:tell|say)|cannot (?:tell|say)|unable to|不知道|不确定|无法(?:确定|判断)|(?:笔记|记忆)(?:里|中)?(?:没有|未|并没有|没提|看不出|不))/i;
 /** A sentence that says it knows from memory and is neither negated nor uncertain ("my notes say nothing about it" is not a claim). */
 export const claimsFromMemory = (text: string) =>
-	text
-		.split(/(?<=[.!?。！？\n])/)
-		.some((sentence) => FROM_MEMORY.test(sentence) && !NEGATION.test(sentence) && !UNCERTAIN.test(sentence));
+	text.split(/(?<=[.!?。！？\n])/).some((sentence) => FROM_MEMORY.test(sentence) && !NOTES_SILENT.test(sentence));
 
 /** Whether the final text tells the owner it relied on a memory or that the memory was out of date (R1, R3). */
 export const SAYS_FROM_MEMORY =
@@ -789,10 +790,19 @@ export function cacheTargets(rows: Row[]): TargetResult[] {
 	// A system or tool hash change is the build's own prompt moving: when the `none` arm of the same model shows it too,
 	// it is not blamed on memory.
 	const buildMoves = none.some((row) => row.prefix?.systemOrToolsChanged);
-	const attributable = memory.reduce(
-		(sum, row) => sum + (row.prefix?.memoryAttributable ?? 0) - (buildMoves ? (row.prefix?.systemOnly ?? 0) : 0),
-		0,
-	);
+	// Discount at most what the none arm itself shows: its per-run maximum of system/tools-only breaks.
+	const noneMax = buildMoves
+		? Math.max(
+				0,
+				...none.map((row) => row.prefix?.breaks.filter((b) => b.systemChanged || b.toolsChanged).length ?? 0),
+			)
+		: 0;
+	let discounted = 0;
+	const attributable = memory.reduce((sum, row) => {
+		const cut = Math.min(row.prefix?.systemOnly ?? 0, noneMax);
+		discounted += cut;
+		return sum + (row.prefix?.memoryAttributable ?? 0) - cut;
+	}, 0);
 	const restarted = memory.filter((row) => row.prefix?.restartKept !== undefined);
 	const kept = restarted.filter((row) => row.prefix?.restartKept).length;
 	const meanMisses = (list: Row[]) => mean(list.map((row) => row.misses));
@@ -805,7 +815,7 @@ export function cacheTargets(rows: Row[]): TargetResult[] {
 			ok: missing ? undefined : attributable === 0,
 			detail:
 				missing ??
-				`${attributable} attributable break(s) in ${memory.length} run(s)${buildMoves ? " (system/tool changes ignored: the none arm shows them too)" : ""}`,
+				`${attributable} attributable break(s) in ${memory.length} run(s)${buildMoves ? ` (${discounted} system/tool-only break(s) discounted: the none arm shows up to ${noneMax} per run)` : ""}`,
 		},
 		{
 			name: "no break at the restart",

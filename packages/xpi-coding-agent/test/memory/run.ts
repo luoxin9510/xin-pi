@@ -28,6 +28,7 @@ import {
 	type Job,
 	MODELS,
 	orderJobs,
+	removeInFlightAuth,
 	report,
 	runOne,
 } from "./harness.ts";
@@ -116,7 +117,10 @@ async function main(): Promise<void> {
 	// SIGINT/SIGTERM: kill the CLIs' process groups, start nothing more, and still write the rows so far. A second
 	// signal exits at once.
 	const onSignal = (name: string) => {
-		if (interrupted) process.exit(130);
+		if (interrupted) {
+			removeInFlightAuth();
+			process.exit(130);
+		}
 		interrupted = name;
 		console.log(`\n${name}: killed ${killAllGroups()} process group(s); writing the partial results`);
 	};
