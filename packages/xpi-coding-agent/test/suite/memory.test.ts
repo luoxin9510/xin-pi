@@ -20,6 +20,7 @@ import { saveMemory } from "../../src/extensions/memory/gate.ts";
 import memoryExtension from "../../src/extensions/memory/index.ts";
 import { projectKey } from "../../src/extensions/memory/paths.ts";
 import { MemoryStore } from "../../src/extensions/memory/store.ts";
+import { setProtectEnforcing } from "../../src/extensions/protect/dirs.ts";
 import protectExtension from "../../src/extensions/protect/index.ts";
 import { createHarness, createTestUiContext, getMessageText, getToolResult, type Harness } from "./harness.ts";
 
@@ -91,6 +92,8 @@ async function setup(
 ) {
 	const agentDir = options.agentDir ?? temp("memory-agent-");
 	process.env.XPI_CODING_AGENT_DIR = agentDir;
+	// A harness that was not shut down leaves the flag of an earlier session behind.
+	if (options.withoutProtect) setProtectEnforcing(false);
 	const harness = await createHarness({
 		initialActiveToolNames: ["read", "write", "bash", "codemode"],
 		extensionFactories: [
@@ -134,7 +137,7 @@ const SAVE = (extra = "") =>
 	`return JSON.stringify(await tools.memory__save({ name: "no-real-test-commands", description: "tests never run the real test command", body: "Never run it.\\n", type: "feedback", origin: "told", evidence: ${JSON.stringify(QUOTE)} ${extra} }));`;
 
 describe("builtin:memory in a session", () => {
-	it("appends one memory-index message after the first user message and nothing on later turns", async () => {
+	it("puts one memory-index message before the first user message and nothing on later turns", async () => {
 		const { harness, seen, record } = await setup({ sessionManager: SessionManager.create(temp(), temp()) });
 		harness.setResponses([record, record]);
 		await harness.session.prompt("hello");
@@ -144,7 +147,7 @@ describe("builtin:memory in a session", () => {
 		const roles = harness.session.messages.map((message) =>
 			message.role === "custom" ? `custom:${message.customType}` : message.role,
 		);
-		expect(roles.filter((role) => role !== "system").slice(0, 2)).toEqual(["user", "custom:memory-index"]);
+		expect(roles.filter((role) => role !== "system").slice(0, 2)).toEqual(["custom:memory-index", "user"]);
 		const text = entries[0]?.type === "custom_message" ? String(entries[0].content) : "";
 		expect(text).toContain("(no memories yet)");
 		expect(text).toContain("tools.memory__save");

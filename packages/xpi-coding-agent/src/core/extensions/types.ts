@@ -1711,7 +1711,11 @@ export interface MessageEndEventResult {
 }
 
 export interface BeforeAgentStartEventResult {
-	message?: Pick<CustomMessage, "customType" | "content" | "display" | "details">;
+	/**
+	 * A message stored with the run's starting message. By default it follows the starting message; with
+	 * `beforePrompt: true` it comes first, so the user's request is the last input of the first request.
+	 */
+	message?: Pick<CustomMessage, "customType" | "content" | "display" | "details"> & { beforePrompt?: boolean };
 	/** Replace the complete system prompt for this turn. Later handlers observe this exact override. */
 	systemPrompt?: string;
 }

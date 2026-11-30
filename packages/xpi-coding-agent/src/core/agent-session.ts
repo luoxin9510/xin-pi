@@ -2513,6 +2513,17 @@ export class AgentSession {
 		if (!handlerEditedTools) result.systemPromptOptions.selectedTools = this.getActiveToolNames();
 
 		const messages: AgentMessage[] = [];
+		const toCustom = (msg: (typeof result.messages)[number]): AgentMessage => ({
+			role: "custom",
+			customType: msg.customType,
+			// Untyped extensions can pass null/missing content; normalize at ingestion.
+			content: msg.content ?? [],
+			display: msg.display,
+			details: msg.details,
+			timestamp: Date.now(),
+		});
+		// A message that asked to come first goes before the starting message.
+		for (const msg of result.messages) if (msg.beforePrompt) messages.push(toCustom(msg));
 		if (trigger.messageType === "custom") {
 			messages.push(trigger.message);
 		} else if (trigger.messageType === "user") {
@@ -2530,17 +2541,7 @@ export class AgentSession {
 		// Inject any pending "nextTurn" messages as context alongside the starting message
 		messages.push(...this._pendingNextTurnMessages);
 		this._pendingNextTurnMessages = [];
-		for (const msg of result.messages) {
-			messages.push({
-				role: "custom",
-				customType: msg.customType,
-				// Untyped extensions can pass null/missing content; normalize at ingestion.
-				content: msg.content ?? [],
-				display: msg.display,
-				details: msg.details,
-				timestamp: Date.now(),
-			});
-		}
+		for (const msg of result.messages) if (!msg.beforePrompt) messages.push(toCustom(msg));
 		const updateMessage = this._preparePromptAndToolLoadout(result.systemPromptOptions, undefined, true);
 		this._runSystemPromptOptions = result.systemPromptOptions;
 		if (updateMessage) messages.unshift(updateMessage);

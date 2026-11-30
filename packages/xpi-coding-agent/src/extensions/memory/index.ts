@@ -346,7 +346,15 @@ export default function memoryExtension(pi: ExtensionAPI) {
 			now: new Date(),
 		};
 		const text = buildFrozenText(input);
-		return { message: { customType: INDEX_TYPE, content: text, display: true, details: indexDetails(input, text) } };
+		return {
+			message: {
+				customType: INDEX_TYPE,
+				content: text,
+				display: true,
+				details: indexDetails(input, text),
+				beforePrompt: true,
+			},
+		};
 	});
 
 	pi.on("session_before_compact", (event) => {
