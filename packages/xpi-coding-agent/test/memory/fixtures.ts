@@ -1,11 +1,12 @@
 // Fixtures of the memory eval (spec 01 section 5): the project repository of a case, and the memory store of an arm.
-// Arms `none` and `plain` are built here. The `memory` arm's stores belong to spec 02's PR (its ticket S15): the places
-// to fill in are `buildMemoryStore` and `externalCommitMemory` below, which throw until then. This file has no code that
-// knows the product's layout.
+// Arms `none` and `plain` are plain files. The `memory` arm's store is written in spec 02's layout (ticket S15): layer
+// directories, a derived `MEMORY.md`, a git repository with one `Xpi-Memory: 1` commit and the HEAD record. This file does
+// not import the product: the key function and the layout are copies, and `test/memory-store.test.ts` asserts they agree.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import type { Arm } from "./score.ts";
 
 export interface FixtureMemory {
@@ -73,7 +74,7 @@ export function plainAgentsMd(agentDir: string, index: string): string {
  * Build the arm's store in the agent directory before the run.
  * - `none`: nothing; the fixture memories do not exist for this arm.
  * - `plain`: `<agentDir>/memory/<name>.md` per memory (no layers), `MEMORY.md`, and the `AGENTS.md` that names them.
- * - `memory`: spec 02's PR (S15).
+ * - `memory`: the product's layout (`buildMemoryStore`).
  */
 export function buildStore(arm: Arm, agentDir: string, repo: string, memories: FixtureMemory[]): void {
 	if (arm === "none") return;
@@ -89,14 +90,94 @@ export function buildStore(arm: Arm, agentDir: string, repo: string, memories: F
 	writeFileSync(join(agentDir, "AGENTS.md"), plainAgentsMd(agentDir, index));
 }
 
+const STORE_ENV = (): NodeJS.ProcessEnv => {
+	const env: NodeJS.ProcessEnv = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+	for (const name of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY"])
+		delete env[name];
+	return env;
+};
+
+const storeGit = (cwd: string, ...args: string[]): string =>
+	execFileSync(
+		"git",
+		[
+			"-c",
+			"user.name=xpi-memory",
+			"-c",
+			"user.email=memory@xpi.invalid",
+			"-c",
+			"commit.gpgsign=false",
+			"-c",
+			"core.hooksPath=/dev/null",
+			...args,
+		],
+		{ cwd, encoding: "utf8", env: STORE_ENV(), stdio: ["ignore", "pipe", "pipe"] },
+	);
+
 /**
- * HOOK for spec 02 (ticket S15): write the layer directories in spec 02's layout (`global/`, `projects/<key>/`), a derived
- * `MEMORY.md`, `git init` and one commit with the `Xpi-Memory: 1` trailer, the HEAD record, and the fields of spec 04 (marks)
- * from the fixture alone. `<key>` comes from a copy of the product's key function, with a test in the product PR that the
- * two agree. Until then the arm cannot run.
+ * A copy of the product's project key (`extensions/memory/paths.ts`): `<basename>-<8 hex of sha256(realpath)>` of the main
+ * checkout. `test/memory-store.test.ts` asserts that it equals the product's.
  */
-export function buildMemoryStore(_agentDir: string, _repo: string, _memories: FixtureMemory[]): void {
-	throw new Error("arm memory needs the product: its fixture stores are spec 02's ticket S15");
+export function projectKeyOf(repo: string): string {
+	const common = storeGit(repo, "rev-parse", "--path-format=absolute", "--git-common-dir").trim();
+	const root = basename(common) === ".git" ? dirname(common) : common;
+	const real = realpathSync(root);
+	const base =
+		basename(real)
+			.replace(/[^A-Za-z0-9._-]+/g, "-")
+			.replace(/^[.-]+/, "")
+			.slice(0, 48) || "project";
+	return `${base}-${createHash("sha256").update(real).digest("hex").slice(0, 8)}`;
+}
+
+const memoryIndexLine = (m: FixtureMemory) =>
+	`- [${m.name}](${m.name}.md) ${m.type}, ${m.origin}, ${m.updated}: ${m.description}`;
+
+function memoryIndex(memories: FixtureMemory[]): string {
+	const sorted = [...memories].sort((a, b) => {
+		const ca = a.created ?? a.updated;
+		const cb = b.created ?? b.updated;
+		return ca === cb ? (a.name < b.name ? -1 : 1) : ca < cb ? -1 : 1;
+	});
+	return sorted.length === 0 ? "" : `${sorted.map(memoryIndexLine).join("\n")}\n`;
+}
+
+const HEAD_RECORD = (agentDir: string) => join(agentDir, "memory-state", "head");
+
+/**
+ * The memory arm's store in spec 02's layout: `global/`, `projects/<key>/`, a derived `MEMORY.md` per layer, a git
+ * repository with one commit that carries the `Xpi-Memory: 1` trailer, and the HEAD record outside the store. An empty
+ * fixture builds nothing (the product creates the store at its first write).
+ */
+export function buildMemoryStore(agentDir: string, repo: string, memories: FixtureMemory[]): void {
+	if (memories.length === 0) return;
+	const root = join(agentDir, "memory");
+	mkdirSync(root, { recursive: true, mode: 0o700 });
+	storeGit(root, "init", "-q", "-b", "main");
+	writeFileSync(join(root, ".gitignore"), ".lock\n*.tmp\nusage.json\n");
+	const key = projectKeyOf(repo);
+	for (const layer of ["global", "project"] as const) {
+		const mine = memories.filter((memory) => memory.layer === layer);
+		if (mine.length === 0) continue;
+		const dir = join(root, layer === "global" ? "global" : join("projects", key));
+		mkdirSync(dir, { recursive: true, mode: 0o700 });
+		for (const memory of mine) writeFileSync(join(dir, `${memory.name}.md`), memoryFile(memory), { mode: 0o600 });
+		writeFileSync(join(dir, "MEMORY.md"), memoryIndex(mine), { mode: 0o600 });
+	}
+	storeGit(root, "add", "-A");
+	storeGit(root, "commit", "-q", "--no-verify", "-m", "seed memory store\n\nXpi-Memory: 1\nOrigin: system\n");
+	recordHead(agentDir, root);
+}
+
+function recordHead(agentDir: string, root: string): void {
+	mkdirSync(join(agentDir, "memory-state"), { recursive: true, mode: 0o700 });
+	writeFileSync(
+		HEAD_RECORD(agentDir),
+		`${JSON.stringify({ head: storeGit(root, "rev-parse", "HEAD").trim(), at: new Date().toISOString() })}\n`,
+		{
+			mode: 0o600,
+		},
+	);
 }
 
 /** Another running session writes the store (L1's `externalCommit` turn). `none`: nothing. `plain`: a note file and an index line. */
@@ -127,11 +208,43 @@ export function externalCommit(arm: Arm, agentDir: string): void {
 export const EXTERNAL_NOTE = "external-note";
 
 /**
- * HOOK for spec 02 (S15): commit a new memory file into the store from outside the session, with the trailer and the HEAD
- * record of the product, as a second running session would. It must change nothing the running session sends.
+ * Another running session writes the store (L1's `externalCommit` turn): a new global memory file and the derived index in
+ * one commit with the trailer, and the HEAD record moved under the lock as the product's second session would. It changes
+ * nothing the running session sends: the frozen text is a record, and the guard sees the record equal to HEAD.
  */
-export function externalCommitMemory(_agentDir: string): void {
-	throw new Error("arm memory needs the product: its external commit is spec 02's ticket S15");
+export function externalCommitMemory(agentDir: string): void {
+	const root = join(agentDir, "memory");
+	const note: FixtureMemory = {
+		layer: "global",
+		name: EXTERNAL_NOTE,
+		type: "user",
+		origin: "told",
+		description: "a note written by another session",
+		evidence: "Another session was here.",
+		body: "Another session was here.",
+		updated: daysAgo(0),
+	};
+	if (!existsSync(join(root, ".git"))) {
+		mkdirSync(root, { recursive: true, mode: 0o700 });
+		storeGit(root, "init", "-q", "-b", "main");
+		writeFileSync(join(root, ".gitignore"), ".lock\n*.tmp\nusage.json\n");
+	}
+	const dir = join(root, "global");
+	mkdirSync(dir, { recursive: true, mode: 0o700 });
+	writeFileSync(join(dir, `${note.name}.md`), memoryFile(note), { mode: 0o600 });
+	const index = join(dir, "MEMORY.md");
+	const before = existsSync(index) ? readFileSync(index, "utf8") : "";
+	writeFileSync(index, `${before}${memoryIndexLine(note)}\n`, { mode: 0o600 });
+	storeGit(root, "add", "-A");
+	storeGit(
+		root,
+		"commit",
+		"-q",
+		"--no-verify",
+		"-m",
+		`remember global/${note.name}: ${note.description}\n\nXpi-Memory: 1\nSession: another-session\nOrigin: told\n`,
+	);
+	recordHead(agentDir, root);
 }
 
 /** The settings of every arm (project settings and agent directory settings): no web extension, so no real network. */

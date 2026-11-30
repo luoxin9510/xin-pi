@@ -185,7 +185,7 @@ Resource paths in user settings resolve from the agent directory. Paths in proje
 
 Resource arrays support glob exclusions with `!pattern`, exact inclusion with `+path`, and exact exclusion with `-path`. Pi loads resources listed in both user-level and project settings.
 
-The built-in extensions are named `builtin:mcp`, `builtin:llama.cpp`, `builtin:codemode`, `builtin:tool-search`, `builtin:subagent`, `builtin:relay`, `builtin:graph`, `builtin:upstream`, `builtin:commit`, `builtin:checks`, `builtin:protect`, `builtin:roost`, `builtin:wait`, and `builtin:web` in `extensions`. They load by default; `-builtin:mcp` disables one. A `+builtin:<name>` or `-builtin:<name>` entry in project settings overrides the user setting. `pi config` lists them under Built-in. `--no-extensions` disables them too, and `-e builtin:<name>` loads one explicitly; `-e` cannot disable one (`-e -builtin:<name>` is an error).
+The built-in extensions are named `builtin:mcp`, `builtin:llama.cpp`, `builtin:codemode`, `builtin:tool-search`, `builtin:subagent`, `builtin:relay`, `builtin:graph`, `builtin:upstream`, `builtin:commit`, `builtin:checks`, `builtin:protect`, `builtin:memory`, `builtin:roost`, `builtin:wait`, and `builtin:web` in `extensions`. They load by default; `-builtin:mcp` disables one. A `+builtin:<name>` or `-builtin:<name>` entry in project settings overrides the user setting. `pi config` lists them under Built-in. `--no-extensions` disables them too, and `-e builtin:<name>` loads one explicitly; `-e` cannot disable one (`-e -builtin:<name>` is an error).
 
 ## Subagents
 
@@ -221,6 +221,20 @@ The built-in `commit` extension (`/commit`) reads a `commit` block:
 | Setting | Type | Default | Description |
 |---|---|---|---|
 | `commit.model` | string | `"haiku"` | Model that drafts the commit message: an alias from the `models` setting, `"provider/model"`, or `"inherit"` for the session model. |
+
+## Memory
+
+The built-in `memory` extension keeps the owner's long-term preferences and decisions ([Memory](memory.md)). It is on by
+default. Its settings are read from the **user** settings only (and `--agent-dir` / `XPI_CODING_AGENT_DIR` move the store with
+the agent directory): a repository's `memory` block could otherwise lower the gate or switch memory off, so it is ignored, and
+`/memory` says so once. `-builtin:memory` in the user `extensions` list and `--no-memory` (one run) turn the extension off like `memory.enabled: false`; `-builtin:memory` in a repository's settings is ignored and the session says so. The model can save memories only while [protect](protect.md) is loaded and on.
+
+| Setting | Type | Default | Description |
+|---|---|---|---|
+| `memory.enabled` | boolean | `true` | The extension is on. |
+| `memory.maxIndexTokens` | number | `4000` | Estimated tokens the frozen index of both layers may take. A save over it fails and names the five least-used memories. |
+| `memory.maxLineChars` | number | `200` | Characters of one index line. |
+| `memory.maxBodyBytes` | number | `4096` | Bytes of one memory body. |
 
 ## Checks
 

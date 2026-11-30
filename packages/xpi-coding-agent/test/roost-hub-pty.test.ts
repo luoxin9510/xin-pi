@@ -62,7 +62,12 @@ beforeEach(() => {
 	for (const d of [join(agentDir, "extensions"), work, home]) mkdirSync(d, { recursive: true });
 	writeFileSync(
 		join(agentDir, "settings.json"),
-		JSON.stringify({ quietStartup: true, defaultProvider: "faux", defaultModel: "echo", theme: "dark" }),
+		JSON.stringify({
+			quietStartup: true,
+			defaultProvider: "faux",
+			defaultModel: "echo",
+			theme: "dark",
+		}),
 	);
 	writeFileSync(join(agentDir, "extensions", "faux.js"), FAUX);
 	env = {

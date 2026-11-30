@@ -346,6 +346,10 @@ The session keeps this xpi's current model and thinking level, and gets this xpi
 the rule [above](#start-a-session). `"leftArrowOpensAgents": false` turns the left arrow off. In a session the daemon
 runs, the left arrow detaches instead (see [Attach and detach](#attach-and-detach)).
 
+## Memory in background sessions
+
+A background session (and a print run) cannot answer the [memory](memory.md) start-check question, so it does not load uncommitted store changes or a store history that moved outside the program; it builds its index from the last commit the memory extension recorded and leaves the question for the next interactive session. It can still write memory (through the same gate and guard).
+
 ## Settings
 
 The `roost` block of `settings.json` (see [Settings](settings.md#background-sessions)):

@@ -38,6 +38,11 @@ to npm), environment variables are `XPI_*`, and these built-in extensions are ad
   `.git/` and `node_modules/`, and `bash` commands that write a protected path (`> .git/config`, `rm`, `cp`, `sed -i`) or read a
   secret (`cat .env`) are blocked before they run; your own gitignore patterns go in the `protect` setting, `/protect off`
   lifts it for a session. A guard against mistakes, not a security boundary. On by default.
+- [memory](packages/xpi-coding-agent/docs/memory.md): long-term memory. Say "remember that ..." and a file is committed to
+  a git store in `~/.pi/agent/memory/`, shown as one line with your quote, undoable with `/memory undo`; the next session starts
+  with the index as one frozen message, so the prompt cache is not disturbed. A memory you told it must quote what you typed;
+  secrets are refused; a session that read web pages or an MCP server holds what it learned for your review. `/memory` lists,
+  edits, reviews and purges. On by default; `--no-memory` or `-builtin:memory` turns it off.
 - [checks](packages/xpi-coding-agent/docs/checks.md): after a turn that changed something, runs the commands in the
   `checks.commands` setting (type checker, linter) and shows the model the errors that are new, before its next request.
   Off until you name commands.

@@ -56,7 +56,13 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 	} else if (command.type === "compact") {
 		if (scenario.compact === "refuse")
 			out({ id: command.id, type: "response", command: "compact", success: false, error: "Nothing to compact" });
-		else out({ id: command.id, type: "response", command: "compact", success: true, data: { summary: "s" } });
+		else {
+			if (sessionDir) {
+				mkdirSync(sessionDir, { recursive: true });
+				appendFileSync(join(sessionDir, "fake.jsonl"), `${JSON.stringify({ type: "compaction", summary: "s" })}\n`);
+			}
+			out({ id: command.id, type: "response", command: "compact", success: true, data: { summary: "s" } });
+		}
 	}
 });
 setInterval(() => {}, 1 << 30); // stays up until it is stopped, like xpi in rpc mode

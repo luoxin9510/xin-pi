@@ -32,6 +32,13 @@ export const SETTINGS_DEFAULTS = {
 	commit: {
 		model: "haiku",
 	},
+	// The built-in memory extension (spec 02). Read from user settings only.
+	memory: {
+		enabled: true,
+		maxIndexTokens: 4000,
+		maxLineChars: 200,
+		maxBodyBytes: 4096,
+	},
 	checks: {
 		timeoutMs: 60000,
 		maxErrors: 20,

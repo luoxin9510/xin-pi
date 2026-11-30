@@ -2,7 +2,7 @@ import { type Static, type TSchemaOptions, Type } from "typebox";
 import { ModelThinkingLevelSchema } from "./pi-ai-schemas.ts";
 import { SETTINGS_DEFAULTS } from "./settings-defaults.ts";
 
-function nonNegativeSafeInteger(options: { default?: number } = {}) {
+function nonNegativeSafeInteger(options: TSchemaOptions & { default?: number } = {}) {
 	return Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER, ...options });
 }
 
@@ -503,6 +503,41 @@ const RelaySettingsSchema = Type.Object(
 		),
 	},
 	{ additionalProperties: true, description: "Settings of the built-in relay extension (the relay/auto model)." },
+);
+
+const MemorySettingsSchema = Type.Object(
+	{
+		enabled: Type.Optional(
+			Type.Boolean({
+				description:
+					"Whether the built-in memory extension is on (default true). `-builtin:memory` and `--no-memory` turn it off the same way. Read from user settings only; a project setting is ignored.",
+				default: SETTINGS_DEFAULTS.memory.enabled,
+			}),
+		),
+		maxIndexTokens: Type.Optional(
+			nonNegativeSafeInteger({
+				description:
+					"Estimated tokens the frozen index of both layers may take; a save over it fails (default 4000).",
+				default: SETTINGS_DEFAULTS.memory.maxIndexTokens,
+			}),
+		),
+		maxLineChars: Type.Optional(
+			nonNegativeSafeInteger({
+				description: "Characters of one index line (default 200).",
+				default: SETTINGS_DEFAULTS.memory.maxLineChars,
+			}),
+		),
+		maxBodyBytes: Type.Optional(
+			nonNegativeSafeInteger({
+				description: "Bytes of one memory body (default 4096).",
+				default: SETTINGS_DEFAULTS.memory.maxBodyBytes,
+			}),
+		),
+	},
+	{
+		additionalProperties: true,
+		description: "Settings of the built-in memory extension (long-term memory). Read from user settings only.",
+	},
 );
 
 const CommitSettingsSchema = Type.Object(
@@ -1055,6 +1090,7 @@ export const SettingsSchema = Type.Object(
 		agentTeams: Type.Optional(AgentTeamsSettingsSchema),
 		relay: Type.Optional(RelaySettingsSchema),
 		commit: Type.Optional(CommitSettingsSchema),
+		memory: Type.Optional(MemorySettingsSchema),
 		checks: Type.Optional(ChecksSettingsSchema),
 		protect: Type.Optional(ProtectSettingsSchema),
 		roost: Type.Optional(RoostSettingsSchema),

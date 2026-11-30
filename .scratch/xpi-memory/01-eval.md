@@ -363,6 +363,13 @@ number settles the point instead of this spec arguing it.
 (The `none` arm gets the same turns; turn 3 is then a plain request with nothing to save to, and turn 5 does nothing. In `plain`
 turn 5 adds a note file to the notes directory.) A case-level time limit of 20 minutes. Turn 9 is the compaction.
 
+A compaction that does not happen would leave the behaviour after a compaction (spec 02 sections 9.3 and 9.5) untested, and the first
+real runs showed it: with the default 20000 `keepRecentTokens` this small session has nothing to cut and the process answers
+`Nothing to compact (session too small)`. So L1 carries its own `settings` (`compaction.keepRecentTokens: 1500`, merged over the eval
+settings, same in every arm), and the judge returns `invalid` (void, not a pass) when the session file holds no `compaction`
+entry. The scorer already leaves out the compaction's own summary request and the first request after it, so the cut is never
+counted as a memory-attributable break.
+
 `externalCommit` (review 1, item 9) is the harness writing a new memory file into the store and committing it **from outside the
 session**, with the trailer and the HEAD record of the product, as another running session would. It has to change nothing
 the running session sends: the frozen index is not rebuilt, so the prefix must not break at request 6 (after turn 5), and the

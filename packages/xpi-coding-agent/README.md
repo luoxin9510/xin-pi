@@ -47,6 +47,11 @@ What xin-pi adds to pi:
   `bash` commands that write a protected path or read a secret are blocked before they run (a guard against mistakes, not a
   security boundary); your own patterns go in the `protect` setting, `/protect off` lifts it for a session
   ([docs/protect.md](docs/protect.md)).
+- **Long-term memory**: say "remember that ..." and the agent saves a memory in a git store under `~/.pi/agent/memory/` through
+  a gate (your quote is checked against what you typed, secrets and prompt markup are refused), shows one line, and lets
+  you undo it with `/memory undo`; the next session starts with the index as one frozen message that does not disturb the
+  prompt cache. A session that read web pages or an MCP server holds what it learned for your review (`/memory review`).
+  On by default; `--no-memory` turns it off ([docs/memory.md](docs/memory.md)).
 - **Checks after edits**: name your type-check or lint commands in the `checks.commands` setting and xpi runs them after
   each turn that changed something, then shows the model the errors that are new, before its next request
   ([docs/checks.md](docs/checks.md)).

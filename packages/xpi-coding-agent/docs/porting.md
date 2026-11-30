@@ -4,10 +4,10 @@ This page is a menu for taking xpi's features into another agent harness, read l
 components you want, follow each one's dependencies, and port only that set. Two levels, as in a kernel:
 
 - A **unit** is what you copy. Its files import each other, so a unit comes whole: you cannot copy half of it and build.
-  There are ten: [codemode](#codemode), [subagents](#subagents) (which needs codemode), [relay](#relay) (the `xpi-relay` package),
+  There are eleven: [codemode](#codemode), [subagents](#subagents) (which needs codemode), [relay](#relay) (the `xpi-relay` package),
   [graph](#graph) (the `xpi-graph` package; it needs codemode), [wait](#waits) (it needs codemode),
   [roost](#roost) (the `xpi-roost` package), the [roost adapter](#roost-adapter) (which needs roost),
-  [checks](#checks), [protect](#protect) and [web](#web) (the `xpi-web` package).
+  [checks](#checks), [protect](#protect), [memory](#memory) (it needs protect) and [web](#web) (the `xpi-web` package).
 - An **option** is a feature inside a unit. It comes with the unit's files; you turn it off by a setting, or by removing
   the line that wires it in (named in each option), not by leaving files out.
 
@@ -71,13 +71,14 @@ graph TD
 | [waits](#waits) | wait, codemode | the two core hooks of the entry (`ctx.runTool`, `continue_request`) and `blocked` on a tool call's outcome; a nested `terminate`; the `agent_before_settle` boundary with `custom` drafts; `input`, `session_start`, `agent_settled`, `pi.sendMessage` with `triggerTurn`, `pi.registerCommand` | `-builtin:wait` |
 | [checks](#checks) | checks | tool effects on `tool_call`, the `turn_end` boundary with `custom_message` drafts and its `terminated` field (core change, see the entry), `registerMessageRenderer`, `ctx.signal`, `ui.setStatus` | nothing to turn off but the `checks.commands` setting |
 | [protect](#protect) | protect | tool effects, `toolName` and `input` on `tool_call` with `{ block, reason }` (for the bash check, the `command` input of the bash tool), `pi.getSettings()`, `pi.registerCommand`, `ctx.ui.notify`; a settings layer merge that concatenates the `protect` lists (core change, see the entry); `minimatch` and `brace-expansion` for the bash check | the two `protect` lists emptied, `protect.bash: false` or the `shell.ts` and `bash-check.ts` files and the `bash` branch left out for file tools only, or the wiring line left out |
+| [memory](#memory) | memory, protect | `pi.registerTool` with `exposure`, `effect`, `namespace` and `outputSchema`, `pi.getGlobalSettings()`, `pi.registerFlag`, `before_agent_start` with a `message`, `session_start`, `session_compact` and `session_before_compact` (with `preparation` mutable), `input` with `pasted`, `tool_call`, `pi.sendMessage` with `deliverAs`, `pi.appendEntry`, `registerMessageRenderer`, `ctx.sessionManager.getBranch()`, `ctx.ui.confirm`/`select`/`editor`, `git` on the `PATH`; the [pasted spans](#pasted-spans) core change for evidence outside the typed text; a host with a frozen-appended-message mechanism like codemode's | `memory.enabled: false`, `-builtin:memory`, `--no-memory`; the evidence rule degrades to "pasted counts as typed" without pasted spans |
 | [pasted spans](#pasted-spans) | core change (editor, session, runner) | `xpi-tui`'s editor or an editor of your own that can record ranges, the `input` event, a first message built from stdin and files | nothing to turn off: spans are absent when nothing was pasted |
 | [web](#web) | web (`xpi-web`) | tool registration with `effect`, `outputSchema` and `structuredContent`, `pi.appendEntry` with `session_start` and `session_tree`, a settings reader that gives the user's and the project's files apart, undici as the HTTP client, optionally a model registry for OpenAI and Kimi search, and for GitHub URLs `git` and `gh` on the `PATH` | `-builtin:web`; Jina Reader by `web.fetch.jinaReader`; each provider by leaving its key out; GitHub URLs by not having `git` and `gh` (the page is fetched) |
 | [roost session side](#roost-session-side), [hub](#roost-hub) | roost, roost adapter | extension events, flags and commands; a TUI library like `xpi-tui` for the hub | `/agents` and the hub, by removing their registrations |
 
 A pick never needs a unit outside its row: the import graphs of `extensions/relay/index.ts` (with the `xpi-relay` package),
 `extensions/graph/index.ts` (with the `xpi-graph` package, `utils/literal.ts`, `projectDirs` of `extensions/subagent/discovery.ts`, `extensions/checks/runner.ts` and `extensions/protect/match.ts`),
-`extensions/codemode/index.ts`, `extensions/subagent/index.ts`, `extensions/roost/index.ts`, `extensions/checks/index.ts`, `extensions/protect/index.ts`, `extensions/web/index.ts` (with the `xpi-web` package) and xpi-roost's three
+`extensions/codemode/index.ts`, `extensions/subagent/index.ts`, `extensions/roost/index.ts`, `extensions/checks/index.ts`, `extensions/protect/index.ts`, `extensions/memory/index.ts` (plus `extensions/protect/dirs.ts` for the store's directories), `extensions/web/index.ts` (with the `xpi-web` package) and xpi-roost's three
 process entries reach only the files listed in their units (plus the host's own `core/`, `modes/`, `utils/`,
 `cli/args.ts` and `config.ts`, and, for subagents, the MCP built-in's `config.ts` named in its entry).
 
@@ -532,6 +533,17 @@ The options below come with the unit. Each says how to turn it off.
   case-insensitive; drive, UNC and `\\?\` paths are rewritten to `/` paths without a colon before matching; the `bash` tool
   runs Git Bash there and is read the same way, `powershell` is not read.
 - **Guide**: this entry and [Protected paths](protect.md); there is no separate protect porting guide.
+
+## memory
+
+- **Gives**: long-term memory kept in a git repository under the agent directory (`memory/`): the model saves, replaces, removes and lists memories through a codemode namespace (`tools.memory__save`, `memory__remove`, `memory__list`); every write passes a gate (shape, index line cap, forbidden characters and prompt markup, secrets, evidence: a `told` memory must quote text the owner typed, recorded from the `input` event outside pasted spans), is one commit with trailers, and is undoable; the index is delivered once as a frozen appended message that resume, fork and compaction reuse from the transcript, so the prompt cache prefix never moves; a session that took in outside content (web tools, any MCP tool) cannot save `observed` memories, they wait in `pending/` for `/memory review`; a store guard (a HEAD record outside the store checked before every write) refuses writes after a commit made behind the extension's back; `/memory` (list, show, edit, undo, log, purge, review, adopt). See [Long-term memory](memory.md).
+- **Depends on**: protect (the store's directories are guarded by protect itself, and its `git`/`env` reading of bash commands keeps the model from committing into the store) and, for the evidence rule, the [pasted spans](#pasted-spans) core change. `git` on the `PATH`.
+- **Copy (one unit)**: `coding-agent/src/extensions/memory/` (`index.ts`, `paths.ts`, `format.ts`, `neutralise.ts`, `secrets.ts`, `evidence.ts`, `said.ts`, `git.ts`, `store.ts`, `gate.ts`, `startcheck.ts`, `taint.ts`, `pending.ts`, `inject.ts`, `commands.ts`, `settings.ts`, `runtime.ts`); the `memory` block of `core/settings-defaults.ts` and `core/settings-schema.ts`; the registration line in `extensions/index.ts`; the `memoryStoreDirs` function of `extensions/protect/dirs.ts` with the protect reason texts for it; the `/memory` row of `extensions/roost/commands.ts`.
+- **Rewrite**: the agent directory (`getAgentDir()`), the settings namespace `memory.*` (read from user settings only: use your host's user-only accessor), the namespace text if your host names tools differently, and the interface lines (`ctx.ui.notify`).
+- **Verify**: `test/memory-units.test.ts`, `test/memory-store.test.ts`, `test/suite/memory.test.ts`, the memory cases of `test/suite/protect.test.ts` and `test/protect-bash-check.test.ts` (vitest, singly); the measuring tool is the memory eval (`npm run eval:memory -- --selftest` offline; real models by hand).
+- **Linux**: the reference platform: POSIX `sed` and `grep` are used by `/memory purge` (`git filter-branch --tree-filter/--msg-filter`), and `process.kill(pid, 0)` decides whether a lock is stale. **macOS**: the same (BSD `sed -E` is used). Windows: not verified; `purge` needs a POSIX shell (Git Bash).
+- **Known limits**: the evidence rule does not know text pasted inside `$EDITOR`; a shell that fetches (`curl`) does not taint; a purged memory's text stays in session files (the command lists them); a store with a remote keeps the old history there.
+- **Guide**: this entry and [Long-term memory](memory.md); there is no separate porting guide.
 
 ## pasted spans
 

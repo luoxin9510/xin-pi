@@ -216,6 +216,8 @@ See [Configuration](configuration.md) for conventional directories and project t
   Disables discovered, configured, and built-in extensions. Explicit `-e` paths still load, so `pi -ne -e builtin:mcp` keeps only the built-in MCP support.
 - `--strict-extensions`<br>
   An `-e` source that loads no extension stops the start with the error, instead of a warning (or nothing) and a session without it: a package (`npm:`, `git:`) that fails to install, one skipped in offline mode, a directory or package without an extension, or a string that is not a source (such as `github:owner/repo`). A missing `-e` path and an extension that throws while loading stop the start either way. Subagents pass it to a child whose agent has [`extensions`](subagent.md#extensions-as-hooks).
+- `--no-memory`<br>
+  Turns the built-in [long-term memory](memory.md) off for this run: no `memory` functions, no index message, no `/memory`. `-builtin:memory` in `extensions` and `memory.enabled: false` (user settings) do the same permanently. Text piped on stdin and `@file` contents are not evidence for a memory: they count as pasted.
 - `--no-mcp`<br>
   Disables the built-in MCP support for this run: no servers connect, and there are no MCP tools or `/mcp`. It does not affect an extension that replaces the built-in MCP support.
 - `--skill <path>`<br>

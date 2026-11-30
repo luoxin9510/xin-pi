@@ -1379,7 +1379,8 @@ export interface InputEvent {
 	/**
 	 * `[start, end)` ranges of `text` (UTF-16 offsets) that the user pasted in the interactive editor (short or long
 	 * pastes), or that came from stdin or an `@file` argument of the command line. Absent when there are none, and always
-	 * for `rpc` and `extension` input. Dropped for handlers that run after one transformed the text.
+	 * for `rpc` and `extension` input. When an earlier handler transformed the text, the ranges move along with the edit and
+	 * the text it inserted counts as pasted too (an extension's text is not the owner's).
 	 */
 	pasted?: Array<[number, number]>;
 }
@@ -1711,7 +1712,11 @@ export interface MessageEndEventResult {
 }
 
 export interface BeforeAgentStartEventResult {
-	message?: Pick<CustomMessage, "customType" | "content" | "display" | "details">;
+	/**
+	 * A message stored with the run's starting message. By default it follows the starting message; with
+	 * `beforePrompt: true` it comes first, so the user's request is the last input of the first request.
+	 */
+	message?: Pick<CustomMessage, "customType" | "content" | "display" | "details"> & { beforePrompt?: boolean };
 	/** Replace the complete system prompt for this turn. Later handlers observe this exact override. */
 	systemPrompt?: string;
 }

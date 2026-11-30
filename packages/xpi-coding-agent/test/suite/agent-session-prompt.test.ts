@@ -197,6 +197,28 @@ describe("AgentSession prompt characterization", () => {
 		});
 	});
 
+	it("stores a before_agent_start message after the prompt, or before it with beforePrompt", async () => {
+		const harness = await createHarness({
+			extensionFactories: [
+				(pi) => {
+					pi.on("before_agent_start", async () => ({
+						message: { customType: "after-note", content: "a", display: false },
+					}));
+					pi.on("before_agent_start", async () => ({
+						message: { customType: "before-note", content: "b", display: false, beforePrompt: true },
+					}));
+				},
+			],
+		});
+		harnesses.push(harness);
+		harness.setResponses([fauxAssistantMessage("done")]);
+		await harness.session.prompt("hello");
+		const roles = harness.session.messages
+			.filter((message) => message.role !== "assistant" && (message.role as string) !== "system")
+			.map((message) => (message.role === "custom" ? message.customType : message.role));
+		expect(roles).toEqual(["before-note", "user", "after-note"]);
+	});
+
 	it("expands skill commands before sending the prompt", async () => {
 		const tempDir = join(tmpdir(), `pi-skill-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 		mkdirSync(tempDir, { recursive: true });

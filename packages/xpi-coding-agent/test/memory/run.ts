@@ -8,7 +8,7 @@
 // npm run eval:memory -- --compare <a.json> <b.json>     (no model: the change of each headline column between two results)
 //
 // Arms: `none` (no memory), `plain` (a notes directory and an AGENTS.md index, no gate), `memory` (the product, specs 02 to 04:
-// refused until `xpi --help` lists --no-memory, and its fixture stores are spec 02's ticket S15).
+// refused until `xpi --help` lists --no-memory; its fixture stores are written in the product's layout by fixtures.ts).
 // EVAL_BUDGET=<dollars>  stop starting runs once this much is spent (default 40); the estimate is printed first and a run
 //                        whose estimate is over the budget needs --yes
 // EVAL_KEEP=1            keep the directory (repository, store, sessions) of a passing run too; a failing run's is always kept

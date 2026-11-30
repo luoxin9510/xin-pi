@@ -5,7 +5,13 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SETTINGS_DEFAULTS } from "../src/core/settings-defaults.ts";
-import { memoryStoreDirs, registerProtectedDirs } from "../src/extensions/protect/dirs.ts";
+import {
+	isProtectEnforcing,
+	memoryStoreDirs,
+	registeredSessionDirs,
+	registerProtectedDirs,
+	setProtectEnforcing,
+} from "../src/extensions/protect/dirs.ts";
 import protect from "../src/extensions/protect/index.ts";
 import {
 	dirLevelOf,
@@ -422,6 +428,27 @@ describe("protected directories", () => {
 			expect(after.bash(`echo x > ${store}/a.md`)).toBeUndefined();
 		});
 
+		it("guards the sessions directory with its own reason, and reports whether it enforces", async () => {
+			const sessions = join(store, "..", "agent-dir", "sessions", "--p--", "s.jsonl");
+			setProtectEnforcing(false);
+			const view = install();
+			expect(view.file("write", sessions)).toMatchObject({
+				block: true,
+				reason: expect.stringContaining("session history"),
+			});
+			expect(view.file("read", sessions)).toBeUndefined();
+			expect(view.bash(`echo x >> ${sessions}`)).toMatchObject({ block: true });
+			await view.command("");
+			expect(view.notes.at(-1)).toContain("session history");
+			expect(isProtectEnforcing()).toBe(false);
+			await view.command("on");
+			expect(isProtectEnforcing()).toBe(true);
+			await view.command("off");
+			expect(isProtectEnforcing()).toBe(false);
+			expect(view.file("write", sessions)).toBeUndefined();
+			setProtectEnforcing(false);
+		});
+
 		it("withdraws only its own registration and shows the directories in /protect", async () => {
 			const off = registerProtectedDirs({ readOnlyDirs: [store] });
 			const offOther = registerProtectedDirs({ readOnlyDirs: [store], secretDirs: [inbox] });
@@ -455,14 +482,60 @@ describe("protected directories", () => {
 describe("the memory store directories", () => {
 	it("are derived from the agent directory, with the inbox and archive secret", () => {
 		const dirs = memoryStoreDirs("/agent");
-		expect(dirs.readOnlyDirs).toEqual(["/agent/memory", "/agent/memory-state"]);
+		expect(dirs.readOnlyDirs).toEqual(["/agent/memory", "/agent/memory-state", "/agent/sessions"]);
 		expect(dirs.secretDirs).toEqual(["/agent/memory/pending", "/agent/memory/archive"]);
 		const level = dirLevelOf({ secret: [], readOnly: [], ...dirs });
 		expect(level("/agent/memory/global/a.md", "/p")).toBe("readOnly");
 		expect(level("/agent/memory-state/head", "/p")).toBe("readOnly");
 		expect(level("/agent/memory/pending/x.md", "/p")).toBe("secret");
 		expect(level("/agent/memory/archive/x.md", "/p")).toBe("secret");
+		expect(level("/agent/sessions/--p--/s.jsonl", "/p")).toBe("readOnly");
 		expect(level("/agent/memory-other/a.md", "/p")).toBeUndefined();
 		expect(level("/agent/settings.json", "/p")).toBeUndefined();
+	});
+});
+
+describe("a custom session directory", () => {
+	function start(sessionDir: string | undefined) {
+		const handlers = new Map<string, (...args: never[]) => unknown>();
+		protect({
+			on: (name: string, handler: (...args: never[]) => unknown) => handlers.set(name, handler),
+			registerCommand: () => {},
+			getSettings: () => ({}),
+		} as never);
+		const ctx = {
+			cwd: "/nonexistent-protect-cwd",
+			hasUI: true,
+			ui: { notify: () => {} },
+			sessionManager: { getSessionDir: () => sessionDir },
+		};
+		const fire = (name: string) => (handlers.get(name) as (e: unknown, c: unknown) => unknown)({}, ctx);
+		const write = (path: string) =>
+			(handlers.get("tool_call") as (e: unknown, c: unknown) => unknown)(
+				{ toolName: "write", effect: "write", input: { path } },
+				ctx,
+			);
+		return { fire, write };
+	}
+
+	beforeEach(() => vi.stubEnv("XPI_CODING_AGENT_DIR", "/agent-x"));
+	afterEach(() => vi.unstubAllEnvs());
+
+	it("is read-only with the session-history reason, with the memory extension not loaded, and freed at shutdown", () => {
+		const { fire, write } = start("/elsewhere/sessions");
+		fire("session_start");
+		const blocked = write("/elsewhere/sessions/s.jsonl") as { block: boolean; reason: string };
+		expect(blocked.block).toBe(true);
+		expect(blocked.reason).toContain("session history");
+		expect(write("/elsewhere/other/a.txt")).toBeUndefined();
+		fire("session_shutdown");
+		expect(write("/elsewhere/sessions/s.jsonl")).toBeUndefined();
+	});
+
+	it("is not registered again when it is inside the default sessions directory", () => {
+		const { fire } = start("/agent-x/sessions/--p--");
+		fire("session_start");
+		expect(registeredSessionDirs()).toEqual([]);
+		fire("session_shutdown");
 	});
 });
