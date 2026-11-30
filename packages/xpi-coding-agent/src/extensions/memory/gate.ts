@@ -2,6 +2,7 @@
 // atomic write and one commit. Cheap string stages first. Later specs insert stages at the marked seam with `insertAfter`.
 
 import type { CompleteOptions, CompleteResult } from "../../core/side-call.ts";
+import { extractAnchors } from "./anchors.ts";
 import { stageAudience } from "./audience.ts";
 import { stageDuplicate } from "./dedup.ts";
 import { GateError } from "./errors.ts";
@@ -25,9 +26,11 @@ import { buildFrozenText, estimateTextTokens } from "./inject.ts";
 import { type ContextFile, coveredBy, refusalText } from "./instruction-files.ts";
 import { lint } from "./lint.ts";
 import { textProblem } from "./neutralise.ts";
-import { indexRel, type Layer, memoryRel, nameProblem, pendingRel } from "./paths.ts";
+import { gitToplevel, indexRel, type Layer, memoryRel, nameProblem, pendingRel } from "./paths.ts";
+import { defaultReview, type ReviewSettings, reviewAfterFor } from "./review.ts";
 import { secretProblem } from "./secrets.ts";
 import type { MemoryStore, Plan } from "./store.ts";
+import { leastUsedOrder, readUsage } from "./usage.ts";
 
 export { GateError };
 
@@ -39,6 +42,8 @@ export interface GateSettings {
 	dedup?: { enabled: boolean; model: string; timeoutMs: number; overlap: number };
 	/** Share of a sentence's 4-grams an instruction file must hold to refuse a save (spec 03 section 4). */
 	instructionOverlap?: number;
+	/** Review periods (spec 04); the defaults apply when absent. */
+	review?: ReviewSettings;
 }
 
 export interface GateEnv {
@@ -112,6 +117,12 @@ export interface SaveContext {
 	skipTaint?: boolean;
 	/** `created` and `session` of a memory being written over. */
 	existing?: Stored;
+	/** Set by the `anchors` stage: the paths the memory names that exist now (spec 04 section 2). */
+	anchors?: string[];
+	/** Set by the `review` stage. */
+	reviewAfter?: string;
+	/** The memory is confirmed by this write (the owner accepted it out of `pending/`). */
+	confirmed?: boolean;
 }
 
 export interface GateStage {
@@ -156,6 +167,9 @@ function candidate(c: SaveContext, now = c.today): Stored {
 	};
 	if (c.input.evidence !== undefined) memory.evidence = c.input.evidence;
 	if (c.input.check !== undefined) memory.check = c.input.check;
+	if (c.reviewAfter !== undefined) memory.reviewAfter = c.reviewAfter;
+	if (c.confirmed) memory.confirmed = now;
+	if (c.anchors !== undefined && c.anchors.length > 0) memory.anchors = c.anchors;
 	return memory;
 }
 
@@ -297,6 +311,22 @@ function stageTaint(c: SaveContext): void {
 	if (c.env.taint !== undefined && c.input.origin === "observed") c.hold = `tainted: ${c.env.taint}`;
 }
 
+function stageReview(c: SaveContext): void {
+	c.reviewAfter = reviewAfterFor(candidate(c), c.today, c.env.settings.review ?? defaultReview());
+}
+
+/** Paths the memory names that exist now (spec 04 section 2). Never fails a save. */
+async function stageAnchors(c: SaveContext): Promise<void> {
+	c.anchors = undefined;
+	try {
+		const root = c.layer === "project" && c.env.projectRoot ? await gitToplevel(c.env.projectRoot) : undefined;
+		const anchors = extractAnchors(`${c.input.description}\n${c.input.body}`, { layer: c.layer, root });
+		if (anchors.length === 0) return;
+		c.anchors = anchors;
+		c.notes.push(`anchors: ${anchors.length}`);
+	} catch {}
+}
+
 function estimateWith(env: GateEnv, global: readonly Stored[], project: readonly Stored[]): number {
 	const text = buildFrozenText({
 		global: sortMemories(global),
@@ -327,17 +357,12 @@ function capCheck(c: SaveContext, global: readonly Stored[], project: readonly S
 	}
 	const tokens = estimateWith(c.env, g, p);
 	if (tokens <= c.env.settings.maxIndexTokens) return;
-	const all = [...global, ...project];
-	const rank = [...all].sort((a, b) => {
-		const ao = a.origin === "observed" ? 0 : 1;
-		const bo = b.origin === "observed" ? 0 : 1;
-		return ao !== bo ? ao - bo : a.updated < b.updated ? -1 : a.updated > b.updated ? 1 : 0;
-	});
+	const rank = leastUsedOrder([...global, ...project], (m) => `${m.layer}/${m.name}`, readUsage(c.env.store.root));
 	const named = rank
 		.slice(0, 5)
 		.map((memory) => `${memory.layer}/${memory.name} (${memory.origin}, updated ${memory.updated})`);
 	throw new GateError(
-		`the memory index would be about ${tokens} tokens; the limit is ${c.env.settings.maxIndexTokens}. Nothing is truncated: remove or replace one first. Least recently updated: ${named.join("; ")}`,
+		`the memory index would be about ${tokens} tokens; the limit is ${c.env.settings.maxIndexTokens}. Nothing is truncated: remove or replace one first. Least used: ${named.join("; ")}`,
 	);
 }
 
@@ -360,6 +385,7 @@ export const SAVE_STAGES: GateStage[] = [
 	},
 	// spec 03: lint, audience, instruction-file check, duplicate check and quote judgement
 	{ name: "lint", run: stageLint },
+	{ name: "review", run: stageReview },
 	{ name: "audience", run: stageAudience },
 	{ name: "instruction-files", run: stageInstructionFiles },
 	{ name: "duplicate", run: stageDuplicate },
@@ -371,6 +397,7 @@ export const SAVE_STAGES: GateStage[] = [
 			capCheck(c, g.memories, p.memories);
 		},
 	},
+	{ name: "anchors", run: stageAnchors },
 ];
 
 export function insertAfter(name: string, stage: GateStage): void {
@@ -392,6 +419,8 @@ export interface SaveOptions {
 	op?: "accept";
 	/** A `pending/` file the same commit deletes (accepting a held memory). */
 	deletePending?: string;
+	/** The write confirms the memory (`confirmed` = today): the owner accepted it. */
+	confirmed?: boolean;
 }
 
 export async function saveMemory(env: GateEnv, input: SaveInput, options: SaveOptions = {}): Promise<SaveOutcome> {
@@ -405,6 +434,7 @@ export async function saveMemory(env: GateEnv, input: SaveInput, options: SaveOp
 		today: todayLocal(now),
 	};
 	if (options.skipTaint) c.skipTaint = true;
+	if (options.confirmed) c.confirmed = true;
 	for (const stage of SAVE_STAGES) await stage.run(c);
 	const memory = candidate(c);
 	const key = env.store.key;
@@ -520,6 +550,30 @@ export interface RemoveOutcome {
 	memory: Stored;
 }
 
+/** The one memory `name` (or `layer/name`) means, or a GateError (not found, or in both layers). */
+export async function locateMemory(env: GateEnv, ref: string): Promise<Stored> {
+	const explicit = ref.includes("/") ? parseRef(ref, "global") : undefined;
+	const layers: Layer[] = explicit
+		? [explicit.layer]
+		: env.store.key !== undefined && env.trusted
+			? ["global", "project"]
+			: ["global"];
+	const name = explicit ? explicit.name : ref;
+	const found: Stored[] = [];
+	for (const layer of layers) {
+		const contents = await env.store.readLayer(layer);
+		const hit = contents.memories.find((memory) => memory.name === name);
+		if (hit) found.push(hit);
+	}
+	if (found.length === 0) throw new GateError(`${SAFE_REF.test(ref) ? ref : "that memory"} does not exist`);
+	if (found.length > 1)
+		throw new GateError(`${name} exists in both layers: name it as global/${name} or project/${name}`);
+	const target = found[0] as Stored;
+	if (target.layer === "project" && !env.trusted)
+		throw new GateError("project memory is not available: this folder is not trusted");
+	return target;
+}
+
 export async function removeMemory(env: GateEnv, input: RemoveInput): Promise<RemoveOutcome> {
 	const nameBad = (ref: string) => {
 		const problem = nameProblem(parseRef(ref, "global").name);
@@ -537,26 +591,7 @@ export async function removeMemory(env: GateEnv, input: RemoveInput): Promise<Re
 		if (problem) throw new GateError(problem);
 	}
 	const key = env.store.key;
-	const explicit = input.name.includes("/") ? parseRef(input.name, "global") : undefined;
-	const layers: Layer[] = explicit
-		? [explicit.layer]
-		: key !== undefined && env.trusted
-			? ["global", "project"]
-			: ["global"];
-	const name = explicit ? explicit.name : input.name;
-	const found: Stored[] = [];
-	for (const layer of layers) {
-		const contents = await env.store.readLayer(layer);
-		const hit = contents.memories.find((memory) => memory.name === name);
-		if (hit) found.push(hit);
-	}
-	if (found.length === 0)
-		throw new GateError(`${SAFE_REF.test(input.name) ? input.name : "that memory"} does not exist`);
-	if (found.length > 1)
-		throw new GateError(`${name} exists in both layers: name it as global/${name} or project/${name}`);
-	const target = found[0] as Stored;
-	if (target.layer === "project" && !env.trusted)
-		throw new GateError("project memory is not available: this folder is not trusted");
+	const target = await locateMemory(env, input.name);
 	if (target.origin === "told") {
 		if (!input.evidence)
 			throw new GateError(
@@ -567,7 +602,7 @@ export async function removeMemory(env: GateEnv, input: RemoveInput): Promise<Re
 			throw new GateError(`${problem} The owner has not typed this in this session: tell the owner instead.`);
 	} else if (env.taint !== undefined) {
 		throw new GateError(
-			"this session read outside content, so it may not remove an observed memory: tell the owner instead.",
+			"this session read outside content, so it may not remove an observed memory: flag it with tools.memory__flag instead, or tell the owner.",
 		);
 	}
 	const file = memoryRel(target.layer, key, target.name);

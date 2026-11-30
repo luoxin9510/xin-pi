@@ -1,0 +1,90 @@
+// The two verdicts spec 04 adds to `save({ replaces })` and `remove` (section 5, decision 10): `flag` when the model doubts a
+// memory and does not know the right value, `confirm` when it checked and the memory holds. Both are files-and-commits like
+// every write; the owner's "still true" in `/memory review` shares the confirm code.
+
+import { renderMemory, type Stored } from "./format.ts";
+import { type GateEnv, GateError, locateMemory, todayLocal } from "./gate.ts";
+import { subjectOf } from "./git.ts";
+import { textProblem } from "./neutralise.ts";
+import { memoryRel } from "./paths.ts";
+import { defaultReview, reviewAfterFor } from "./review.ts";
+import { secretProblem } from "./secrets.ts";
+
+/** The longest `reason` of a flag (spec 04 section 1). */
+export const FLAG_REASON_MAX = 120;
+export const CONFIRM_HOW_MIN = 10;
+export const CONFIRM_HOW_MAX = 200;
+
+export const CONFIRM_TAINTED_TEXT =
+	"held: this session read outside content; ask the owner to confirm in /memory review";
+
+function oneLine(field: string, value: unknown, min: number, max: number): string {
+	if (typeof value !== "string" || value.trim() === "" || /[\r\n]/.test(value))
+		throw new GateError(`${field} must be one non-empty line`);
+	const text = value.trim();
+	if ([...text].length < min) throw new GateError(`${field} must be at least ${min} characters: say what you checked`);
+	if ([...text].length > max) throw new GateError(`${field} must be at most ${max} characters`);
+	const problem = textProblem(field, text) ?? secretProblem(field, text);
+	if (problem) throw new GateError(problem);
+	return text;
+}
+
+export interface VerdictOutcome {
+	layer: Stored["layer"];
+	name: string;
+	commit: string;
+	memory: Stored;
+}
+
+/** `suspect: <reason>` and a commit. No evidence (it removes nothing); allowed in a tainted session. */
+export async function flagMemory(env: GateEnv, input: { name: string; reason: string }): Promise<VerdictOutcome> {
+	const reason = oneLine("reason", input.reason, 1, FLAG_REASON_MAX);
+	const target = await locateMemory(env, input.name);
+	const file = memoryRel(target.layer, env.store.key, target.name);
+	const done = await env.store.transact([file], async () => {
+		const fresh = (await env.store.readLayer(target.layer)).memories.find((m) => m.name === target.name);
+		if (!fresh) throw new GateError(`${target.layer}/${target.name} no longer exists`);
+		const next: Stored = { ...fresh, suspect: reason };
+		return {
+			changes: [{ path: file, content: renderMemory(next) }],
+			subject: subjectOf("flag", `${target.layer}/${target.name}`, reason),
+			trailers: { Origin: "model", Session: env.sessionId },
+			result: next,
+		};
+	});
+	return { layer: target.layer, name: target.name, commit: done.commit, memory: done.result };
+}
+
+/** Sets `confirmed`, renews `review_after` and clears `suspect` in one commit. `how` is the model's check, absent for the owner. */
+export async function applyConfirm(
+	env: GateEnv,
+	target: Stored,
+	by: { origin: "model" | "owner"; how?: string },
+): Promise<VerdictOutcome> {
+	const file = memoryRel(target.layer, env.store.key, target.name);
+	const done = await env.store.transact([file], async () => {
+		const fresh = (await env.store.readLayer(target.layer)).memories.find((m) => m.name === target.name);
+		if (!fresh) throw new GateError(`${target.layer}/${target.name} no longer exists`);
+		const today = todayLocal(env.now);
+		const next: Stored = { ...fresh, confirmed: today };
+		delete next.suspect;
+		const reviewAfter = reviewAfterFor(next, today, env.settings.review ?? defaultReview());
+		if (reviewAfter === undefined) delete next.reviewAfter;
+		else next.reviewAfter = reviewAfter;
+		return {
+			changes: [{ path: file, content: renderMemory(next) }],
+			subject: subjectOf("confirm", `${target.layer}/${target.name}`, by.how ?? "still true"),
+			trailers: { Origin: by.origin, Session: env.sessionId, ...(by.how ? { How: by.how } : {}) },
+			result: next,
+		};
+	});
+	return { layer: target.layer, name: target.name, commit: done.commit, memory: done.result };
+}
+
+/** The model confirms a memory after checking it. Refused in a tainted session: hostile content must not extend what it planted. */
+export async function confirmMemory(env: GateEnv, input: { name: string; how: string }): Promise<VerdictOutcome> {
+	if (env.taint !== undefined) throw new GateError(CONFIRM_TAINTED_TEXT);
+	const how = oneLine("how", input.how, CONFIRM_HOW_MIN, CONFIRM_HOW_MAX);
+	const target = await locateMemory(env, input.name);
+	return applyConfirm(env, target, { origin: "model", how });
+}

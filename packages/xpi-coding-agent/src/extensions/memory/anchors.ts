@@ -1,0 +1,156 @@
+// Anchors (spec 04 sections 2 and 3, decision 9): the paths a memory names that exist when it is saved, and the `stat`
+// check at the start of a session. No file is read and nothing leaves the machine. An anchor proves only that a path
+// exists, not that the memory about it is still right.
+
+import { statSync } from "node:fs";
+import { homedir } from "node:os";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import type { Layer } from "./paths.ts";
+
+export const MAX_ANCHORS = 8;
+/** Anchors checked per session start; the rest are reported "not checked". */
+export const CHECK_BUDGET = 200;
+
+const KNOWN_EXTENSIONS = "ts tsx js mjs cjs json md py rs go sh yml yaml toml c h cpp css html".split(" ");
+const BARE_FILE = new RegExp(`^[A-Za-z0-9_.@+-]+\\.(?:${KNOWN_EXTENSIONS.join("|")})$`);
+/** A run of the characters a path is written with; CJK text and spaces end it. */
+const RUN = /[A-Za-z0-9_.~/@+-]+/g;
+const URL_RE = /[A-Za-z][A-Za-z0-9+.-]*:\/\/\S*/g;
+const GLOB_CHARS = "*?{<[";
+
+export interface ExtractOptions {
+	layer: Layer;
+	/** The project root of the session's checkout; undefined for a global memory or outside a project. */
+	root: string | undefined;
+	home?: string;
+	/** Whether a path exists (a `stat` that does not throw). */
+	exists?: (path: string) => boolean;
+}
+
+export function pathExists(path: string): boolean {
+	try {
+		statSync(path);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/** The tokens of `text` that look like a path, in order of appearance, without duplicates. */
+export function candidatePaths(text: string): string[] {
+	const flat = text.replace(URL_RE, (m) => " ".repeat(m.length));
+	const out: string[] = [];
+	for (const match of flat.matchAll(RUN)) {
+		const start = match.index ?? 0;
+		const end = start + match[0].length;
+		// A glob or a template is not a path: `src/*.ts` splits into `src/` and `.ts` around the star.
+		const before = flat[start - 1];
+		const after = flat[end];
+		if ((before !== undefined && GLOB_CHARS.includes(before)) || (after !== undefined && GLOB_CHARS.includes(after)))
+			continue;
+		const token = match[0].replace(/[.,;:!?-]+$/, "");
+		if (token === "" || token === "." || token === ".." || /^[./~]+$/.test(token)) continue;
+		if (!(token.includes("/") || BARE_FILE.test(token))) continue;
+		if (!out.includes(token)) out.push(token);
+	}
+	return out;
+}
+
+/** `~` collapsed for storage in a file that may move between machines with the same home layout. */
+function collapseHome(path: string, home: string): string {
+	return path === home ? "~" : path.startsWith(home + sep) ? `~/${path.slice(home.length + 1)}` : path;
+}
+
+/** The anchors to store for a memory: candidates that exist now, at most {@link MAX_ANCHORS}. */
+export function extractAnchors(text: string, options: ExtractOptions): string[] {
+	const exists = options.exists ?? pathExists;
+	const home = options.home ?? homedir();
+	const out: string[] = [];
+	for (const token of candidatePaths(text)) {
+		if (out.length >= MAX_ANCHORS) break;
+		let absolute: string | undefined;
+		if (token.startsWith("~/")) absolute = join(home, token.slice(2));
+		else if (isAbsolute(token)) absolute = token;
+		else if (options.layer === "project" && options.root !== undefined) absolute = resolve(options.root, token);
+		if (absolute === undefined || !exists(absolute)) continue;
+		let stored: string;
+		if (options.layer === "project" && options.root !== undefined) {
+			const rel = relative(options.root, absolute);
+			stored =
+				rel !== "" && !rel.startsWith("..") && !isAbsolute(rel)
+					? rel.split(sep).join("/")
+					: collapseHome(absolute, home);
+		} else stored = collapseHome(absolute, home);
+		if (!out.includes(stored)) out.push(stored);
+	}
+	return out;
+}
+
+/** The absolute path of a stored anchor, for a layer and the root of this session's checkout. */
+export function resolveAnchor(anchor: string, root: string | undefined, home = homedir()): string | undefined {
+	if (anchor === "~") return home;
+	if (anchor.startsWith("~/")) return join(home, anchor.slice(2));
+	if (isAbsolute(anchor)) return anchor;
+	return root === undefined ? undefined : resolve(root, anchor);
+}
+
+export interface AnchorFailure {
+	/** `global/name` or `project/name` */
+	ref: string;
+	/** The anchors that do not exist, in the memory's order. */
+	missing: string[];
+}
+
+export interface AnchorCheck {
+	/** Memories whose anchors all exist (at least one anchor). */
+	passed: string[];
+	failed: AnchorFailure[];
+	/** Memories left unchecked because the budget ran out. */
+	notChecked: string[];
+	checked: number;
+}
+
+export interface CheckItem {
+	ref: string;
+	layer: Layer;
+	anchors: readonly string[];
+}
+
+/**
+ * `stat` every anchor, up to `budget`. A project memory is checked against `root`; with no root it is not checked at all
+ * (the session is in another folder than the one that wrote it). A `stat` that throws counts as not found.
+ */
+export function checkAnchors(
+	items: readonly CheckItem[],
+	root: string | undefined,
+	options: { budget?: number; home?: string; exists?: (path: string) => boolean } = {},
+): AnchorCheck {
+	const exists = options.exists ?? pathExists;
+	let budget = options.budget ?? CHECK_BUDGET;
+	const result: AnchorCheck = { passed: [], failed: [], notChecked: [], checked: 0 };
+	for (const item of items) {
+		if (item.anchors.length === 0) continue;
+		if (item.layer === "project" && root === undefined) continue;
+		if (item.anchors.length > budget) {
+			result.notChecked.push(item.ref);
+			budget = 0;
+			continue;
+		}
+		const missing: string[] = [];
+		for (const anchor of item.anchors) {
+			budget--;
+			result.checked++;
+			const path = resolveAnchor(anchor, item.layer === "project" ? root : undefined, options.home);
+			let found = false;
+			try {
+				found = path !== undefined && exists(path);
+			} catch {
+				found = false;
+			}
+			if (!found) missing.push(anchor);
+		}
+		if (missing.length === 0) result.passed.push(item.ref);
+		else result.failed.push({ ref: item.ref, missing });
+	}
+	return result;
+}
