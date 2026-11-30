@@ -2,7 +2,7 @@
 // atomic write and one commit. Cheap string stages first. Later specs insert stages at the marked seam with `insertAfter`.
 
 import type { CompleteOptions, CompleteResult } from "../../core/side-call.ts";
-import { extractAnchors } from "./anchors.ts";
+import { checkAnchors, extractAnchors } from "./anchors.ts";
 import { stageAudience } from "./audience.ts";
 import { stageDuplicate } from "./dedup.ts";
 import { GateError } from "./errors.ts";
@@ -158,7 +158,7 @@ function fieldsOf(input: SaveInput): Array<[string, string | undefined]> {
 }
 
 function candidate(c: SaveContext, now = c.today): Stored {
-	const same = c.sameBody ? c.existing : undefined;
+	const same = c.sameBody ? c.target : undefined;
 	const memory: Stored = {
 		layer: c.layer,
 		name: c.input.name,
@@ -307,13 +307,12 @@ function replaceRules(
 	}
 	if (c.target && !c.existing && c.target.layer === c.layer && c.target.name === input.name) c.existing = c.target;
 	// Decision 52: rewriting a memory with its own body is not a confirmation.
+	// Same words under another name are the same memory: a rename must not clear the suspect mark or renew the dates.
+	const words = (text: string): string => text.replace(/\r\n/g, "\n").trimEnd();
 	c.sameBody =
 		c.target !== undefined &&
-		c.existing !== undefined &&
-		c.existing.name === c.target.name &&
-		c.existing.layer === c.target.layer &&
-		c.existing.origin === input.origin &&
-		c.existing.body.trimEnd() === input.body.trimEnd() &&
+		c.target.origin === input.origin &&
+		words(c.target.body) === words(input.body) &&
 		!c.confirmed;
 	if (c.sameBody && !c.notes.includes(SAME_BODY_NOTE)) c.notes.push(SAME_BODY_NOTE);
 }
@@ -344,6 +343,20 @@ export async function anchorsFor(env: GateEnv, layer: Layer, text: string): Prom
 	try {
 		const root = layer === "project" && env.projectRoot ? await gitToplevel(env.projectRoot) : undefined;
 		return extractAnchors(text, { layer, root });
+	} catch {
+		return [];
+	}
+}
+
+/** The anchors among `anchors` that do not exist now (a model confirm keeps these: it must not clear them unverified). Never throws. */
+export async function missingAnchors(env: GateEnv, layer: Layer, anchors: readonly string[]): Promise<string[]> {
+	try {
+		const root = layer === "project" && env.projectRoot ? await gitToplevel(env.projectRoot) : undefined;
+		if (layer === "project" && root === undefined) return [];
+		const check = checkAnchors([{ ref: "x", layer, anchors: [...anchors] }], root, {
+			budget: Number.MAX_SAFE_INTEGER,
+		});
+		return check.failed.flatMap((f) => f.missing);
 	} catch {
 		return [];
 	}

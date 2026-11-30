@@ -31,11 +31,10 @@ export interface ExtractOptions {
 
 /** File names every repository has: they exist whatever the memory says, so they prove nothing (decision 51). */
 const COMMON_NAMES = new Set(
-	"package.json package-lock.json .gitignore tsconfig.json Cargo.toml go.mod pyproject.toml Makefile Dockerfile".split(
-		" ",
-	),
+	"package.json package-lock.json .gitignore tsconfig.json Cargo.toml go.mod pyproject.toml".split(" "),
 );
-const COMMON_PREFIXES = ["readme", "license", "changelog"];
+const COMMON_STEMS = /^(readme|license|licence|changelog)(\.(md|txt|rst|markdown))?$/i;
+const COMMON_BUILD = /^(makefile|gnumakefile|dockerfile)$/i;
 const TMP_ROOTS = ["/tmp", "/private/tmp"];
 
 const underTmp = (path: string): boolean => TMP_ROOTS.some((root) => path === root || path.startsWith(`${root}/`));
@@ -43,12 +42,13 @@ const underTmp = (path: string): boolean => TMP_ROOTS.some((root) => path === ro
 /** Whether `absolute` (written as `token`) is too common or too loose to anchor a memory (decision 51). */
 export function weakAnchor(token: string, absolute: string, home: string): boolean {
 	if (token.endsWith("/")) return true;
-	if (underTmp(token) || underTmp(absolute)) return true;
-	if (dirname(absolute) === home && basename(absolute).startsWith(".")) return true;
+	// Both rules read the path as the memory wrote it: a relative path under a project that lives in /tmp is a fine anchor.
+	if (underTmp(token)) return true;
+	const written = token.startsWith("~/") || isAbsolute(token);
+	if (written && dirname(absolute) === home && basename(absolute).startsWith(".")) return true;
 	const name = basename(absolute);
 	if (COMMON_NAMES.has(name)) return true;
-	const lower = name.toLowerCase();
-	return COMMON_PREFIXES.some((prefix) => lower.startsWith(prefix));
+	return COMMON_STEMS.test(name) || COMMON_BUILD.test(name);
 }
 
 function isRegularFile(path: string): boolean {

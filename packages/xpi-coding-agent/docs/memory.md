@@ -163,14 +163,16 @@ index): check a marked memory before using it, and say that something comes from
 extension, an absolute or `~/` path; URLs and globs are skipped) and keeps the ones that exist right now and are a specific source
 file, at most 8, as `anchors:` in
 the file (relative to the project root for a project memory, absolute with `~` for a global one; a global memory drops relative
-ones). A directory, `/tmp` (and anything under it), a dotfile in the home directory and a common file name (`package.json`,
-`package-lock.json`, `README*`, `LICENSE*`, `CHANGELOG*`, `.gitignore`, `tsconfig.json`, `Cargo.toml`, `go.mod`, `pyproject.toml`,
-`Makefile`, `Dockerfile`) are not anchors: they exist anyway and prove nothing. The save result says `anchors: N`. When a new session starts, each anchor is checked with `stat` (no file is read; at most 200
+ones). A directory, `/tmp` and `/private/tmp` (and anything under them; only these two count as temp, not `os.tmpdir()` elsewhere), a dotfile in the home directory and a common file name (`package.json`,
+`package-lock.json`, `README`, `LICENSE`, `CHANGELOG` (with or without `.md`, `.txt`, `.rst`; a source file such as `src/README.ts` is a fine anchor), `.gitignore`, `tsconfig.json`, `Cargo.toml`, `go.mod`, `pyproject.toml`,
+`Makefile`, `GNUmakefile`, `Dockerfile` in any case) are not anchors: they exist anyway and prove nothing. The save result says `anchors: N`. When a new session starts, each anchor is checked with `stat` (no file is read; at most 200
 per start; a check that throws counts as not found). A path that is gone puts `(unverified: <path> not found)` on the memory's line.
-An anchor proves only that the path exists, not that the memory about it is right. When you or the model confirm a memory, or you
-edit it, the anchors are taken again from its current words and only paths that exist now are kept, so an `(unverified)` mark does not
-outlive the verdict. A start check that runs out of its 200-`stat` budget leaves the rest "not checked" (the `/memory` header shows
-the count).
+An anchor proves only that the path exists, not that the memory about it is right. When you confirm a memory or edit it, the anchors are
+taken again from its current words and only paths that exist now are kept, so an `(unverified)` mark does not outlive the verdict.
+The model's `memory__confirm` also takes them again, but keeps a stored anchor that is gone: it cannot clear `(unverified)` without
+verifying. A start check that runs out of its 200-`stat` budget leaves the rest "not checked" (the `/memory` header shows the
+count). Each step has its own 200-`stat` budget: the staleness report, the archive pass and the re-check under the archive lock. An
+archive candidate whose anchors were not checked (its step's budget ran out) is not archived; it waits for the next session.
 
 **Review dates.** `review_after` is written at save, by `confirm` and by an edit:
 
@@ -190,7 +192,7 @@ temporary, this sprint, ongoing, 进行中, 待定, 等待, 评审中, 未合并
 | Every anchor passes at session start, and the text has no state words | the due date moves to the pass day plus the period (recorded in `usage.json`, not committed); applies to `project` and `reference` memories, `told` ones included, and to `observed` ones. **Never** for a memory with state words: a file that still exists says nothing about "PR open" |
 | You confirm ("still true" in `/memory review`), edit (`/memory edit`) or restore a memory, or accept a pending item | `confirmed` and `review_after` renewed, `suspect` cleared; one commit |
 | The model confirms after a check (`memory__confirm`) | the same, `Origin: model`, the check in the commit body; refused in a session that read outside content |
-| `save({ replaces })` | a new `updated` and `review_after`; **unless the body is the same as the replaced memory's**: then nothing is renewed (`updated`, `review_after`, `confirmed`, `suspect` and `anchors` stay), the save is not refused, and its note points to `memory__confirm`; a rewrite that changes nothing at all makes no commit |
+| `save({ replaces })` | a new `updated` and `review_after`; **unless the body is the same as the replaced memory's** (compared after `\r\n` to `\n` and without trailing whitespace, under whatever name the new memory has): then nothing is renewed (`updated`, `review_after`, `confirmed`, `suspect` and `anchors` stay), the save is not refused, and its note points to `memory__confirm`; a rewrite that changes nothing at all makes no commit |
 | A read of the file, the memory being in the index | nothing (the read is counted in `usage.json`) |
 
 **Marks.** A line carries up to three, in this order: `(unverified: <path> not found)` (`+N more` for several), `(review due)`,

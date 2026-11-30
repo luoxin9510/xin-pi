@@ -57,6 +57,8 @@ export function archiveCandidates(
 				{ budget, ...(probe.exists ? { exists: probe.exists } : {}), ...(probe.home ? { home: probe.home } : {}) },
 			);
 			budget = Math.max(0, budget - check.checked);
+			// Not checked (budget used up): not archived on a guess, left for the next session.
+			if (check.notChecked.length > 0) continue;
 			if (check.passed.length > 0) {
 				anchorPassed = today;
 				date = archiveDate(memory, review, anchorPassed);

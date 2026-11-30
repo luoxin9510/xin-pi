@@ -295,6 +295,31 @@ describe("anchors: the check", () => {
 	});
 });
 
+describe("anchors: a project or home under /tmp", () => {
+	it("the /tmp rule reads the path as written, so a relative path under a /tmp root is an anchor", () => {
+		const exists = () => true;
+		const opts = { layer: "project" as const, root: "/tmp/proj", home: "/tmp/home", exists };
+		expect(extractAnchors("src/x.ts /tmp/proj/src/y.ts /private/tmp/z.ts ~/.zshrc ~/notes.md", opts)).toEqual([
+			"src/x.ts",
+			"~/notes.md",
+		]);
+		expect(
+			extractAnchors("/srv/app/main.ts ~/a.md", { layer: "global", root: undefined, home: "/tmp/home", exists }),
+		).toEqual(["/srv/app/main.ts", "~/a.md"]);
+	});
+});
+
+describe("anchors: common names by stem", () => {
+	it("README/LICENSE/CHANGELOG by stem and Makefile/Dockerfile in any case are weak; source files named like them are not", () => {
+		const exists = () => true;
+		const out = extractAnchors(
+			"src/README.ts src/licenseCheck.ts src/changelogParser.ts README.md docs/LICENSE.txt makefile GNUmakefile dockerfile",
+			{ layer: "project", root: "/r", exists },
+		);
+		expect(out).toEqual(["src/README.ts", "src/licenseCheck.ts", "src/changelogParser.ts"]);
+	});
+});
+
 describe("review: periods, state words and due dates", () => {
 	it("parses periods and settings", () => {
 		expect(parsePeriod("6m")).toEqual({ n: 6, unit: "m" });
@@ -704,6 +729,26 @@ describe("replaces with the same body (decision 52)", () => {
 		expect(after.anchors).toEqual(before.anchors);
 	});
 
+	it("renaming with the same body (trailing blanks) keeps suspect, dates and anchors", async () => {
+		const { later, store } = await seeded();
+		const before = read(store);
+		await saveMemory(
+			later,
+			observed({
+				replaces: "side-call-note",
+				name: "renamed-note",
+				body: `${observed().body}\n\n`,
+			}),
+		);
+		const parsed = parseMemory(readFileSync(join(store.root, "projects", KEY, "renamed-note.md"), "utf8"));
+		if ("error" in parsed) throw new Error(parsed.error);
+		expect(parsed.memory.suspect).toBe("looks off");
+		expect(parsed.memory.updated).toBe("2026-01-10");
+		expect(parsed.memory.reviewAfter).toBe(before.reviewAfter);
+		expect(parsed.memory.anchors).toEqual(before.anchors);
+		expect(existsSync(join(store.root, "projects", KEY, "side-call-note.md"))).toBe(false);
+	});
+
 	it("an identical rewrite changes nothing and makes no commit", async () => {
 		const { later, store } = await seeded();
 		await saveMemory(later, observed({ replaces: "side-call-note", description: "d2" }));
@@ -765,13 +810,23 @@ describe("anchors after a verdict", () => {
 		expect(await marks()).toBeUndefined();
 	});
 
-	it("the model's confirm re-extracts anchors too; a memory left with none has no anchors line", async () => {
+	it("the model's confirm keeps a stored anchor that is gone: it cannot clear (unverified) without verifying", async () => {
 		const { env, store, repo, marks } = await goneAnchor();
-		rmSync(join(repo, "src", "core", "other.ts"));
 		await confirmMemory(env, { name: "side-call-note", how: "read the files, the helper moved" });
-		expect((await store.readLayer("project")).memories[0]?.anchors).toBeUndefined();
-		expect(readFileSync(join(store.root, "projects", KEY, "side-call-note.md"), "utf8")).not.toContain("anchors:");
+		expect((await store.readLayer("project")).memories[0]?.anchors).toEqual([
+			"src/core/other.ts",
+			"src/core/side-call.ts",
+		]);
+		expect(await marks()).toContain("(unverified: src/core/side-call.ts not found)");
+		// the owner's confirm recomputes wholesale
+		const target = (await store.readLayer("project")).memories[0] as Stored;
+		await applyConfirm(env, target, { origin: "owner" });
+		expect((await store.readLayer("project")).memories[0]?.anchors).toEqual(["src/core/other.ts"]);
 		expect(await marks()).toBeUndefined();
+		// a memory left with no anchors at all has no anchors line
+		rmSync(join(repo, "src", "core", "other.ts"));
+		await applyConfirm(env, (await store.readLayer("project")).memories[0] as Stored, { origin: "owner" });
+		expect(readFileSync(join(store.root, "projects", KEY, "side-call-note.md"), "utf8")).not.toContain("anchors:");
 	});
 
 	it("refreshAnchors (the owner's edit) takes the anchors from the edited words", async () => {
@@ -854,8 +909,9 @@ describe("archive", () => {
 		};
 		expect(archiveCandidates(memories, review, usage, "2026-05-11", { root: repo, exists })).toEqual([]);
 		expect(stats).toEqual([join(repo, "src/core/side-call.ts")]);
+		// budget used up: not checked, so not archived on a guess (left for the next session)
 		expect(archiveCandidates(memories, review, usage, "2026-05-11", { root: repo, exists, budget: 0 })).toHaveLength(
-			1,
+			0,
 		);
 		expect(archiveCandidates(memories, review, usage, "2026-05-11", { root: undefined, exists })).toHaveLength(1);
 	});
