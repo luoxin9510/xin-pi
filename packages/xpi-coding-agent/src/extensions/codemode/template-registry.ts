@@ -22,8 +22,6 @@ export interface ScanTemplateOptions {
 	projectDir?: string;
 	skills: { name: string; baseDir: string }[];
 	extensions: { name: string; dir: string }[];
-	/** Whether a namespace of that identifier has tools in this session. */
-	hasNamespace(identifier: string): boolean;
 }
 
 export interface TemplateScanResult {
@@ -33,8 +31,6 @@ export interface TemplateScanResult {
 	diagnostics: string[];
 	/** Problems that skip nothing, each prefixed with `warning: `. */
 	warnings: string[];
-	/** Dotted names of the templates hidden because their `mcp__` namespace has no tools. */
-	hidden: string[];
 }
 
 interface SourceRoot {
@@ -76,7 +72,6 @@ function sortTemplates(templates: CodemodeTemplate[]): void {
 export function scanTemplateSources(options: ScanTemplateOptions): TemplateScanResult {
 	const diagnostics: string[] = [];
 	const warnings: string[] = [];
-	const hidden: string[] = [];
 
 	const roots: SourceRoot[] = [];
 	if (options.projectDir !== undefined) roots.push({ dir: options.projectDir, origin: "project" });
@@ -142,17 +137,6 @@ export function scanTemplateSources(options: ScanTemplateOptions): TemplateScanR
 					if (template) group.push(template);
 				}
 			}
-			if (namespace.startsWith("mcp__") && !options.hasNamespace(namespace)) {
-				if (group.length > 0) {
-					hidden.push(...group.map(templateDottedName));
-					diagnostics.push(
-						`${entry.path}: no tools for ${namespace} (server not configured or not connected); hidden templates: ${group
-							.map((template) => template.name)
-							.join(", ")}`,
-					);
-				}
-				continue;
-			}
 			directoryNamespaces.add(namespace);
 			found.push(...group);
 		}
@@ -188,7 +172,30 @@ export function scanTemplateSources(options: ScanTemplateOptions): TemplateScanR
 	}
 	accepted.push(...survivors.slice(0, MAX_TEMPLATES));
 	sortTemplates(accepted);
-	return { templates: accepted, diagnostics, warnings, hidden };
+	return { templates: accepted, diagnostics, warnings };
+}
+
+/** Whether a template belongs to an `mcp__<server>` directory, whose visibility depends on the server. */
+export function isMcpTemplate(template: CodemodeTemplate): boolean {
+	return template.namespace?.startsWith("mcp__") === true;
+}
+
+/**
+ * Splits the scanned templates by whether their `mcp__` namespace has tools (or is still connecting) right now.
+ * Visibility is decided when the templates are used, not when the directories are read: the MCP extension loads after
+ * codemode, so at the first scan no server has registered anything yet.
+ */
+export function partitionTemplates(
+	templates: readonly CodemodeTemplate[],
+	hasNamespace: (identifier: string) => boolean,
+): { visible: CodemodeTemplate[]; hidden: CodemodeTemplate[] } {
+	const visible: CodemodeTemplate[] = [];
+	const hidden: CodemodeTemplate[] = [];
+	for (const template of templates) {
+		if (isMcpTemplate(template) && !hasNamespace(template.namespace!)) hidden.push(template);
+		else visible.push(template);
+	}
+	return { visible, hidden };
 }
 
 /** The distinct words of the bodies of `templates`, for reach analysis of the tools they call. */

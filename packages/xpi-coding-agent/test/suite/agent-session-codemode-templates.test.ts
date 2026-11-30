@@ -345,3 +345,143 @@ describe("template session trust and skills", () => {
 		expect(loader.load("ticket-triage")).toMatchObject({ missing: expect.arrayContaining(["Task"]) });
 	});
 });
+
+// The MCP extension loads after codemode: at codemode's `session_start` no server has said anything yet, and its tools
+// register later. Templates of `mcp__<server>/` must still show up, counted on the line of the server.
+describe("mcp__ templates with a server that comes after codemode", () => {
+	const FIND = `/**
+ * Find a fixture by query.
+ *
+ * @param {string} params.q - Query.
+ * @returns {Promise<string>} The match.
+ */
+export default async function lookup(params) {
+  return "found " + (await tools.mcp__fixture__find({ q: params.q }));
+}
+`;
+	const harnesses: Harness[] = [];
+	let agentDir: string;
+
+	beforeEach(() => {
+		agentDir = mkdtempSync(join(tmpdir(), "xpi-templates-mcp-"));
+		vi.stubEnv("XPI_CODING_AGENT_DIR", agentDir);
+		mkdirSync(join(agentDir, "codemode-templates", "mcp__fixture"), { recursive: true });
+		writeFileSync(join(agentDir, "codemode-templates", "mcp__fixture", "lookup.js"), FIND);
+		mkdirSync(join(agentDir, "codemode-templates", "mcp__ghost"), { recursive: true });
+		writeFileSync(join(agentDir, "codemode-templates", "mcp__ghost", "boo.js"), MINE);
+	});
+
+	afterEach(() => {
+		while (harnesses.length > 0) harnesses.pop()?.cleanup();
+		vi.unstubAllEnvs();
+		rmSync(agentDir, { recursive: true, force: true });
+	});
+
+	const findSchema = Type.Object({ q: Type.String({ description: "Query" }) });
+	const findTool = (): ReturnType<typeof createToolDefinitionFromAgentTool> => ({
+		...createToolDefinitionFromAgentTool({
+			name: "mcp__fixture__find",
+			label: "Find",
+			description: "Find a fixture.",
+			parameters: findSchema,
+			execute: async (_id, params: { q: string }) => ({
+				content: [{ type: "text", text: `hit ${params.q}` }],
+				details: {},
+			}),
+		} as AgentTool),
+		namespace: { name: "mcp__fixture", description: "Fixture server" },
+	});
+
+	/** An extension that stands in for MCP: it is loaded after codemode and speaks on the same channels. */
+	function stubMcp(mode: "late" | "at-start") {
+		let api: ExtensionAPI | undefined;
+		const factory = (pi: ExtensionAPI) => {
+			api = pi;
+			pi.on("session_start", () => {
+				if (mode === "late") pi.events.emit("mcp:pending-namespaces", [{ name: "mcp__fixture" }]);
+				else {
+					pi.registerTool(findTool());
+					pi.events.emit("mcp:connected-namespaces", ["mcp__fixture"]);
+					pi.events.emit("mcp:pending-namespaces", []);
+				}
+			});
+		};
+		const connect = () => {
+			api?.registerTool(findTool());
+			api?.events.emit("mcp:connected-namespaces", ["mcp__fixture"]);
+			api?.events.emit("mcp:pending-namespaces", []);
+		};
+		return { factory, connect };
+	}
+
+	async function setup(mode: "late" | "at-start") {
+		const stub = stubMcp(mode);
+		const notifications: string[] = [];
+		const harness = await createHarness({
+			initialActiveToolNames: ["codemode"],
+			extensionFactories: [createCodemodeExtension(), stub.factory],
+		});
+		harnesses.push(harness);
+		await harness.session.bindExtensions({
+			uiContext: createTestUiContext({ notify: (message) => notifications.push(message) }),
+		});
+		return { harness, stub, notifications };
+	}
+
+	const description = (harness: Harness) =>
+		harness.session.agent.state.tools.find((tool) => tool.name === "codemode")?.description ?? "";
+	const announcements = (harness: Harness) =>
+		harness.session.messages.filter(
+			(message) => message.role === "custom" && message.customType === "codemode-namespaces",
+		);
+
+	it("counts the templates of a server that is still connecting, announces its line with them, and runs them", async () => {
+		const { harness, stub, notifications } = await setup("late");
+		harness.setResponses([fauxAssistantMessage("ready")]);
+		await harness.session.prompt("start");
+		const frozen = description(harness);
+		expect(frozen).toContain("- mcp__fixture: (connecting, 1 template)");
+		// The server that was never configured is reported once, the one that is connecting never.
+		expect(notifications.filter((text) => text.includes("hidden templates: boo"))).toHaveLength(1);
+		expect(notifications.some((text) => text.includes("mcp__fixture"))).toBe(false);
+
+		stub.connect();
+		await vi.waitFor(() => expect(announcements(harness)).toHaveLength(1));
+		const announced = JSON.stringify(announcements(harness)[0]);
+		expect(announced).toContain("- mcp__fixture: Fixture server (1 tool, 1 template)");
+		// The template was counted at the freeze and on the announced line: no second message for it.
+		expect(announced).not.toContain("new template");
+		expect(description(harness)).toBe(frozen);
+
+		const result = await run(
+			harness,
+			`return { ns: await describeNamespace("mcp__fixture"), out: await templates.mcp__fixture.lookup({ q: "a" }) }`,
+		);
+		const value = JSON.parse(resultText(result)) as { ns: string; out: string };
+		expect(value.ns).toContain("Templates (call as templates.mcp__fixture.<name>(params)):");
+		expect(value.ns).toContain("lookup({ q: string }): string");
+		expect(value.out).toBe("found hit a");
+		// Still reported once, not again after the server connected.
+		expect(notifications.filter((text) => text.includes("hidden templates: boo"))).toHaveLength(1);
+	});
+
+	it("counts the templates of a server that is connected when the description freezes", async () => {
+		const { harness } = await setup("at-start");
+		harness.setResponses([fauxAssistantMessage("ready")]);
+		await harness.session.prompt("start");
+		expect(description(harness)).toContain("- mcp__fixture: Fixture server (1 tool, 1 template)");
+		const result = await run(
+			harness,
+			`return { ns: await describeNamespace("mcp__fixture"), out: await templates.mcp__fixture.lookup({ q: "b" }) }`,
+		);
+		const value = JSON.parse(resultText(result)) as { ns: string; out: string };
+		expect(value.ns).toContain("Templates (call as templates.mcp__fixture.<name>(params)):");
+		expect(value.out).toBe("found hit b");
+		expect(announcements(harness)).toHaveLength(0);
+	});
+
+	it("says nothing about hidden templates before MCP could have spoken", async () => {
+		const { notifications } = await setup("late");
+		expect(notifications.filter((text) => text.includes("hidden templates"))).toEqual([]);
+	});
+});

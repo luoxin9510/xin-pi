@@ -11,6 +11,8 @@ import { templateDottedName } from "./templates.ts";
 import { MY_TEMPLATES, type NamespaceChange, renderIndexLine, type TemplateChange } from "./tool.ts";
 
 export const CODEMODE_NAMESPACES_MESSAGE_TYPE = "codemode-namespaces";
+/** Session entry (not shown to the model) that records the templates the committed description counted. */
+export const CODEMODE_TEMPLATES_ENTRY_TYPE = "codemode-templates-counted";
 
 /** Servers that connect together are one message: the timer restarts with every change, up to {@link MAX_WAIT_MS}. */
 const DEBOUNCE_MS = 250;
@@ -29,6 +31,8 @@ export interface NamespacesDetails {
 	empty?: string[];
 	/** Templates that appeared or went away after the text was committed, by dotted name (`ns.name`, or `name`). */
 	templates?: { added: string[]; removed: string[] };
+	/** Templates that the lines of `added` count (`, N templates`), by dotted name. Recorded for a resume, not shown. */
+	counted?: string[];
 }
 
 /** `ns.name` to its namespace (`my_templates` for a template in no group) and name. */
@@ -136,7 +140,33 @@ export function readAnnouncedTemplates(entries: readonly SessionEntry[]): Set<st
 	return announced;
 }
 
+/**
+ * The templates the model knows of on a branch: those the committed description counted (the last
+ * `codemode-templates-counted` entry), plus the ones counted by announced lines and announced as new, minus the ones
+ * announced as removed. `undefined` for a branch without that entry.
+ */
+export function readKnownTemplates(entries: readonly SessionEntry[]): Set<string> | undefined {
+	let known: Set<string> | undefined;
+	for (const entry of entries) {
+		if (entry.type === "custom" && entry.customType === CODEMODE_TEMPLATES_ENTRY_TYPE) {
+			const names = (entry.data as { names?: unknown } | undefined)?.names;
+			known = new Set(Array.isArray(names) ? names.filter((name): name is string => typeof name === "string") : []);
+		} else if (known && entry.type === "custom_message" && entry.customType === CODEMODE_NAMESPACES_MESSAGE_TYPE) {
+			const details = entry.details as NamespacesDetails | undefined;
+			for (const name of [...(details?.templates?.added ?? []), ...(details?.counted ?? [])]) known.add(name);
+			for (const name of details?.templates?.removed ?? []) known.delete(name);
+		}
+	}
+	return known;
+}
+
 export interface Announcer {
+	/** Templates that an announced namespace line counts; they go out with that message, as a record. */
+	covered(names: readonly string[]): void;
+	/** The description was committed counting these templates: record them on the branch. */
+	recordCounted(names: readonly string[]): void;
+	/** The dotted names of the templates the model knows of (see {@link readKnownTemplates}). */
+	knownTemplates(): string[] | undefined;
 	/** A template appeared or went away; one message at once. */
 	notifyTemplates(change: TemplateChange): void;
 	/** Dotted names of the templates announced so far. */
@@ -154,6 +184,7 @@ export interface Announcer {
 export function createAnnouncer(pi: ExtensionAPI): Announcer {
 	let announced = new Map<string, string>();
 	let announcedTemplates = new Set<string>();
+	let known: Set<string> | undefined;
 	let queued: NamespacesDetails = { added: [], removed: [], unavailable: [], empty: [] };
 	let timer: NodeJS.Timeout | undefined;
 	let firstQueuedAt = 0;
@@ -190,8 +221,24 @@ export function createAnnouncer(pi: ExtensionAPI): Announcer {
 	};
 
 	return {
+		covered(names) {
+			if (names.length === 0) return;
+			if (known) for (const name of names) known.add(name);
+			queued.counted = [...new Set([...(queued.counted ?? []), ...names])];
+		},
+		recordCounted(names) {
+			known = new Set(names);
+			try {
+				pi.appendEntry(CODEMODE_TEMPLATES_ENTRY_TYPE, { names: [...names] });
+			} catch {}
+		},
+		knownTemplates: () => (known ? [...known] : undefined),
 		notifyTemplates(change) {
 			const added = change.added.map(templateDottedName);
+			if (known) {
+				for (const name of added) known.add(name);
+				for (const name of change.removed) known.delete(name);
+			}
 			for (const name of added) announcedTemplates.add(name);
 			for (const name of change.removed) announcedTemplates.delete(name);
 			send("New in codemode since the session started:", {
@@ -246,6 +293,7 @@ export function createAnnouncer(pi: ExtensionAPI): Announcer {
 		load(entries) {
 			announced = readAnnounced(entries);
 			announcedTemplates = readAnnouncedTemplates(entries);
+			known = readKnownTemplates(entries);
 		},
 		names: () => [...announced.keys()],
 		repeat() {

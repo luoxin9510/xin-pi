@@ -261,7 +261,7 @@ Codemode scripts receive the complete MCP `CallToolResult`, including `content`,
 
 ### Templates for a server
 
-A directory named `mcp__<server>` in a [codemode template](codemode-templates.md) directory (`~/.pi/agent/codemode-templates/mcp__<server>/`, the project's `.pi/codemode-templates/`, or a skill's) attaches its templates to that server with no configuration. The server's line in the codemode description counts them (`(14 tools, 2 templates)`), and `describeNamespace("mcp__<server>")` lists them after the tools. If the server has no tools in the session (not configured, disabled, not connected, or its connection failed), the directory is hidden and one diagnostic names its templates; a server that is still connecting counts as present.
+A directory named `mcp__<server>` in a [codemode template](codemode-templates.md) directory (`~/.pi/agent/codemode-templates/mcp__<server>/`, the project's `.pi/codemode-templates/`, or a skill's) attaches its templates to that server with no configuration. The server's line in the codemode description counts them (`(14 tools, 2 templates)`), and `describeNamespace("mcp__<server>")` lists them after the tools. While the server is still connecting its line counts them (`(connecting, 2 templates)`). If the server has no tools in the session and is not connecting (not configured, disabled, or its connection ended without tools), the directory is hidden; a server that is not configured at all gets one warning that names its templates.
 
 ## Use resources
 

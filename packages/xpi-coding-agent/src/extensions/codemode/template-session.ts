@@ -7,13 +7,13 @@
  */
 
 import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { toCodemodeIdentifier } from "xpi-codemode/declarations";
 import { getAgentDir } from "../../config.ts";
 import type { ExtensionAPI, ExtensionContext } from "../../core/extensions/types.ts";
 import { resolveSkillTools, type SkillFrontmatter } from "../../core/skills.ts";
 import { parseFrontmatter } from "../../utils/frontmatter.ts";
-import { scanTemplateSources } from "./template-registry.ts";
+import { partitionTemplates, scanTemplateSources } from "./template-registry.ts";
 import type { CodemodeTemplate } from "./templates.ts";
 import type { LoadedSkill, SkillLoader } from "./tool.ts";
 
@@ -31,9 +31,14 @@ interface SkillEntry {
 export interface TemplateSession {
 	/** Scan the sources again. */
 	scan(ctx: ExtensionContext): void;
+	/** The templates scripts can use now: the last scan, minus `mcp__` groups whose server has no tools or is not connecting. */
 	templates(): readonly CodemodeTemplate[];
-	/** Diagnostics of the last scan: skipped files, shadowed templates, hidden `mcp__` groups. */
+	/** Diagnostics of the last scan: skipped files, shadowed templates. */
 	diagnostics(): readonly string[];
+	/** The `mcp__` template groups hidden right now, by namespace, with the paths of their directories' files. */
+	hiddenGroups(): { namespace: string; names: string[] }[];
+	/** One diagnostic per hidden group, for the list command. */
+	hiddenDiagnostics(): string[];
 	skillLoader(): SkillLoader;
 	/** The namespace of a skill's own templates. */
 	userDir(): string;
@@ -70,7 +75,7 @@ export function createTemplateSession(
 	pi: ExtensionAPI,
 	hasNamespace: (identifier: string) => boolean,
 ): TemplateSession {
-	let templates: CodemodeTemplate[] = [];
+	let scanned: CodemodeTemplate[] = [];
 	let diagnostics: string[] = [];
 	const userDir = join(getAgentDir(), CODEMODE_TEMPLATES_DIR);
 	const skillEntries = (): SkillEntry[] =>
@@ -81,21 +86,37 @@ export function createTemplateSession(
 				const entry = readSkill(command.name.replace(/^skill:/, ""), command.sourceInfo.path);
 				return entry ? [entry] : [];
 			});
+	const hiddenGroups = (): { namespace: string; names: string[] }[] => {
+		const groups = new Map<string, string[]>();
+		for (const template of partitionTemplates(scanned, hasNamespace).hidden) {
+			const namespace = template.namespace!;
+			groups.set(namespace, [...(groups.get(namespace) ?? []), template.name]);
+		}
+		return [...groups].map(([namespace, names]) => ({ namespace, names }));
+	};
 	return {
 		scan(ctx) {
-			const skills = skillEntries().filter((skill) => !skill.disabled);
+			// Only a directory-style skill (`<dir>/SKILL.md`) owns `<dir>/codemode-templates/`: a root-level `foo.md`
+			// shares its directory with other skills.
+			const skills = skillEntries().filter((skill) => !skill.disabled && basename(skill.filePath) === "SKILL.md");
 			const result = scanTemplateSources({
 				userDir,
 				...(ctx.isProjectTrusted() ? { projectDir: join(ctx.cwd, ".pi", CODEMODE_TEMPLATES_DIR) } : {}),
 				skills: skills.map((skill) => ({ name: skill.name, baseDir: skill.baseDir })),
 				extensions: pi.getCodemodeTemplateDirs(),
-				hasNamespace,
 			});
-			templates = result.templates;
+			scanned = result.templates;
 			diagnostics = [...result.diagnostics, ...result.warnings];
 		},
-		templates: () => templates,
+		templates: () => partitionTemplates(scanned, hasNamespace).visible,
 		diagnostics: () => diagnostics,
+		hiddenGroups,
+		hiddenDiagnostics() {
+			return hiddenGroups().map(
+				(group) =>
+					`no tools for ${group.namespace} (server not configured or not connected); hidden templates: ${group.names.join(", ")}`,
+			);
+		},
 		userDir: () => userDir,
 		skillLoader: () => ({
 			names: () =>

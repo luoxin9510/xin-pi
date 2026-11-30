@@ -2,7 +2,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { scanTemplateSources, templateWordsReach } from "../src/extensions/codemode/template-registry.ts";
+import {
+	partitionTemplates,
+	scanTemplateSources,
+	templateWordsReach,
+} from "../src/extensions/codemode/template-registry.ts";
 import { parseTemplate, renderTemplateBlock } from "../src/extensions/codemode/templates.ts";
 
 const FULL = `/**
@@ -318,7 +322,7 @@ describe("scanTemplateSources", () => {
 	}
 
 	const scan = (options: Partial<Parameters<typeof scanTemplateSources>[0]> = {}) =>
-		scanTemplateSources({ skills: [], extensions: [], hasNamespace: () => true, ...options });
+		scanTemplateSources({ skills: [], extensions: [], ...options });
 
 	const names = (result: ReturnType<typeof scan>) =>
 		result.templates.map((t) => (t.namespace === undefined ? t.name : `${t.namespace}.${t.name}`));
@@ -330,7 +334,7 @@ describe("scanTemplateSources", () => {
 			skills: [{ name: "s", baseDir: join(root, "nope") }],
 			extensions: [{ name: "e", dir: join(root, "nope2") }],
 		});
-		expect(result).toEqual({ templates: [], diagnostics: [], warnings: [], hidden: [] });
+		expect(result).toEqual({ templates: [], diagnostics: [], warnings: [] });
 	});
 
 	it("reads top-level files without a namespace and one directory level as namespaces", () => {
@@ -387,18 +391,26 @@ describe("scanTemplateSources", () => {
 		expect(result.diagnostics[0]).toContain("my_templates");
 	});
 
-	it("hides mcp__ directories whose namespace has no tools, with one diagnostic", () => {
+	it("keeps mcp__ directories in the scan and hides them only when partitioned against the namespaces now", () => {
 		const user = tmp();
 		put(user, "mcp__tickets/triage.js");
 		put(user, "mcp__tickets/close.js");
 		put(user, "mcp__docs/find.js");
 		put(user, "plain/x.js");
-		const result = scan({ userDir: user, hasNamespace: (id) => id === "mcp__docs" });
-		expect(names(result)).toEqual(["mcp__docs.find", "plain.x"]);
-		expect(result.hidden).toEqual(["mcp__tickets.close", "mcp__tickets.triage"]);
-		expect(result.diagnostics).toHaveLength(1);
-		expect(result.diagnostics[0]).toContain("close, triage");
-		expect(result.diagnostics[0]).toContain("mcp__tickets");
+		const result = scan({ userDir: user });
+		expect(names(result)).toEqual(["mcp__docs.find", "mcp__tickets.close", "mcp__tickets.triage", "plain.x"]);
+		expect(result.diagnostics).toEqual([]);
+		const split = partitionTemplates(result.templates, (id) => id === "mcp__docs");
+		expect(split.visible.map((template) => `${template.namespace}.${template.name}`)).toEqual([
+			"mcp__docs.find",
+			"plain.x",
+		]);
+		expect(split.hidden.map((template) => `${template.namespace}.${template.name}`)).toEqual([
+			"mcp__tickets.close",
+			"mcp__tickets.triage",
+		]);
+		// The same scan, once the server is there.
+		expect(partitionTemplates(result.templates, () => true).hidden).toEqual([]);
 	});
 
 	it("puts a skill's own files in skill__<identifier> and lets subdirectories attach elsewhere", () => {

@@ -91,6 +91,15 @@ export interface CodemodeToolOptions {
 	getAnnouncedTemplates?: () => Iterable<string>;
 	/** Templates appeared or went away after the description was committed. */
 	onTemplatesChanged?: (change: TemplateChange) => void;
+	/** Called once when the description is committed, with the dotted names of the templates its lines count. */
+	recordTemplates?: (names: string[]) => void;
+	/**
+	 * The dotted names of the templates the committed description counted and the model was told about, as the branch
+	 * recorded them; `undefined` when the branch has no record (a session from before the record existed).
+	 */
+	getKnownTemplates?: () => readonly string[] | undefined;
+	/** Templates that an announced namespace line counted: they are known to the model from that line. */
+	onTemplatesCovered?: (names: string[]) => void;
 	/** The skills the model may load (`loadSkill`), with `allowed-tools` resolved by the host. */
 	getSkillLoader?: () => SkillLoader | undefined;
 	/** Namespaces that are configured but have no tools yet (MCP servers still connecting). */
@@ -447,6 +456,39 @@ function listToolNames(namespaceId: string, members: readonly AgentTool<any>[]):
 }
 
 /**
+ * The templates by the group they are counted in: the namespace of their directory, except that a directory named after
+ * an alias of a namespace (`tickets/` for `mcp__tickets`) attaches to that namespace; `my_templates` for the ones in no
+ * group.
+ */
+export function groupTemplates(
+	tools: readonly AgentTool<any>[],
+	getNamespace: (name: string) => ToolNamespace | undefined,
+	pending: readonly PendingNamespace[],
+	templates: readonly CodemodeTemplate[],
+): Map<string, CodemodeTemplate[]> {
+	const aliasTo = new Map<string, string>();
+	const present = new Set<string>();
+	for (const tool of tools) {
+		const namespace = getNamespace(tool.name);
+		const name = toCodemodeIdentifier(namespace ? namespace.name : tool.name);
+		present.add(name);
+		for (const alias of namespace?.aliases ?? []) aliasTo.set(toCodemodeIdentifier(alias), name);
+	}
+	for (const namespace of pending) {
+		if (present.has(toCodemodeIdentifier(namespace.name))) continue;
+		for (const alias of namespace.aliases ?? [])
+			aliasTo.set(toCodemodeIdentifier(alias), toCodemodeIdentifier(namespace.name));
+	}
+	const groups = new Map<string, CodemodeTemplate[]>();
+	for (const template of templates) {
+		const key =
+			template.namespace === undefined ? MY_TEMPLATES : (aliasTo.get(template.namespace) ?? template.namespace);
+		groups.set(key, [...(groups.get(key) ?? []), template]);
+	}
+	return groups;
+}
+
+/**
  * The index entries of `tools`, in the fixed omission order: namespaces with a description, other namespaces,
  * single tools; by name inside a group.
  */
@@ -464,22 +506,7 @@ export function buildIndexEntries(
 		byName.set(name, group);
 		group.tools.push(tool);
 	}
-	// A directory named after an alias of a namespace (`tickets/` for `mcp__tickets`) attaches to that namespace.
-	const aliasTo = new Map<string, string>();
-	for (const [name, { namespace }] of byName) {
-		for (const alias of namespace?.aliases ?? []) aliasTo.set(toCodemodeIdentifier(alias), name);
-	}
-	for (const namespace of pending) {
-		if (byName.has(toCodemodeIdentifier(namespace.name))) continue;
-		for (const alias of namespace.aliases ?? [])
-			aliasTo.set(toCodemodeIdentifier(alias), toCodemodeIdentifier(namespace.name));
-	}
-	const templatesBy = new Map<string, CodemodeTemplate[]>();
-	for (const template of templates) {
-		const key =
-			template.namespace === undefined ? MY_TEMPLATES : (aliasTo.get(template.namespace) ?? template.namespace);
-		templatesBy.set(key, [...(templatesBy.get(key) ?? []), template]);
-	}
+	const templatesBy = groupTemplates(tools, getNamespace, pending, templates);
 	const entries: CodemodeIndexEntry[] = [];
 	for (const [name, { namespace, tools: members }] of byName) {
 		const own = namespace?.description?.trim();
@@ -528,13 +555,16 @@ export function buildIndexEntries(
 	return entries.sort((a, b) => a.group - b.group || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 }
 
-/** `(14 tools)`, `(1 tool)`, `(connecting)`. The one place that decides what follows the sentence of a line. */
+/**
+ * `(14 tools)`, `(1 tool)`, `(connecting)`, `(connecting, 3 templates)`. The one place that decides what follows the
+ * sentence of a line. A server that is still connecting counts its templates: they are usable the moment it connects.
+ */
 function describeCounts(entry: CodemodeIndexEntry): string {
-	if (entry.connecting) return "(connecting)";
+	const templates = `${entry.templates} template${entry.templates === 1 ? "" : "s"}`;
+	if (entry.connecting) return entry.templates === 0 ? "(connecting)" : `(connecting, ${templates})`;
 	const tools = `${entry.tools} tool${entry.tools === 1 ? "" : "s"}`;
 	if (entry.templates === 0) return `(${tools})`;
 	// `my_templates` is made of templates alone: the count of tools would only be noise.
-	const templates = `${entry.templates} template${entry.templates === 1 ? "" : "s"}`;
 	return entry.name === MY_TEMPLATES ? `(${templates})` : `(${tools}, ${templates})`;
 }
 
@@ -655,7 +685,7 @@ export function parseDescriptionNames(text: string): DescriptionNames {
 		const entry = /^- ([^\s:]+):/.exec(line);
 		if (entry) {
 			names.add(entry[1]);
-			if (line.endsWith("(connecting)")) connecting.add(entry[1]);
+			if (/\(connecting(?:, \d+ templates?)?\)$/.test(line)) connecting.add(entry[1]);
 		}
 		const more = /^- \.\.\. (\d+) more namespace/.exec(line);
 		if (more) omitted = Number(more[1]);
@@ -739,18 +769,15 @@ interface FrozenSession {
 }
 
 /**
- * The templates a text's lines counted: a line ending `(N templates)` stands for the first N templates of that
- * namespace (by name), which is what a resumed session can know of a text it did not write.
+ * The templates a text's lines counted: a line ending `(N templates)` stands for the first N templates of that group
+ * (by name). Only for a branch without a record of the counted names (see `recordTemplates`).
  */
-function templatesInText(text: string, templates: readonly CodemodeTemplate[]): Set<string> {
+function templatesInText(text: string, groups: ReadonlyMap<string, readonly CodemodeTemplate[]>): Set<string> {
 	const counted = new Set<string>();
 	for (const line of text.split("\n")) {
 		const entry = /^- ([^\s:]+):.*?(\d+) templates?\)$/.exec(line);
 		if (!entry) continue;
-		const members = templates
-			.filter((template) => (template.namespace ?? MY_TEMPLATES) === entry[1])
-			.map(templateDottedName)
-			.sort();
+		const members = (groups.get(entry[1]!) ?? []).map(templateDottedName).sort();
 		for (const name of members.slice(0, Number(entry[2]))) counted.add(name);
 	}
 	return counted;
@@ -837,20 +864,39 @@ function detectNamespaceChange(
 
 /**
  * Templates that appeared or went away since the text was committed (and were not announced yet), reported through
- * `onTemplatesChanged`. A template whose whole namespace was just announced is part of that line already.
+ * `onTemplatesChanged`. A template of a namespace line that was just announced is part of that line (it carries
+ * `, N templates`): it is recorded as known, not announced twice.
  */
-function detectTemplateChange(state: FrozenSession, options: CodemodeToolOptions, skip: ReadonlySet<string>): void {
+function detectTemplateChange(
+	state: FrozenSession,
+	options: CodemodeToolOptions,
+	loadout: ToolLoadout,
+	announcedGroups: ReadonlySet<string>,
+): void {
 	const current = options.getTemplates?.() ?? [];
 	const names = new Set(current.map(templateDottedName));
-	const added = current.filter(
-		(template) =>
-			!state.templateNames.has(templateDottedName(template)) && !skip.has(template.namespace ?? MY_TEMPLATES),
-	);
+	const covered = new Set<string>();
+	if (announcedGroups.size > 0) {
+		const groups = groupTemplates(
+			listedTools(loadout),
+			(name) => loadout.getNamespace(name),
+			options.getPendingNamespaces?.() ?? [],
+			current,
+		);
+		for (const [group, members] of groups) {
+			if (announcedGroups.has(group)) for (const member of members) covered.add(templateDottedName(member));
+		}
+	}
+	const added = current.filter((template) => {
+		const name = templateDottedName(template);
+		return !state.templateNames.has(name) && !covered.has(name);
+	});
 	const removed = [...state.templateNames].filter((name) => state.seenTemplates.has(name) && !names.has(name));
+	const newlyCovered = [...covered].filter((name) => !state.templateNames.has(name));
 	for (const template of current) state.seenTemplates.add(templateDottedName(template));
-	for (const template of added) state.templateNames.add(templateDottedName(template));
-	for (const name of current.map(templateDottedName)) state.templateNames.add(name);
+	for (const name of names) state.templateNames.add(name);
 	for (const name of removed) state.templateNames.delete(name);
+	if (newlyCovered.length > 0) options.onTemplatesCovered?.(newlyCovered);
 	if (added.length > 0 || removed.length > 0) options.onTemplatesChanged?.({ added, removed });
 }
 
@@ -874,9 +920,24 @@ function createLoadoutPreparer(
 			const recorded = loadout.recorded.get(CODEMODE_TOOL_NAME);
 			if (recorded !== undefined && isIndexedDescription(recorded)) {
 				state = freezeSession(recorded, options);
-				const current = options.getTemplates?.() ?? [];
-				state.templateNames = templatesInText(recorded, current);
-				for (const name of options.getAnnouncedTemplates?.() ?? []) state.templateNames.add(name);
+				const known = options.getKnownTemplates?.();
+				if (known) {
+					// The branch recorded what the text counted and what was announced since: a template that is gone
+					// now is announced as removed. An `mcp__` template may only wait for its server to connect.
+					state.templateNames = new Set(known);
+					state.seenTemplates = new Set(known.filter((name) => !name.startsWith("mcp__")));
+				} else {
+					state.templateNames = templatesInText(
+						recorded,
+						groupTemplates(
+							listedTools(loadout),
+							(name) => loadout.getNamespace(name),
+							options.getPendingNamespaces?.() ?? [],
+							options.getTemplates?.() ?? [],
+						),
+					);
+					for (const name of options.getAnnouncedTemplates?.() ?? []) state.templateNames.add(name);
+				}
 				if (sessionId !== undefined) sessions.set(sessionId, state);
 			} else {
 				// No text yet, or one in an old format (also the one a session recorded under the removed `on` mode):
@@ -887,6 +948,8 @@ function createLoadoutPreparer(
 					state.armed = true;
 					state.templateNames = new Set((options.getTemplates?.() ?? []).map(templateDottedName));
 					state.seenTemplates = new Set(state.templateNames);
+					// What the lines count, kept on the branch: a resume cannot recover it from the text alone.
+					options.recordTemplates?.([...state.templateNames].sort());
 					state.omittedNames = new Set(
 						buildIndexEntries(
 							listedTools(loadout),
@@ -905,7 +968,7 @@ function createLoadoutPreparer(
 		if (loadout.beforeRequest && !state.armed) state.armed = true;
 		if (state.armed) {
 			const announced = detectNamespaceChange(state, loadout, options, options.getPendingNamespaces?.() ?? []);
-			detectTemplateChange(state, options, announced);
+			detectTemplateChange(state, options, loadout, announced);
 		}
 		return changesOf(loadout, state.text);
 	};

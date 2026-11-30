@@ -178,7 +178,7 @@ export function registerTemplateCommand(pi: ExtensionAPI, deps: TemplateCommandD
 			}
 			for (const [origin, rows] of groups) lines.push(`${origin}:`, ...rows);
 		}
-		const diagnostics = session.diagnostics();
+		const diagnostics = [...session.diagnostics(), ...session.hiddenDiagnostics()];
 		if (diagnostics.length > 0) lines.push("", "Diagnostics:", ...diagnostics.map((line) => `  ${line}`));
 		ctx.ui.notify(lines.join("\n"), "info");
 	};

@@ -80,6 +80,7 @@ function setup(answers: {
 			const session = {
 				templates: () => [],
 				diagnostics: () => [],
+				hiddenDiagnostics: () => [],
 				userDir: () => userDir,
 			} as unknown as TemplateSession;
 			registerTemplateCommand(
@@ -252,6 +253,7 @@ describe("/codemode-template list", () => {
 				{ name: "x", origin: "project", path: "/p/x.js" },
 			],
 			diagnostics: () => ["skipped /u/bad.js: no JSDoc header"],
+			hiddenDiagnostics: () => [],
 			userDir: () => f.userDir,
 		} as unknown as TemplateSession;
 		registerTemplateCommand(
