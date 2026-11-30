@@ -41,8 +41,15 @@ export const RELATIVE_WORDS_ZH = [
 	"刚才",
 ];
 
-/** Line starts that show a progress log (rule L4), matched on the trimmed line. */
-export const PROGRESS_LINE = /^(?:[-*]\s+\[[ xX]\]|TODO\b|WIP\b|Step\s+\d+\b|待办|进度)/i;
+/** Compounds that contain a relative word but are not about time (decision 46); removed before the words are looked up. */
+export const NOT_RELATIVE_ZH = /最近(?=邻|点|公共|似)/g;
+
+/** Words that state something about the present (rule L2: such a memory needs a date). */
+export const STATE_WORDS_EN = ["now", "currently", "at the moment", "at present", "these days", "for now"];
+export const STATE_WORDS_ZH = ["现在", "目前", "正在", "当前", "暂时", "眼下"];
+
+/** Line starts that show a progress log (rule L4), matched on the trimmed line. At least two such lines are needed. */
+export const PROGRESS_LINE = /^(?:[-*]\s+\[[ xX]\]|TODO\b|WIP\b|Step\s+\d+\b|待办\s*[:：]|进度\s*[:：])/i;
 
 /** An absolute date (rule L2). */
 export const ABSOLUTE_DATE = /\d{4}-\d{2}-\d{2}|\d{4}年\d{1,2}月|\d{4}\/\d{1,2}\/\d{1,2}/;

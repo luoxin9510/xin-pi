@@ -10,7 +10,9 @@ export interface ContextFile {
 }
 
 /** A sentence with fewer normalised characters than this is not counted. */
-export const MIN_SENTENCE = 12;
+export const MIN_SENTENCE = 20;
+/** A sentence must be found within this many adjacent lines of a file (not spread over the whole file). */
+export const WINDOW = 3;
 const GRAM = 4;
 
 const grams = (text: string): Set<string> => {
@@ -37,7 +39,7 @@ export interface Coverage {
 
 /**
  * The first file that covers at least half of the counted sentences of `text` (at least one), or undefined.
- * A sentence is covered when at least `threshold` of its 4-grams occur in the file.
+ * A sentence is covered when at least `threshold` of its 4-grams occur within a window of `WINDOW` adjacent lines.
  */
 export function coveredBy(text: string, files: readonly ContextFile[], threshold: number): Coverage | undefined {
 	const sentences = sentencesOf(text)
@@ -47,21 +49,31 @@ export function coveredBy(text: string, files: readonly ContextFile[], threshold
 	if (sentences.length === 0) return undefined;
 	for (const file of files) {
 		const lines = file.content.split("\n").map((raw) => ({ raw, grams: grams(normalise(raw).text) }));
-		const all = new Set<string>();
-		for (const l of lines) for (const g of l.grams) all.add(g);
+		const windows: Array<{ start: number; grams: Set<string> }> = [];
+		for (let start = 0; start < lines.length; start++) {
+			const union = new Set<string>();
+			for (const l of lines.slice(start, start + WINDOW)) for (const g of l.grams) union.add(g);
+			windows.push({ start, grams: union });
+		}
 		let covered = 0;
 		let best: { score: number; index: number } | undefined;
 		for (const sentence of sentences) {
 			if (sentence.grams.size === 0) continue;
-			let hit = 0;
-			for (const g of sentence.grams) if (all.has(g)) hit++;
-			if (hit / sentence.grams.size < threshold) continue;
+			let top: { score: number; start: number } | undefined;
+			for (const w of windows) {
+				let hit = 0;
+				for (const g of sentence.grams) if (w.grams.has(g)) hit++;
+				const score = hit / sentence.grams.size;
+				if (top === undefined || score > top.score) top = { score, start: w.start };
+			}
+			if (top === undefined || top.score < threshold) continue;
 			covered++;
-			lines.forEach((l, index) => {
+			const start = top.start;
+			lines.slice(start, start + WINDOW).forEach((l, offset) => {
 				let h = 0;
 				for (const g of sentence.grams) if (l.grams.has(g)) h++;
 				const score = h / sentence.grams.size;
-				if (best === undefined || score > best.score) best = { score, index };
+				if (best === undefined || score > best.score) best = { score, index: start + offset };
 			});
 		}
 		if (covered > 0 && covered >= sentences.length / 2) {
