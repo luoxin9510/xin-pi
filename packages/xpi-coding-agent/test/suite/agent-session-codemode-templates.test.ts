@@ -10,6 +10,7 @@ import type { AgentTool } from "xpi-agent-core";
 import { fauxAssistantMessage, fauxToolCall } from "xpi-ai";
 import type { ToolResultMessage } from "xpi-ai/compat";
 import type { ExtensionAPI, ExtensionContext } from "../../src/core/extensions/types.ts";
+import { createSyntheticSourceInfo } from "../../src/core/source-info.ts";
 import {
 	createToolDefinitionFromAgentTool,
 	type TypeBoxAgentTool,
@@ -17,6 +18,7 @@ import {
 import { createCodemodeExtension } from "../../src/extensions/codemode/index.ts";
 import { createTemplateSession } from "../../src/extensions/codemode/template-session.ts";
 import type { CodemodeToolDetails } from "../../src/extensions/codemode/tool.ts";
+import { createTestExtensionsResult, createTestResourceLoader } from "../utilities.ts";
 import { createHarness, createTestUiContext, getToolResult, type Harness } from "./harness.ts";
 
 const echoSchema = Type.Object({ text: Type.String({ description: "Text to echo" }) });
@@ -55,6 +57,15 @@ function resultText(message: ToolResultMessage): string {
 		.map((block) => (block.type === "text" ? block.text : `<${block.type}>`))
 		.join("\n");
 }
+
+const run = async (harness: Harness, code: string) => {
+	harness.setResponses([
+		fauxAssistantMessage([fauxToolCall("codemode", { code })], { stopReason: "toolUse" }),
+		fauxAssistantMessage("done"),
+	]);
+	await harness.session.prompt("go");
+	return getToolResult(harness, "codemode");
+};
 
 describe("codemode templates in a session", () => {
 	const harnesses: Harness[] = [];
@@ -107,15 +118,6 @@ describe("codemode templates in a session", () => {
 		harness.session.setActiveToolsByName(["codemode", "echo"]);
 		return harness;
 	}
-
-	const run = async (harness: Harness, code: string) => {
-		harness.setResponses([
-			fauxAssistantMessage([fauxToolCall("codemode", { code })], { stopReason: "toolUse" }),
-			fauxAssistantMessage("done"),
-		]);
-		await harness.session.prompt("go");
-		return getToolResult(harness, "codemode");
-	};
 
 	it("counts templates on the frozen lines, with my_templates for the ungrouped ones", async () => {
 		const harness = await setup();
@@ -194,6 +196,85 @@ describe("codemode templates in a session", () => {
 		expect(description).not.toContain("2 templates");
 		const result = await run(harness, `return await listNamespaces()`);
 		expect(resultText(result)).not.toContain("bad-syntax");
+	});
+});
+
+describe("loadSkill from a script", () => {
+	let root: string;
+	let harness: Harness | undefined;
+	beforeEach(() => {
+		root = mkdtempSync(join(tmpdir(), "xpi-loadskill-"));
+		vi.stubEnv("XPI_CODING_AGENT_DIR", join(root, "agent"));
+	});
+	afterEach(() => {
+		harness?.cleanup();
+		harness = undefined;
+		vi.unstubAllEnvs();
+		rmSync(root, { recursive: true, force: true });
+	});
+
+	it("returns the body, the skill's templates and the signatures of the tools it declares, and refuses others", async () => {
+		const skillDir = join(root, "skills", "echoer");
+		mkdirSync(join(skillDir, "codemode-templates"), { recursive: true });
+		const skillPath = join(skillDir, "SKILL.md");
+		writeFileSync(
+			skillPath,
+			"---\nname: echoer\ndescription: Echo things.\nallowed-tools: mcp__nothing Task\n---\nEcho carefully.\n",
+		);
+		writeFileSync(join(skillDir, "codemode-templates", "shout.js"), MINE);
+		const hiddenPath = join(root, "skills", "private.md");
+		writeFileSync(hiddenPath, "---\nname: private\ndescription: x\ndisable-model-invocation: true\n---\nSecret.\n");
+		const skill = (name: string, filePath: string, disabled: boolean) => ({
+			name,
+			description: name,
+			filePath,
+			baseDir: join(root, "skills"),
+			disableModelInvocation: disabled,
+			allowedTools: [],
+			sourceInfo: createSyntheticSourceInfo(filePath, {
+				source: "local",
+				scope: "user",
+				origin: "top-level",
+				baseDir: root,
+			}),
+		});
+		const extensionsResult = await createTestExtensionsResult(
+			[
+				createCodemodeExtension(),
+				(pi: ExtensionAPI) => pi.registerTool(createToolDefinitionFromAgentTool(echoTool as AgentTool)),
+			],
+			root,
+		);
+		const resourceLoader = {
+			...createTestResourceLoader({ extensionsResult }),
+			getSkills: () => ({
+				skills: [skill("echoer", skillPath, false), skill("private", hiddenPath, true)],
+				diagnostics: [],
+			}),
+		};
+		harness = await createHarness({ initialActiveToolNames: ["codemode"], resourceLoader });
+		await harness.session.bindExtensions({ uiContext: createTestUiContext() });
+		harness.session.setActiveToolsByName(["codemode", "echo"]);
+		const result = await run(
+			harness,
+			`return { ok: await loadSkill("echoer"), json: await loadSkill("echoer", { json: true }), hidden: await loadSkill("private"), unknown: await loadSkill("nope") }`,
+		);
+		const value = JSON.parse(resultText(result)) as {
+			ok: string;
+			json: { body: string; templates: { call: string }[]; missing: string[] };
+			hidden: string;
+			unknown: string;
+		};
+		expect(value.ok).toContain("Echo carefully.");
+		expect(value.ok).toContain("Templates (call as templates.skill__echoer.<name>(params)):");
+		expect(value.ok).toContain("Not available in this session: mcp__nothing, Task.");
+		expect(value.json.templates.map((entry) => entry.call)).toEqual(["templates.skill__echoer.shout"]);
+		expect(value.json.missing).toEqual(["mcp__nothing", "Task"]);
+		// The field restricts nothing: the script calls a tool it does not list.
+		expect(value.hidden).toContain("/skill:private");
+		expect(value.unknown).toContain('No skill "nope". Skills: echoer.');
+		const again = await run(harness, `return await tools.echo({ text: "still callable" })`);
+		expect(resultText(again)).toContain("echo: still callable");
 	});
 });
 

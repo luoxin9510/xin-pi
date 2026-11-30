@@ -5,6 +5,8 @@
 // --long runs the long tasks (long-tasks.ts: features of this repository built again from their spec, and the
 // multi-agent tasks) in place of the small ones; it is the same as --suite long. --suite tools runs the "find the tool"
 // tasks (tool-tasks.ts): a fake MCP server with 41 similar tools (tool-fixture.ts) is attached to every run.
+// --templates (tools suite) writes three codemode templates for the fake server into each run's agent directory
+// (tool-templates.ts); off by default so earlier results stay comparable.
 // --no-codemode runs without the codemode tool (`--tools -codemode`); the tools suite's MCP tools are then declared
 // directly (exposure `direct`) unless --mcp-exposure says otherwise. See docs/subagent.md, "Measuring codemode".
 // --cli runs another build, such as a checkout of an older commit (`<checkout>/packages/xpi-coding-agent/dist/bundle/
@@ -47,9 +49,10 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getModel } from "xpi-ai/compat";
+import { parseTemplate } from "../../src/extensions/codemode/templates.ts";
 import { copyUserAuth } from "../subagent/user-auth.ts";
 import { longTasks, SOLUTION_PATH } from "./long-tasks.ts";
 import {
@@ -79,6 +82,7 @@ import {
 	TOOL_SERVER,
 	toolTasks,
 } from "./tool-tasks.ts";
+import { TEMPLATE_NAMESPACE, TEMPLATES, writeTemplates } from "./tool-templates.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, "..", "..");
@@ -114,6 +118,7 @@ const SUITE = flag("--suite") ?? (process.argv.includes("--long") ? "long" : "sm
 if (!SUITES[SUITE]) throw new Error(`--suite ${SUITE}: expected one of ${Object.keys(SUITES).join(", ")}`);
 const tasks = SUITES[SUITE]!;
 const CODEMODE = !process.argv.includes("--no-codemode");
+const TEMPLATES_ON = process.argv.includes("--templates");
 // Where the tools suite's MCP tools are: behind codemode by default, declared to the model without codemode.
 const MCP_EXPOSURE = flag("--mcp-exposure") ?? (CODEMODE ? "codemode" : "direct");
 
@@ -358,6 +363,7 @@ async function runOne(task: Task, arm: Arm, run: number): Promise<Row> {
 			quietStartup: true,
 		}),
 	);
+	if (TEMPLATES_ON && task.mcp) writeTemplates(agentDir);
 	task.setup(repo);
 	const git = (...args: string[]) =>
 		execFileSync("git", ["-c", "user.name=eval", "-c", "user.email=eval@example.invalid", ...args], {
@@ -537,7 +543,39 @@ function selftest(): void {
 		if (why === undefined) process.exitCode = 1;
 	}
 	selftestTools(expectEqual, failure);
+	selftestTemplates(expectEqual);
 	selftestMetrics(expectEqual);
+}
+
+/** `--templates`: the files land where xpi reads user templates, and every one parses (never run here). */
+function selftestTemplates(expectEqual: (name: string, got: unknown, want: unknown) => void): void {
+	const agentDir = mkdtempSync(join(tmpdir(), "delegation-selftest-templates-"));
+	try {
+		const paths = writeTemplates(agentDir);
+		const expected = Object.keys(TEMPLATES).map((name) =>
+			join(agentDir, "codemode-templates", TEMPLATE_NAMESPACE, name),
+		);
+		expectEqual("templates: written under codemode-templates/mcp__fixture/", paths, expected);
+		const parsed = paths.map((path) => {
+			const result = parseTemplate({
+				text: readFileSync(path, "utf8"),
+				path,
+				namespace: TEMPLATE_NAMESPACE,
+				fileName: basename(path, ".js"),
+				origin: "user",
+			});
+			return result.template
+				? `${result.template.namespace}.${result.template.name}`
+				: result.diagnostics.join("; ");
+		});
+		expectEqual("templates: every file parses", parsed, [
+			"mcp__fixture.restock_low_stock",
+			"mcp__fixture.convert_many",
+			"mcp__fixture.process_tickets",
+		]);
+	} finally {
+		rmSync(agentDir, { recursive: true, force: true });
+	}
 }
 
 /** The tools suite whatever the selected suite: the fixture server over stdio, and each task's check against the

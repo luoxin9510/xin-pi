@@ -243,6 +243,7 @@ function describeGlobals(models: boolean): string {
 		"- `text(value)`, `image(dataUrlOrImageBlock)`, `console.log(...)`, and top-level `return` add output; `exit()` ends the script. With several text items, each starts with a `==> text N/M <==` line, and `console` lines follow the other output in one `<console_output>` block. `image()` also saves the image to a temp file and the result names its path.",
 		"- `store(key, value)` and `load(key)` keep JSON values across codemode calls.",
 		"- `ALL_TOOLS`, `await searchTools(query, { limit?, namespace? })`, `await describeTool(name | names)`, `await describeNamespace(name | names, { json? })`, `await listNamespaces({ json? })`: find tools that are not declared here, such as MCP tools.",
+		'- `templates.<namespace>.<name>(params)` (or `templates.<name>(params)`) calls a ready-made script that a line below counts (`N templates`); `describeNamespace` lists them with their signatures, `await templateSource("<namespace>.<name>")` returns the source to adapt, and `await loadSkill(name)` loads a skill with its templates and tool signatures.',
 	];
 	if (models) {
 		lines.push(`- \`models\`: classifiers and image generation. Read ${CODEMODE_DOCS_PATH} first.`);
