@@ -232,13 +232,20 @@ the agent directory): a repository's `memory` block could otherwise lower the ga
 | Setting | Type | Default | Description |
 |---|---|---|---|
 | `memory.enabled` | boolean | `true` | The extension is on. |
-| `memory.maxIndexTokens` | number | `4000` | Estimated tokens the frozen index of both layers may take. A save over it fails and names the five least-used memories. |
+| `memory.maxIndexTokens` | number | `4000` | Estimated tokens the frozen index of both layers may take. A save over it fails and names the five least-used memories (fewest reads, from `usage.json`). |
 | `memory.maxLineChars` | number | `200` | Characters of one index line. |
 | `memory.maxBodyBytes` | number | `4096` | Bytes of one memory body. |
 | `memory.dedup.enabled` | boolean | `true` | Check a new memory against the saved ones with a small model (one side call per save; always one for a memory you told, to judge your quote). `false` uses word overlap only, which warns and never refuses (except that in a session that read outside content a `told` save is then refused, because its quote cannot be judged). |
 | `memory.dedup.model` | string | `"haiku"` | Model of that call: an alias (`haiku` is `anthropic/claude-haiku-5-5`, overridable in `models`), `provider/id` or a pattern. If it cannot be resolved or has no credentials, word overlap runs instead. |
 | `memory.dedup.timeoutMs` | number | `8000` | Milliseconds the call may take before word overlap runs instead (a `told` save in a session that read outside content is refused instead). |
 | `memory.dedup.overlap` | number | `0.6` | Word-overlap score (0 to 1) at which the fallback warns that a save looks like a repeat. |
+| `memory.review.project` | string | `"6m"` | Review period of a project memory: `"<n>d"`, `"<n>w"`, `"<n>m"`, `"<n>y"` or `"never"`. Past it the index line is marked `(review due)`. |
+| `memory.review.reference` | string | `"6m"` | The same for a reference memory. |
+| `memory.review.state` | string | `"1m"` | The same for a project or reference memory whose text has state words ("in progress", "PR open", 进行中, ...); an anchor that still exists never renews it. |
+| `memory.review.observed` | string | `"3m"` | Period of every `observed` memory (the shorter of this and its type's wins). An observed memory nobody confirms is archived 30 days after it; `"never"` turns the archive off. |
+| `memory.review.user`, `memory.review.feedback` | string | `"never"` | Periods of a user or feedback memory (an observed one still has the observed period). |
+| `memory.review.unusedSessions` | number | `20` | Sessions without a read after which `/memory review` lists a memory as "never read". |
+| `memory.tidy.model` | string | `"haiku"` | Model of `/memory tidy` (alias, `provider/id` or pattern); it is sent the text of your memories. |
 | `memory.instructionOverlap` | number | `0.85` | Share (0 to 1) of a sentence's 4-grams that a loaded instruction file must already hold for a save to be refused as "already said"; the sentence must be found within three adjacent lines, and sentences under 20 letters and digits are not counted. |
 
 ## Checks

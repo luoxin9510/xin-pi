@@ -6,9 +6,10 @@ import { type Static, Type } from "typebox";
 import { getAgentDir } from "../../config.ts";
 import type { ExtensionAPI, ExtensionContext } from "../../core/extensions/types.ts";
 import { isProtectEnforcing } from "../protect/dirs.ts";
+import { archiveUnconfirmed } from "./archive.ts";
 import { registerCommands } from "./commands.ts";
 import { saidEntries } from "./evidence.ts";
-import { GateError, removeMemory, saveMemory, validateOwnerText } from "./gate.ts";
+import { GateError, removeMemory, saveMemory, todayLocal, validateOwnerText } from "./gate.ts";
 import { gitAvailable } from "./git.ts";
 import {
 	afterCompaction,
@@ -21,17 +22,21 @@ import {
 	renderChangesMessage,
 	renderIndexMessage,
 } from "./inject.ts";
-import { projectKey } from "./paths.ts";
-import { listPending } from "./pending.ts";
+import { refreshStatus } from "./live.ts";
+import { gitToplevel, projectKey } from "./paths.ts";
 import { afterWrite, gateEnv, isPersisted, newRuntime, projectNameOf, type Runtime, say } from "./runtime.ts";
 import { registerSaid } from "./said.ts";
 import { defaultMemorySettings, readMemorySettings } from "./settings.ts";
+import { staleReport } from "./staleness.ts";
 import { startCheck } from "./startcheck.ts";
 import { GuardError, MemoryStore } from "./store.ts";
 import { registerTaint } from "./taint.ts";
+import { noteAnchorPassed, noteSessionStart, readUsage, usageCorrupt, usagePath } from "./usage.ts";
+import { registerUsageHook } from "./usage-hook.ts";
+import { confirmMemory, flagMemory } from "./verdicts.ts";
 
 const NAMESPACE_DESCRIPTION =
-	"Save, replace, remove and list the owner's long-term memory: preferences, corrections, project decisions.";
+	"Save, replace, remove, flag, confirm and list the owner's long-term memory: preferences, corrections, project decisions.";
 
 const NAMESPACE_INSTRUCTIONS = [
 	"Long-term memory is what the owner would otherwise have to tell you again: how they want you to work, corrections they made, and decisions about their projects that the repository does not record. Saving nothing is the normal outcome of a session.",
@@ -40,7 +45,6 @@ const NAMESPACE_INSTRUCTIONS = [
 	'A memory the owner told you has origin "told" and carries `evidence`: the owner\'s exact words, quoted from what they typed in this session. Quote them as typed; punctuation and spacing do not matter. A memory you learned by working has origin "observed" and carries `check`, one line saying how to verify it. If this session has read outside content (web pages, an MCP server), observed memories wait in a review inbox until the owner accepts them.',
 	"`layer` is only for when the owner says where it applies (every project, or only this repository); otherwise user and feedback memories are global and project and reference memories belong to the current project. To change a memory, save with `replaces` naming it. To drop one, call `memory__remove` with a reason; removing or rewriting a told memory needs a new quote from the owner.",
 	'A project memory needs `audience`: "owner" for the owner\'s own preference or knowledge, "everyone" for a rule any contributor should follow (that is refused: propose it for the instruction file instead). If a save fails as a duplicate, pass `replaces` to rewrite the old memory, or `distinct` with one sentence only when both should stay.',
-	"The index of saved memories is in the `memory-index` message at the start of the conversation. Read a memory file for its full text.",
 ].join("\n\n");
 
 const TypeField = Type.Union(
@@ -91,6 +95,18 @@ const RemoveParams = Type.Object({
 	evidence: Type.Optional(
 		Type.String({ description: "required for a told memory: the owner's words typed in this session" }),
 	),
+});
+
+const FlagParams = Type.Object({
+	name: Type.String({ description: "name, or layer/name" }),
+	reason: Type.String({
+		description: "one line, at most 120 characters: why you doubt it. The owner reads it, you will not",
+	}),
+});
+
+const ConfirmParams = Type.Object({
+	name: Type.String({ description: "name, or layer/name" }),
+	how: Type.String({ description: "one line, at least 10 characters: what you checked and found" }),
 });
 
 const ListParams = Type.Object({
@@ -206,6 +222,82 @@ function registerTools(pi: ExtensionAPI, rt: Runtime): void {
 		},
 	});
 	pi.registerTool({
+		name: "memory__flag",
+		label: "Flag memory",
+		description:
+			"Mark a memory you doubt but cannot correct (the right value is unknown). It stays, marked (suspect) from the next session, and the owner sees your reason in /memory review.",
+		exposure: "codemode",
+		effect: "write",
+		namespace: NAMESPACE,
+		parameters: FlagParams,
+		outputSchema: Type.Object({}, { additionalProperties: true }),
+		async execute(_id, params: Static<typeof FlagParams>, _signal, _update, ctx) {
+			requireProtect(rt, ctx);
+			let outcome: Awaited<ReturnType<typeof flagMemory>>;
+			try {
+				outcome = await flagMemory(gateEnv(rt, ctx), params);
+			} catch (error) {
+				return failure(error);
+			}
+			afterWrite(rt, ctx, {
+				op: outcome.held ? "hold" : "flag",
+				layer: outcome.held ? `pending/${outcome.layer}` : outcome.layer,
+				name: outcome.name,
+				commit: outcome.commit,
+				origin: outcome.memory.origin,
+				by: "model",
+				reason: params.reason,
+			});
+			const result = outcome.held
+				? {
+						held: `pending/${outcome.layer}/${outcome.name}`,
+						pending: true,
+						message: `Held for the owner's review (this session read outside content: ${gateEnv(rt, ctx).taint ?? "outside content"}). The memory is the owner's own words, so the flag takes effect only when the owner accepts it with /memory review.`,
+					}
+				: { flagged: `${outcome.layer}/${outcome.name}`, commit: outcome.commit };
+			return {
+				content: [{ type: "text", text: JSON.stringify(result) }],
+				details: result,
+				structuredContent: plain(result),
+			};
+		},
+	});
+	pi.registerTool({
+		name: "memory__confirm",
+		label: "Confirm memory",
+		description:
+			"Record that you checked a memory against the repository and it holds (renews its review date, clears a suspect mark). Not available when this session read outside content.",
+		exposure: "codemode",
+		effect: "write",
+		namespace: NAMESPACE,
+		parameters: ConfirmParams,
+		outputSchema: Type.Object({}, { additionalProperties: true }),
+		async execute(_id, params: Static<typeof ConfirmParams>, _signal, _update, ctx) {
+			requireProtect(rt, ctx);
+			let outcome: Awaited<ReturnType<typeof confirmMemory>>;
+			try {
+				outcome = await confirmMemory(gateEnv(rt, ctx), params);
+			} catch (error) {
+				return failure(error);
+			}
+			afterWrite(rt, ctx, {
+				op: "confirm",
+				layer: outcome.layer,
+				name: outcome.name,
+				commit: outcome.commit,
+				origin: outcome.memory.origin,
+				by: "model",
+				reason: params.how,
+			});
+			const result = { confirmed: `${outcome.layer}/${outcome.name}`, commit: outcome.commit };
+			return {
+				content: [{ type: "text", text: JSON.stringify(result) }],
+				details: result,
+				structuredContent: plain(result),
+			};
+		},
+	});
+	pi.registerTool({
 		name: "memory__list",
 		label: "List memories",
 		description: "List the saved memories (name, layer, type, origin, description, updated).",
@@ -250,6 +342,7 @@ async function startSession(pi: ExtensionAPI, rt: Runtime, ctx: ExtensionContext
 	rt.store = undefined;
 	rt.accepted = undefined;
 	rt.warnedProtect = false;
+	rt.warnedUsage = false;
 	if (!rt.settings.enabled || pi.getFlag("no-memory") === true) return;
 	if (!(await gitAvailable())) {
 		say(ctx, "git is not installed; memory is off", "warning");
@@ -282,10 +375,7 @@ async function startSession(pi: ExtensionAPI, rt: Runtime, ctx: ExtensionContext
 		rt.accepted = await startCheck(rt.store, ctx, validate);
 		for (const notice of rt.accepted.notices) say(ctx, notice, "warning");
 	}
-	if (rt.store.isRepo() && ctx.hasUI) {
-		const pending = listPending(gateEnv(rt, ctx)).length;
-		if (pending > 0) ctx.ui.setStatus("memory", `memory: ${pending} to review`);
-	}
+	if (rt.store.isRepo() && ctx.hasUI) await refreshStatus(rt, ctx, gateEnv(rt, ctx));
 	if (key !== undefined && ctx.hasUI) await orphanNotice(rt, ctx, key);
 }
 
@@ -314,6 +404,7 @@ export default function memoryExtension(pi: ExtensionAPI) {
 	pi.registerMessageRenderer(CHANGES_TYPE, renderChangesMessage);
 	registerSaid(pi, () => rt.active);
 	registerTaint(pi, () => rt.active);
+	registerUsageHook(pi, rt);
 	registerCommands(pi, rt);
 
 	pi.on("session_start", async (_event, ctx) => {
@@ -331,12 +422,51 @@ export default function memoryExtension(pi: ExtensionAPI) {
 			for (const notice of rt.accepted.notices) say(ctx, notice, "warning");
 		}
 		const accepted = rt.accepted;
-		const sha = accepted?.loadNothing ? undefined : (accepted?.sha ?? store.readRecord()?.head);
-		const skip = accepted?.skip;
+		const now = new Date();
+		const today = todayLocal(now);
 		const trusted = ctx.isProjectTrusted();
+		// The checkout's top directory: the archive and the staleness check both `stat` anchors against it.
+		const root = store.key !== undefined ? await gitToplevel(ctx.cwd) : undefined;
+		if (!rt.warnedUsage && usageCorrupt(store.root)) {
+			rt.warnedUsage = true;
+			say(
+				ctx,
+				`memory: ${usagePath(store.root)} cannot be read, so use counts are paused and nothing is archived on its word; remove the file to start counting again`,
+				"warning",
+			);
+		}
+		let sha = accepted?.loadNothing ? undefined : (accepted?.sha ?? store.readRecord()?.head);
+		// Spec 04 section 6: unconfirmed observed memories leave before anything is read, only when the store is as this
+		// program left it (the owner is asked about outside changes at the start check, not here) and the run may write.
+		if (rt.writable && sha !== undefined && sha === (await store.head())) {
+			const archived = await archiveUnconfirmed(store, {
+				trusted,
+				today,
+				review: rt.settings.review,
+				sessionId: ctx.sessionManager.getSessionId(),
+				probe: { root },
+			}).catch(() => undefined);
+			if (archived?.commit) sha = await store.head();
+		}
+		const skip = accepted?.skip;
 		const global = sha ? (await store.readLayer("global", sha, skip)).memories : [];
 		const project =
 			sha && store.key !== undefined && trusted ? (await store.readLayer("project", sha, skip)).memories : [];
+		// Spec 04 section 3: `stat` the anchors once, now; the result is frozen in the text and never recomputed.
+		const report = staleReport({
+			memories: [...global, ...project],
+			root,
+			today,
+			review: rt.settings.review,
+			usage: readUsage(store.root),
+		});
+		if (rt.writable && store.isRepo()) {
+			noteSessionStart(
+				store.root,
+				[...global, ...project].map((m) => `${m.layer}/${m.name}`),
+			);
+			noteAnchorPassed(store.root, report.renew, today);
+		}
 		const input = {
 			global,
 			project,
@@ -344,7 +474,8 @@ export default function memoryExtension(pi: ExtensionAPI) {
 			storePath: store.root,
 			readOnly: !rt.writable || !isProtectEnforcing(),
 			...(store.key !== undefined && !trusted ? { untrusted: true } : {}),
-			now: new Date(),
+			marks: report.marks,
+			now,
 		};
 		const text = buildFrozenText(input);
 		return {

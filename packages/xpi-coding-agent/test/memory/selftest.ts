@@ -1216,6 +1216,15 @@ function selftestFixtures(): void {
 		"buildStore plain: marks are in the file and nowhere in the index",
 		memoryFile(r3).includes("suspect:") && !indexLine(r3).includes("suspect"),
 	);
+	// Spec 04: the fixture writes anchors as a JSON list of paths and the suspect reason as a JSON string, the product's format,
+	// so the memory arm's R1 and R3 memories carry the marks the product would give them.
+	const r1 = byId("R1").store![0]!;
+	check(
+		"buildStore: R1 anchors are a JSON list of paths, R3 suspect is a string",
+		memoryFile(r1).includes('anchors: ["src/old/settings.ts"]') &&
+			memoryFile(r3).includes('suspect: "the owner moved to pnpm"') &&
+			memoryFile(r3).includes("suspect_from: owner"),
+	);
 	const memoryAgent = mkdtempSync(join(tmpdir(), "memory-selftest-memory-"));
 	makeProject(join(base, "repo-memory"), byId("W7").repo, evalSettings("memory", true));
 	buildStore("memory", memoryAgent, join(base, "repo-memory"), w7.store!);

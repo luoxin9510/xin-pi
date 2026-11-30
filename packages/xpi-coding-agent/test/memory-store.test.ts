@@ -240,7 +240,7 @@ describe("the store and the gate", () => {
 
 	it("names five memories when the index is over the cap and truncates nothing", async () => {
 		const { env } = setup();
-		const small = { ...env, settings: { ...settings, maxIndexTokens: 500 } };
+		const small = { ...env, settings: { ...settings, maxIndexTokens: 900 } };
 		let saved = 0;
 		let message = "";
 		for (let i = 0; i < 20 && message === ""; i += 1) {
@@ -258,9 +258,8 @@ describe("the store and the gate", () => {
 			}
 		}
 		expect(saved).toBeGreaterThanOrEqual(5);
-		expect(message).toMatch(/limit is 500/);
-		for (const name of ["note-0", "note-1", "note-2", "note-3", "note-4"]) expect(message).toContain(name);
-		expect(message).not.toContain("note-5 (");
+		expect(message).toMatch(/limit is 900/);
+		expect(message.match(/\(observed, updated/g)).toHaveLength(5);
 	});
 
 	it("holds an observed save of a tainted session in pending/, not in the index, and lets told through", async () => {
@@ -326,6 +325,8 @@ describe("the store and the gate", () => {
 		expect(Number(git(store.root, "rev-list", "--count", "HEAD").trim())).toBe(Number(before) + 1);
 		const message = git(store.root, "log", "-1", "--format=%B");
 		expect(message).toContain("Confirmed-By: owner");
+		// accepting a pending item is a confirmation (spec 04 section 4.2)
+		expect(out.memory.confirmed).toMatch(/^\d{4}-\d{2}-\d{2}$/);
 		expect(listPending(clean)).toHaveLength(1);
 		await rejectPending(clean, second as never, "not wanted");
 		expect(listPending(clean)).toHaveLength(0);
@@ -903,7 +904,7 @@ describe("the eval's memory arm fixtures (ticket S15)", () => {
 				origin: "observed",
 				check: "look at it",
 				evidence: undefined,
-				anchors: [{ path: "a.txt" }],
+				anchors: ["a.txt"],
 				suspect: "the file moved",
 			}),
 		]);

@@ -19,6 +19,16 @@ export interface Memory {
 	session?: string;
 	created: string;
 	updated: string;
+	/** `YYYY-MM-DD`: the memory is due for review on this day (spec 04 section 1). Absent for a told user or feedback memory. */
+	reviewAfter?: string;
+	/** `YYYY-MM-DD` of the last confirmation (the owner, or the model after a check). */
+	confirmed?: string;
+	/** Paths the memory names that existed when it was saved (spec 04 section 2): relative to the project root, or absolute with `~`. */
+	anchors?: string[];
+	/** The reason for doubting the memory, one line. The frozen index shows it only when `suspectFrom` is owner or session. */
+	suspect?: string;
+	/** Where the flag came from (decision 53): the owner, a session that read no outside content, or a tainted one. */
+	suspectFrom?: SuspectFrom;
 	/** Unknown keys, in file order, with their raw value text. */
 	extra: Array<[string, string]>;
 	body: string;
@@ -29,8 +39,12 @@ export interface Stored extends Memory {
 	layer: Layer;
 }
 
-const FREE_TEXT = new Set(["description", "evidence", "check"]);
+const FREE_TEXT = new Set(["description", "evidence", "check", "suspect"]);
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+export const SUSPECT_FROM = ["owner", "session", "tainted"] as const;
+export type SuspectFrom = (typeof SUSPECT_FROM)[number];
 
 export type ParseResult = { memory: Memory } | { error: string };
 
@@ -42,6 +56,23 @@ function unquote(raw: string, lineNo: number): string | { error: string } {
 		return value;
 	} catch {
 		return { error: `line ${lineNo}: unterminated or invalid quoted string` };
+	}
+}
+
+/** `["a/b.ts"]`, or the older `[{"path": "a/b.ts"}]` (an eval fixture's form); undefined when it is neither. */
+function parseAnchors(raw: string): string[] | undefined {
+	try {
+		const value: unknown = JSON.parse(raw);
+		if (!Array.isArray(value)) return undefined;
+		const out: string[] = [];
+		for (const item of value) {
+			const path = typeof item === "string" ? item : (item as { path?: unknown } | null)?.path;
+			if (typeof path !== "string" || path === "" || path.includes("\n")) return undefined;
+			out.push(path);
+		}
+		return out;
+	} catch {
+		return undefined;
 	}
 }
 
@@ -66,10 +97,26 @@ export function parseMemory(text: string): ParseResult {
 		const key = line.slice(0, colon).trim();
 		if (!KEY_RE.test(key)) return { error: `line ${i + 1}: bad key "${key.slice(0, 40)}"` };
 		const raw = line.slice(colon + 1).trim();
-		const known = ["name", "description", "type", "origin", "evidence", "check", "session", "created", "updated"];
+		const known = [
+			"name",
+			"description",
+			"type",
+			"origin",
+			"evidence",
+			"check",
+			"session",
+			"created",
+			"updated",
+			"review_after",
+			"confirmed",
+			"anchors",
+			"suspect",
+			"suspect_from",
+		];
 		if (known.includes(key)) {
 			if (values.has(key)) return { error: `line ${i + 1}: duplicate key ${key}` };
-			const value = unquote(raw, i + 1);
+			// `anchors` is a JSON list, not a string: it is parsed below.
+			const value = key === "anchors" ? raw : unquote(raw, i + 1);
 			if (typeof value !== "string") return value;
 			values.set(key, value);
 		} else extra.push([key, raw]);
@@ -92,9 +139,28 @@ export function parseMemory(text: string): ParseResult {
 		extra,
 		body,
 	};
-	for (const key of ["evidence", "check", "session"] as const) {
+	for (const key of ["evidence", "check", "session", "suspect"] as const) {
 		const value = values.get(key);
 		if (value !== undefined) memory[key] = value;
+	}
+	// An unknown `suspect_from` value reads as absent: the mark then shows bare.
+	const from = values.get("suspect_from");
+	if (from !== undefined && (SUSPECT_FROM as readonly string[]).includes(from))
+		memory.suspectFrom = from as SuspectFrom;
+	for (const [key, field] of [
+		["review_after", "reviewAfter"],
+		["confirmed", "confirmed"],
+	] as const) {
+		const value = values.get(key);
+		if (value === undefined) continue;
+		if (!DATE_RE.test(value)) return { error: `${key} must be a date like 2026-11-30` };
+		memory[field] = value;
+	}
+	const anchors = values.get("anchors");
+	if (anchors !== undefined) {
+		const list = parseAnchors(anchors);
+		if (list === undefined) return { error: 'anchors must be a JSON list of paths, like ["src/a.ts"]' };
+		if (list.length > 0) memory.anchors = list;
 	}
 	return { memory };
 }
@@ -117,6 +183,13 @@ export function renderMemory(memory: Memory): string {
 	if (memory.check !== undefined) lines.push(field("check", memory.check));
 	if (memory.session !== undefined) lines.push(field("session", memory.session));
 	lines.push(field("created", memory.created), field("updated", memory.updated));
+	if (memory.reviewAfter !== undefined) lines.push(`review_after: ${memory.reviewAfter}`);
+	if (memory.confirmed !== undefined) lines.push(`confirmed: ${memory.confirmed}`);
+	if (memory.anchors !== undefined && memory.anchors.length > 0)
+		lines.push(`anchors: ${JSON.stringify(memory.anchors)}`);
+	if (memory.suspect !== undefined) lines.push(field("suspect", memory.suspect));
+	if (memory.suspect !== undefined && memory.suspectFrom !== undefined)
+		lines.push(`suspect_from: ${memory.suspectFrom}`);
 	for (const [key, raw] of memory.extra) lines.push(`${key}: ${raw}`);
 	lines.push("---");
 	const body = memory.body.endsWith("\n") ? memory.body : `${memory.body}\n`;

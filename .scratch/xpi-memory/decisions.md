@@ -151,3 +151,9 @@ are fixed as the review proposes.
 46. (Q45) Lint is narrowed: the progress check (L4) applies to `type: project` only and needs at least two progress lines; state words exclude compounds such as 最近邻; a date is required only when the body has a state word (现在/目前/正在/now/currently/...).
 47. (Q46) `/memory promote` targets only instruction files in the project root (project layer) or the agent directory (global layer); symlinks are refused.
 48. (review default) The no-model-check list has no commit cap (path-limited log).
+
+49. (Q47) No release before spec 04 (staleness) is in; specs 02–04 ship together.
+50. (Q48) In a tainted session, flagging a `told` memory goes to `pending/` as a held flag; it takes effect only when the owner accepts it in `/memory review`. Flagging `observed` memories stays allowed.
+51. (Q49) Directories, `/tmp` and paths under it, dotfiles in the home directory, and common file names (package.json, package-lock.json, README*, LICENSE*, CHANGELOG*, .gitignore, tsconfig.json, Cargo.toml, go.mod, pyproject.toml, Makefile, Dockerfile) are not anchors; only specific source-file paths are.
+52. (Q50) A `replaces` save whose body equals the replaced memory's body does not renew: no `updated`/`review_after` refresh, `suspect` kept; the refusal-free note points to `memory__confirm`.
+53. (Q51) The frozen index shows the reason of a `(suspect)` mark to the model, `(suspect: <reason>)`, when the flag came from the owner or from a session that had not read outside content; the reason is neutralised, one line, capped (about 80 chars). A flag set in a tainted session keeps the bare `(suspect)`. Evidence: in R3 haiku-4-5 checked package.json but kept the memory's npm wording 3/3 without knowing why the memory was doubted.

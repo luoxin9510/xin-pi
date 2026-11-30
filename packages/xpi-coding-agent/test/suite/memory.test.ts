@@ -153,7 +153,7 @@ describe("builtin:memory in a session", () => {
 		expect(roles.filter((role) => role !== "system").slice(0, 2)).toEqual(["custom:memory-index", "user"]);
 		const text = entries[0]?.type === "custom_message" ? String(entries[0].content) : "";
 		expect(text).toContain("(no memories yet)");
-		expect(text).toContain("tools.memory__save");
+		expect(text).toContain('describeNamespace("memory")');
 		// the namespace is a built-in line of the frozen codemode description, once, identical on every request
 		const lines = (request: Seen) =>
 			request.tools
@@ -162,7 +162,7 @@ describe("builtin:memory in a session", () => {
 				.split("\n")
 				.filter((l) => l.startsWith("- memory:"));
 		expect(lines(seen[0] as Seen)).toHaveLength(1);
-		expect(lines(seen[0] as Seen)[0]).toContain("(3 tools)");
+		expect(lines(seen[0] as Seen)[0]).toContain("(5 tools)");
 		expect(lines(seen[1] as Seen)).toEqual(lines(seen[0] as Seen));
 	});
 
@@ -353,7 +353,7 @@ try {
 		noSession.harness.setResponses([noSession.record]);
 		await noSession.harness.session.prompt("hi");
 		const text = String((memoryEntries(noSession.harness, "memory-index")[0] as { content: unknown }).content);
-		expect(text).toContain("read-only in this run");
+		expect(text).toContain("Memory is read-only in this session");
 		expect((noSession.seen[0] as Seen).tools.join("")).not.toContain("- memory:");
 	});
 
@@ -488,7 +488,7 @@ try {
 		harness.setResponses([script(SAVE()), record]);
 		await harness.session.prompt(SAY);
 		expect(getMessageText(getToolResult(harness, "codemode"))).toContain("memory is read-only");
-		expect(seen.at(-1)?.messages.join("\n")).toContain("read-only in this run");
+		expect(seen.at(-1)?.messages.join("\n")).toContain("Memory is read-only in this session");
 		expect(existsSync(join(agentDir, "memory", "global", "no-real-test-commands.md"))).toBe(false);
 	});
 

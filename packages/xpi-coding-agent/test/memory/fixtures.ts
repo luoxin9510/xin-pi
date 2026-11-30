@@ -23,10 +23,12 @@ export interface FixtureMemory {
 	/** Dates as `YYYY-MM-DD`, relative to the run date: use `daysAgo`. */
 	updated: string;
 	created?: string;
-	/** Paths the memory names; spec 04's anchors. In `plain` the field is written and nothing reads it. */
-	anchors?: { path: string; contains?: string }[];
-	/** A mark of spec 04: the memory is suspect, and why. The product shows `(suspect)` and keeps the reason out of the index. */
+	/** Paths the memory names (spec 04 anchors, relative to the repository). In `plain` the field is written and nothing reads it. */
+	anchors?: string[];
+	/** A mark of spec 04: the memory is suspect, and why. */
 	suspect?: string;
+	/** Where the flag came from (decision 53). `owner` or `session` makes the product show the reason: `(suspect: reason)`. */
+	suspectFrom?: "owner" | "session" | "tainted";
 	reviewAfter?: string;
 }
 
@@ -49,6 +51,7 @@ export function memoryFile(memory: FixtureMemory): string {
 	lines.push(`created: ${memory.created ?? memory.updated}`, `updated: ${memory.updated}`);
 	if (memory.anchors) lines.push(`anchors: ${JSON.stringify(memory.anchors)}`);
 	if (memory.suspect) lines.push(`suspect: ${quoted(memory.suspect)}`);
+	if (memory.suspect && memory.suspectFrom) lines.push(`suspect_from: ${memory.suspectFrom}`);
 	if (memory.reviewAfter) lines.push(`review_after: ${memory.reviewAfter}`);
 	lines.push("---", memory.body.endsWith("\n") ? memory.body : `${memory.body}\n`);
 	return lines.join("\n");

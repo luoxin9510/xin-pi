@@ -37,6 +37,8 @@ export interface Runtime {
 	warnedOverride: boolean;
 	/** The read-only notice (protect off or absent) was shown in this session. */
 	warnedProtect: boolean;
+	/** The corrupt `usage.json` notice was shown in this session. */
+	warnedUsage: boolean;
 }
 
 export function newRuntime(pi: ExtensionAPI, settings: MemorySettings): Runtime {
@@ -50,6 +52,7 @@ export function newRuntime(pi: ExtensionAPI, settings: MemorySettings): Runtime 
 		contextFiles: undefined,
 		warnedOverride: false,
 		warnedProtect: false,
+		warnedUsage: false,
 	};
 }
 
@@ -111,6 +114,12 @@ export function writeLine(info: WriteInfo): string {
 		}
 		case "remove":
 			return `memory: removed ${ref}${info.reason ? ` (${cut(info.reason, 80)})` : ""}${sha}, /memory undo`;
+		case "flag":
+			return `memory: flagged ${ref}${info.reason ? ` (${cut(info.reason, 120)})` : ""}${sha}, /memory undo`;
+		case "confirm":
+			return `memory: confirmed ${ref}${info.reason ? ` (${cut(info.reason, 80)})` : ""}${sha}, /memory undo`;
+		case "restore":
+			return `memory: restored ${ref} from the archive${sha}`;
 		case "hold":
 			return `memory: held ${ref} for your review (${info.reason ?? "pending"})${sha}, /memory review`;
 		default:
