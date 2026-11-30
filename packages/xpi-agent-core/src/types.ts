@@ -525,6 +525,7 @@ export interface AgentTool<TParameters extends object = object, TDetails = any> 
 	/**
 	 * Optional compatibility shim for raw tool-call arguments before schema validation.
 	 * Must return an object that matches `TParameters`.
+	 * `args` is a copy and may be modified in place; the transcript keeps the model's original arguments.
 	 */
 	prepareArguments?: (args: unknown) => AgentToolParams<TParameters>;
 	/**

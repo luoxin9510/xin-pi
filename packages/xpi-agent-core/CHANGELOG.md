@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- A tool's `prepareArguments` no longer changes the tool call in the transcript. Before, the `edit` tool parsed a stringified `edits` in place, so the live request carried an array and the request after a resume the original string, which broke the prompt cache once per resume.
+
 ## [1.5.0] - 2026-11-02
 
 ### Breaking Changes

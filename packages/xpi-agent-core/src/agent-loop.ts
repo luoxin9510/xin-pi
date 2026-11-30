@@ -745,10 +745,9 @@ function prepareToolCallArguments(tool: AgentTool<any>, toolCall: AgentToolCall)
 	if (!tool.prepareArguments) {
 		return toolCall;
 	}
-	const preparedArguments = tool.prepareArguments(toolCall.arguments);
-	if (preparedArguments === toolCall.arguments) {
-		return toolCall;
-	}
+	// A copy, so a `prepareArguments` that edits its input in place never changes the tool call in the transcript: the
+	// provider must see what the model sent, live and after a resume (the session file keeps it as sent).
+	const preparedArguments = tool.prepareArguments(structuredClone(toolCall.arguments));
 	return {
 		...toolCall,
 		arguments: preparedArguments as Record<string, any>,

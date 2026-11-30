@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- A tool's `prepareArguments` no longer changes the tool call in the transcript. Before, the `edit` tool parsed a stringified `edits` in place, so the live request carried an array and the request after a resume the original string, which broke the prompt cache once per resume.
+
 ### Breaking Changes
 
 - Removed `readFile` from `GrepOperations`. The grep tool now takes context lines from ripgrep and no longer reads matched files itself. To search a remote system, override grep's `execute()`; see [Remote Execution](docs/extensions.md#remote-execution) ([#9276](https://github.com/earendil-works/pi/issues/9276))
