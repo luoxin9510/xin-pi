@@ -177,7 +177,12 @@ describe("protect handler", () => {
 		};
 		const call = (input: Record<string, unknown>, effect = "read") =>
 			(handlers.get("tool_call") as (e: unknown, c: unknown) => unknown)({ effect, input }, ctx);
-		return { call, notifications };
+		const callBash = (command: string) =>
+			(handlers.get("tool_call") as (e: unknown, c: unknown) => unknown)(
+				{ toolName: "bash", effect: "exec", input: { command } },
+				ctx,
+			);
+		return { call, callBash, notifications };
 	}
 
 	it("skips a path with a scheme", () => {
@@ -192,6 +197,21 @@ describe("protect handler", () => {
 		expect(call({ path: "a.txt" })).toMatchObject({ block: true });
 		expect(call({ path: "a.txt" })).toMatchObject({ block: true });
 		expect(notifications.filter((text) => text.includes("not strings"))).toHaveLength(1);
+	});
+
+	it("reports non-string bashExempt entries and a bashExempt that is not an array, on the bash path too", () => {
+		const entries = install({ protect: { bashExempt: [7, "build/"] } });
+		expect(entries.callBash("echo x > .git/a")).toMatchObject({ block: true });
+		expect(entries.callBash("echo x > .git/a")).toMatchObject({ block: true });
+		expect(entries.notifications.filter((text) => text.includes("not strings"))).toHaveLength(1);
+		const notList = install({ protect: { bashExempt: "oops" } });
+		expect(notList.callBash("echo x > .git/a")).toMatchObject({ block: true });
+		expect(notList.notifications.filter((text) => text.includes("not an array"))).toHaveLength(1);
+		// the file-tool path reports it as well, and only once for the two paths together
+		const both = install({ protect: { bashExempt: [1] } });
+		both.call({ path: "a.txt" });
+		both.callBash("echo x > .git/a");
+		expect(both.notifications.filter((text) => text.includes("not strings"))).toHaveLength(1);
 	});
 
 	it("reports a list that is not an array", () => {

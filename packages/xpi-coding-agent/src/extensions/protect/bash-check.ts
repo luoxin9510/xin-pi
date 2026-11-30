@@ -2,7 +2,7 @@
 // rules and the bash exemption list, and the text of the block. A text check against mistakes, not a security boundary.
 
 import { isAbsolute, relative } from "node:path";
-import { type ProtectLevel, type ProtectRules, protectLevel } from "./match.ts";
+import { levelMatcher, type ProtectLevel, type ProtectRules } from "./match.ts";
 import { parseShellAccess, type ShellAccess } from "./shell.ts";
 
 export interface BashHit {
@@ -38,17 +38,19 @@ export function findProtectedAccess(
 	command: string,
 	cwd: string,
 ): BashCheck | undefined {
-	const exemptRules: ProtectRules = { secret: [], readOnly: exempt };
+	// The matchers are built once per check; one command can name many paths.
+	const levelOf = levelMatcher(rules);
+	const exemptLevelOf = levelMatcher({ secret: [], readOnly: exempt });
 	const hits: BashHit[] = [];
 	const seen = new Set<string>();
 	const test = (a: ShellAccess): void => {
-		const level = protectLevel(rules, a.path, cwd);
-		if (level === undefined) return;
-		if (a.access === "read" && level !== "secret") return;
-		if (a.access === "write" && level === "readOnly" && protectLevel(exemptRules, a.path, cwd) !== undefined) return;
 		const key = `${a.access}\0${a.path}`;
 		if (seen.has(key)) return;
 		seen.add(key);
+		const level = levelOf(a.path, cwd);
+		if (level === undefined) return;
+		if (a.access === "read" && level !== "secret") return;
+		if (a.access === "write" && level === "readOnly" && exemptLevelOf(a.path, cwd) !== undefined) return;
 		hits.push({ access: a.access, level, path: display(a.path, cwd), command: a.command });
 	};
 	for (const a of parseShellAccess(command, { cwd })) test(a);

@@ -75,14 +75,19 @@ The reader also follows what it can see in the same command text:
 - Quotes, escapes, comments, here-documents (the body is data; an unquoted body still runs its `$(...)` and backticks;
   a here-document that never ends has its body run to the end of the text, and the commands before it are checked).
 - Lists and pipelines (`&&`, `||`, `;`, `&`, `|`, `|&`): every member is read, whether or not it would run.
-- `(...)`, `{ ...; }`, `$(...)`, backticks, `<(...)`, `>(...)`, `if`, `while`, `for`, function bodies, to a depth of 8.
+- `(...)`, `{ ...; }`, `$(...)`, backticks, `<(...)`, `>(...)`, `if`, `while`, `for`, function bodies (`f() { ...; }` and
+  `function f { ...; }`), a `$(...)` inside `$(( ))` arithmetic, to a depth of 8. A group nested deeper than 8 is skipped
+  unread (the reader moves on to its closing parenthesis), and the rest of the command line is read as usual.
+  `(( ... ))` arithmetic has no redirections and `name=(a b c)` is an array assignment, not a command.
 - Wrappers: `env`, `sudo`, `doas`, `command`, `builtin`, `exec`, `nice`, `nohup`, `time`, `timeout`, `stdbuf`, `setsid`, and a path
   to the program (`/bin/rm`). `bash -c '...'`, `sh -c`, `zsh -c`, `eval '...'` with literal text are read in turn.
   `xargs CMD ...` reads `CMD` with its literal arguments; `find ... -exec CMD {} ;` reads `CMD` with the start paths.
-- Variables assigned in the same command (`D=.git; rm -rf $D/x`, `export F=.env`, `for f in a .env; do cp x $f; done`),
+- Variables assigned in the same command (`D=.git; rm -rf $D/x`, `export F=.env`, `for f in a .env; do cp x $f; done`, also in a redirection: `for f in a .env; do echo x > $f; done`),
   `~`, `$HOME`, `$PWD`, and `cd`/`pushd` (`cd .git && echo x > config` is `.git/config`). A `cd` inside `( )`, `$( )` or a
   pipeline stage does not carry on. After `cd -`, `popd` or a `cd` to an unknown place, relative targets are skipped and
-  absolute ones are still checked.
+  absolute ones are still checked. A loop has at most 20 values per variable, and one simple command is read with at most 100
+  combinations of the values of its loop variables (nested loops multiply); past that the combinations found so far are
+  checked and the rest are not.
 - Globs and braces: `rm -rf ./*` is expanded against the file system (one path segment at a time, `**` as `*`, no dotfiles
   for `*`, at most 2000 directory entries read per glob; past that, the matches found so far are checked), `.[a-z]*` finds
   `.git` and `.env`, `{a,b}` and `{1..3}` are expanded (at most 100 results).
@@ -116,8 +121,8 @@ It is a text check. A command goes through when it:
 - reads a secret by a way outside the list or by a search over a directory: `grep -r KEY .`, `rg KEY`, `tar c .`, `git show`;
 - writes the parent of a protected path: `rm -rf .`, `rm -rf ..`, `mv project project2` (the project root itself is never matched);
 - uses a form it reads differently from bash: a macOS `sed -i .bak 's/a/b/' f` (a non-empty suffix as a separate word) takes
-  the script for a file; `case` patterns, `[[ ... ]]` and arithmetic are read loosely; more than 8 levels of nesting are not
-  followed.
+  the script for a file; `case` patterns, `[[ ... ]]` and arithmetic are read loosely; text nested more than 8 levels deep is not
+  read (the rest of the command line is); more than 100 loop-variable combinations in one command are not read.
 
 `powershell` is not parsed (a different grammar), and a tool that writes files through another route, such as an MCP tool, is
 not seen. A graph node's `readOnly` has its own matcher and does not use this reader ([graph.md](graph.md#the-limits-of-a-node)).
@@ -150,7 +155,7 @@ The user's and the project's lists are concatenated, not replaced: a project add
 `.pi/settings.json` is loaded only when the project is trusted, so a repository you did not trust adds and removes
 nothing. Settings are read at each call, so a change applies to the next one.
 
-An entry that is not a string is skipped, with one warning notification per session; the rest of the list and the
+An entry of `secret`, `readOnly` or `bashExempt` that is not a string (or a list that is not an array) is skipped, with one warning notification per session; the rest of the list and the
 defaults still apply.
 
 ## How a path is matched

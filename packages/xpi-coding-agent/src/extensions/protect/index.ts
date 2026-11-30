@@ -40,6 +40,32 @@ export default function protect(pi: ExtensionAPI) {
 		else console.error(text);
 	}
 
+	const exemptList = (): unknown[] => [
+		...SETTINGS_DEFAULTS.protect.bashExempt,
+		...list(pi.getSettings().protect?.bashExempt),
+	];
+
+	/** Once per session: entries that are not strings, or a list that is not an array, in any of the three lists. */
+	function warnBadEntries(ctx: ExtensionContext, rules: ProtectRules, exempt: readonly unknown[]): void {
+		if (warnedBadEntries) return;
+		const lists = pi.getSettings().protect;
+		const notLists = [lists?.secret, lists?.readOnly, lists?.bashExempt].filter(
+			(value) => value !== undefined && !Array.isArray(value),
+		).length;
+		const skipped =
+			validEntries(rules.secret).skipped +
+			validEntries(rules.readOnly).skipped +
+			validEntries(exempt).skipped +
+			notLists;
+		if (skipped === 0) return;
+		warnedBadEntries = true;
+		say(
+			ctx,
+			`${skipped} entr${skipped === 1 ? "y" : "ies"} in the protect settings are not strings (or a list is not an array) and are skipped`,
+			"warning",
+		);
+	}
+
 	pi.on("session_start", () => {
 		enabled = true;
 		warnedBadEntries = false;
@@ -52,8 +78,10 @@ export default function protect(pi: ExtensionAPI) {
 		if (event.toolName === "bash") {
 			const command = (event.input as Record<string, unknown>).command;
 			if (pi.getSettings().protect?.bash === false || typeof command !== "string") return undefined;
-			const exempt = [...SETTINGS_DEFAULTS.protect.bashExempt, ...list(pi.getSettings().protect?.bashExempt)];
-			const hit = findProtectedAccess(readRules(pi), exempt, command, ctx.cwd);
+			const rules = readRules(pi);
+			const exempt = exemptList();
+			warnBadEntries(ctx, rules, exempt);
+			const hit = findProtectedAccess(rules, exempt, command, ctx.cwd);
 			if (hit === undefined) return undefined;
 			if (ctx.hasUI) {
 				const { access, path, level } = hit.first;
@@ -68,21 +96,7 @@ export default function protect(pi: ExtensionAPI) {
 		const path = (event.input as Record<string, unknown>).path;
 		if (typeof path !== "string" || path === "" || SCHEME.test(path)) return undefined;
 		const rules = readRules(pi);
-		if (!warnedBadEntries) {
-			const lists = pi.getSettings().protect;
-			const notLists = [lists?.secret, lists?.readOnly].filter(
-				(value) => value !== undefined && !Array.isArray(value),
-			).length;
-			const skipped = validEntries(rules.secret).skipped + validEntries(rules.readOnly).skipped + notLists;
-			if (skipped > 0) {
-				warnedBadEntries = true;
-				say(
-					ctx,
-					`${skipped} entr${skipped === 1 ? "y" : "ies"} in the protect settings are not strings (or a list is not an array) and are skipped`,
-					"warning",
-				);
-			}
-		}
+		warnBadEntries(ctx, rules, exemptList());
 		const level = protectLevel(rules, path, ctx.cwd);
 		if (level === undefined) return undefined;
 		if (event.effect === "read" && level !== "secret") return undefined;

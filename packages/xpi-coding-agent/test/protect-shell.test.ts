@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { parseShellAccess, parseShellDetailed } from "../src/extensions/protect/shell.ts";
+import { MAX_COMBINATIONS, MAX_DEPTH, parseShellAccess, parseShellDetailed } from "../src/extensions/protect/shell.ts";
 
 let root: string;
 const HOME = "/home/u";
@@ -470,6 +470,80 @@ describe("globs and braces", () => {
 		expect(writes("rm .{git,env}")).toEqual([".git", ".env"]);
 		expect(writes("rm '{a,b}'")).toEqual(["{a,b}"]);
 		expect(writes("touch x{1..1000}")).toHaveLength(100);
+	});
+});
+
+describe("loop variables in redirections", () => {
+	it("reads a redirection target once for each value of the loop variable", () => {
+		expect(writes("for f in a .env; do echo x > $f; done")).toEqual(["a", ".env"]);
+		expect(writes('for f in .git/config; do echo x >> "$f"; done')).toEqual([".git/config"]);
+		expect(reads("for f in .env; do cat < $f; done")).toEqual([".env"]);
+		expect(writes("for f in a b; do echo x > ${f}.log; done")).toEqual(["a.log", "b.log"]);
+	});
+});
+
+describe("nesting and combination limits", () => {
+	it("reads at most MAX_COMBINATIONS values of nested loop variables for one command", () => {
+		const values = Array.from({ length: 20 }, (_, i) => `v${i}`).join(" ");
+		const loops = "abcde".split("").map((v) => `for ${v} in ${values}; do `);
+		const command = `${loops.join("")}echo x > $a$b$c$d$e; ${"done; ".repeat(5)}`;
+		const out = parseShellDetailed(command, { cwd: root, home: HOME });
+		expect(out.accesses.length).toBeLessThanOrEqual(MAX_COMBINATIONS);
+		expect(out.accesses.length).toBeGreaterThan(0);
+		expect(out.steps).toBeLessThan(command.length * 200);
+	});
+
+	it("keeps what it found when it stops expanding", () => {
+		const values = `${Array.from({ length: 19 }, (_, i) => `v${i}`).join(" ")} .env`;
+		const out = hits(`for a in ${values}; do for b in ${values}; do echo x > $a/$b; done; done`);
+		expect(out).toHaveLength(MAX_COMBINATIONS);
+		expect(out[0]).toBe("write:v0/v0");
+	});
+});
+
+describe("depth limit", () => {
+	const nest = (levels: number, inner: string) => `${"echo $(".repeat(levels)}${inner}${")".repeat(levels)}`;
+
+	it("skips only the too-deep part and reads the rest of the line", () => {
+		expect(writes(`${nest(MAX_DEPTH + 2, "echo hi")}; rm a`)).toEqual(["a"]);
+		expect(writes(`${nest(MAX_DEPTH + 2, "rm deep")}; rm a`)).toEqual(["a"]);
+		expect(writes(`${nest(MAX_DEPTH - 2, "rm near")}; rm a`)).toEqual(["near", "a"]);
+		expect(writes(`${"(".repeat(MAX_DEPTH + 3)}echo hi${")".repeat(MAX_DEPTH + 3)}; rm a`)).toEqual(["a"]);
+		expect(writes(`echo <(${nest(MAX_DEPTH + 2, "echo hi")}) > .git/x`)).toEqual([".git/x"]);
+	});
+
+	it("reads text after a too-deep bash -c or heredoc substitution", () => {
+		let deep = "rm x";
+		for (let i = 0; i < MAX_DEPTH + 3; i++) deep = `bash -c '${deep.replaceAll("'", "'\\''")}'`;
+		expect(writes(`${deep}; rm a`)).toEqual(["a"]);
+		const heredoc = `cat <<EOF\n${nest(MAX_DEPTH + 2, "echo hi")}\nEOF\nrm a`;
+		expect(writes(heredoc)).toEqual(["a"]);
+	});
+});
+
+describe("function, arithmetic and array forms", () => {
+	it("reads the body of `function NAME { ... }`", () => {
+		expect(writes("function f { rm a; }")).toEqual(["a"]);
+		expect(writes("function f { rm a; }; f")).toEqual(["a"]);
+		expect(writes("function f() { rm a; }")).toEqual(["a"]);
+		expect(writes("function f { echo x; } > out")).toEqual(["out"]);
+	});
+
+	it("reads a command substitution inside an arithmetic expansion", () => {
+		expect(writes("echo $(( $(rm a) + 1 ))")).toEqual(["a"]);
+		expect(writes("echo $(( 1 + $((2 + $(rm a))) ))")).toEqual(["a"]);
+		expect(writes("(( $(rm a) > 1 ))")).toEqual(["a"]);
+		expect(writes("echo $((1+2)) > f")).toEqual(["f"]);
+	});
+
+	it("does not take an arithmetic command or an array assignment for a redirection or a command", () => {
+		expect(hits("(( x > 2 ))")).toEqual([]);
+		expect(hits("(( x > 2 )) && rm a")).toEqual(["write:a"]);
+		expect(hits("arr=(cat .env)")).toEqual([]);
+		expect(hits("arr+=(cat .env); rm a")).toEqual(["write:a"]);
+		expect(hits("arr=(a $(rm b) c)")).toEqual(["write:b"]);
+		expect(hits("arr=(\n a\n b\n)\nrm c")).toEqual(["write:c"]);
+		expect(hits("(cat .env)")).toEqual(["read:.env"]);
 	});
 });
 

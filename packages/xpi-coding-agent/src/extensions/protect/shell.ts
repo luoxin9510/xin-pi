@@ -31,6 +31,8 @@ export interface ShellOptions {
 
 export const MAX_DEPTH = 8;
 const FOR_VALUES = 20;
+/** Combinations of loop-variable values one simple command is read with; further ones are not read. */
+export const MAX_COMBINATIONS = 100;
 const MAX_BRACES = 100;
 const DEFAULT_GLOB_CAP = 2000;
 
@@ -261,7 +263,8 @@ class Scanner {
 
 	/** Sub-scanner on other text (a backtick body, `bash -c` text) with its own copy of the state. */
 	private sub(text: string): void {
-		if (this.ctx.depth >= MAX_DEPTH) throw new Limit();
+		// Past the depth limit this text is not read; the command line around it still is.
+		if (this.ctx.depth >= MAX_DEPTH) return;
 		this.ctx.depth++;
 		try {
 			new Scanner(text, this.ctx, cloneState(this.st)).parseList(false);
@@ -272,7 +275,11 @@ class Scanner {
 
 	/** After `$(` or `(`: the commands up to the matching `)`, run on a copy of the state. */
 	private nested(): void {
-		if (this.ctx.depth >= MAX_DEPTH) throw new Limit();
+		if (this.ctx.depth >= MAX_DEPTH) {
+			// Too deep: skip this group (to its matching `)`) unread and go on with the rest of the line.
+			this.skipGroup();
+			return;
+		}
 		this.ctx.depth++;
 		const saved = this.st;
 		const savedPipe = this.prevPipe;
@@ -283,6 +290,27 @@ class Scanner {
 			this.st = saved;
 			this.prevPipe = savedPipe;
 			this.ctx.depth--;
+		}
+	}
+
+	/** After an opening `(`: moves past the matching `)`, looking only at quotes, escapes and parentheses. */
+	private skipGroup(): void {
+		let depth = 1;
+		while (this.pos < this.src.length) {
+			const c = this.peek();
+			if (c === "\\") this.adv(2);
+			else if (c === "'") {
+				const end = this.src.indexOf("'", this.pos + 1);
+				this.adv((end < 0 ? this.src.length : end + 1) - this.pos);
+			} else if (c === '"') {
+				this.adv();
+				while (this.pos < this.src.length && this.peek() !== '"') this.adv(this.peek() === "\\" ? 2 : 1);
+				this.adv();
+			} else {
+				this.adv();
+				if (c === "(") depth++;
+				else if (c === ")" && --depth === 0) return;
+			}
 		}
 	}
 
@@ -298,12 +326,20 @@ class Scanner {
 		return false;
 	}
 
+	/** Past the end of an arithmetic expansion or command; a `$(...)` or backtick inside it is a command and is read. */
 	private skipArithmetic(): void {
 		let depth = 1;
 		while (this.pos < this.src.length) {
 			const c = this.peek();
+			if (c === "$" && this.peek(1) === "(") {
+				this.adv(2);
+				if (this.peek() === "(" && this.isArithmetic()) this.skipArithmetic();
+				else this.nested();
+				continue;
+			}
 			this.adv();
-			if (c === "(") depth++;
+			if (c === "`") this.backtick();
+			else if (c === "(") depth++;
 			else if (c === ")" && --depth === 0) return;
 		}
 	}
@@ -545,12 +581,14 @@ class Scanner {
 			if (body[i] === "\\") i++;
 			else if (body[i] === "$" && body[i + 1] === "(") {
 				const inner = new Scanner(body.slice(i + 2), this.ctx, cloneState(this.st));
-				if (this.ctx.depth >= MAX_DEPTH) throw new Limit();
-				this.ctx.depth++;
-				try {
-					inner.parseList(true);
-				} finally {
-					this.ctx.depth--;
+				if (this.ctx.depth >= MAX_DEPTH) inner.skipGroup();
+				else {
+					this.ctx.depth++;
+					try {
+						inner.parseList(true);
+					} finally {
+						this.ctx.depth--;
+					}
 				}
 				i += 1 + inner.pos;
 			} else if (body[i] === "`") {
@@ -643,7 +681,38 @@ class Scanner {
 				if (closer) return;
 				continue;
 			}
+			if (
+				c === "(" &&
+				words.length > 0 &&
+				/^[A-Za-z_]\w*\+?=$/.test(plainLit(words[words.length - 1] as Word) ?? "")
+			) {
+				// Array assignment `name=(a b c)`: the elements are words (substitutions in them run), not a command.
+				this.adv();
+				for (;;) {
+					this.skipBlanks();
+					if (this.peek() === "\n") this.adv();
+					if (this.pos >= this.src.length) break;
+					if (this.peek() === ")") {
+						this.adv();
+						break;
+					}
+					const before = this.pos;
+					this.readWord();
+					if (this.pos === before) this.adv();
+				}
+				words[words.length - 1] = {
+					parts: [{ k: "lit", s: plainLit(words[words.length - 1] as Word) as string, q: false }, { k: "unres" }],
+				};
+				continue;
+			}
 			if (c === "(") {
+				if (words.length === 0 && this.peek(1) === "(") {
+					// `(( expression ))` is arithmetic, with no redirections; a `$(...)` inside it runs.
+					this.adv();
+					if (this.isArithmetic()) this.skipArithmetic();
+					else this.nested();
+					continue;
+				}
 				if (words.length > 0) {
 					// `name ()` of a function definition: nothing runs here.
 					const m = /^\(\s*\)/.exec(this.src.slice(this.pos));
@@ -940,38 +1009,56 @@ class Analyser {
 
 	command(rawWords: Word[], redirs: Redir[]): void {
 		const via = "redirect";
-		for (const r of redirs) this.redirect(r, via);
 		let words = rawWords;
+		const stripReserved = (): void => {
+			while (words.length > 0 && RESERVED.has(plainLit(words[0] as Word) ?? "\0")) words = words.slice(1);
+		};
 		// Reserved words and `!` come first; `for`, `case` and `select` have their own handling.
-		while (words.length > 0 && RESERVED.has(plainLit(words[0] as Word) ?? "\0")) words = words.slice(1);
-		const first = words[0] === undefined ? undefined : plainLit(words[0]);
+		stripReserved();
+		let first = words[0] === undefined ? undefined : plainLit(words[0]);
+		if (first === "function") {
+			// `function NAME { body; }`: the body (after the name and the `{`) is read like any command.
+			words = words.slice(2);
+			stripReserved();
+			first = words[0] === undefined ? undefined : plainLit(words[0]);
+		}
 		if (first === "for" || first === "select") {
+			for (const r of redirs) this.redirect(r, via);
 			this.forLoop(words);
 			return;
 		}
-		if (first === "case" || first === "function") return;
-		// Loop variables with several values: the command is read once for each value.
-		const loopVars = [
-			...new Set(
-				words.flatMap((w) =>
-					w.parts.flatMap((p) => (p.k === "var" && this.st.forVars.has(p.name) ? [p.name] : [])),
-				),
-			),
-		];
-		this.withLoopValues(loopVars, 0, () => this.runWords(words));
+		if (first === "case") {
+			for (const r of redirs) this.redirect(r, via);
+			return;
+		}
+		// Loop variables with several values: the command and its redirections are read once for each value.
+		const names = new Set<string>();
+		const collect = (w: Word): void => {
+			for (const p of w.parts) if (p.k === "var" && this.st.forVars.has(p.name)) names.add(p.name);
+		};
+		for (const w of words) collect(w);
+		for (const r of redirs) collect(r.target);
+		this.withLoopValues([...names], 0, { left: MAX_COMBINATIONS }, () => {
+			for (const r of redirs) this.redirect(r, via);
+			this.runWords(words);
+		});
 	}
 
-	private withLoopValues(names: string[], index: number, body: () => void): void {
+	/** Runs `body` for the combinations of the values of `names`, at most `budget.left` in all (the rest are not read). */
+	private withLoopValues(names: string[], index: number, budget: { left: number }, body: () => void): void {
 		const name = names[index];
 		if (name === undefined) {
+			if (budget.left <= 0) return;
+			budget.left--;
 			body();
 			return;
 		}
 		const values = this.st.forVars.get(name) ?? [];
 		const previous = this.st.vars.get(name);
 		for (const value of values.slice(0, FOR_VALUES)) {
+			if (budget.left <= 0) break;
 			this.st.vars.set(name, value);
-			this.withLoopValues(names, index + 1, body);
+			this.withLoopValues(names, index + 1, budget, body);
 		}
 		if (previous === undefined) this.st.vars.delete(name);
 		else this.st.vars.set(name, previous);
@@ -1221,7 +1308,7 @@ class Analyser {
 
 	private subscript(text: string): void {
 		const ctx = this.ctx;
-		if (ctx.depth >= MAX_DEPTH) throw new Limit();
+		if (ctx.depth >= MAX_DEPTH) return;
 		ctx.depth++;
 		try {
 			new Scanner(text, ctx, cloneState(this.st)).parseList(false);
