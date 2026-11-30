@@ -28,12 +28,20 @@ const IDENTITY = [
 	"core.quotepath=false",
 ];
 
+// Environment identity wins over any config, so a commit never depends on the machine's git setup.
+const IDENTITY_ENV = {
+	GIT_AUTHOR_NAME: "xpi-memory",
+	GIT_AUTHOR_EMAIL: "memory@xpi.invalid",
+	GIT_COMMITTER_NAME: "xpi-memory",
+	GIT_COMMITTER_EMAIL: "memory@xpi.invalid",
+};
+
 export const runGit: GitRunner = (cwd, args, input) =>
 	new Promise((resolve) => {
 		const child = execFile(
 			"git",
 			[...IDENTITY, ...args],
-			{ cwd, env: scrubbedGitEnv(), maxBuffer: 64 * 1024 * 1024, timeout: 120_000 },
+			{ cwd, env: { ...scrubbedGitEnv(), ...IDENTITY_ENV }, maxBuffer: 64 * 1024 * 1024, timeout: 120_000 },
 			(error, stdout, stderr) => {
 				const code = error
 					? typeof (error as { code?: unknown }).code === "number"

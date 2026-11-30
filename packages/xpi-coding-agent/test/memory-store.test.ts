@@ -92,7 +92,15 @@ const git = (dir: string, ...args: string[]) =>
 		cwd: dir,
 		encoding: "utf8",
 		stdio: ["ignore", "pipe", "pipe"],
-		env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null" },
+		env: {
+			...process.env,
+			GIT_CONFIG_GLOBAL: "/dev/null",
+			GIT_CONFIG_NOSYSTEM: "1",
+			GIT_AUTHOR_NAME: "test",
+			GIT_AUTHOR_EMAIL: "test@example.invalid",
+			GIT_COMMITTER_NAME: "test",
+			GIT_COMMITTER_EMAIL: "test@example.invalid",
+		},
 	});
 
 const ctxOf = (hasUI: boolean, confirms: boolean[] = []): ExtensionContext =>
@@ -517,6 +525,36 @@ describe("git", () => {
 		expect(() => git(outsider, "rev-parse", "--verify", "HEAD")).toThrow();
 		expect(existsSync(join(store.root, ".git"))).toBe(true);
 		expect(git(store.root, "log", "--oneline")).toContain("remember");
+	});
+
+	it("commits on a machine with no git identity, signing or hooks of its own", async () => {
+		const home = temp();
+		const keys = [
+			"HOME",
+			"GIT_CONFIG_GLOBAL",
+			"GIT_CONFIG_NOSYSTEM",
+			"GIT_AUTHOR_NAME",
+			"GIT_COMMITTER_EMAIL",
+		] as const;
+		const saved = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+		process.env.HOME = home;
+		delete process.env.GIT_CONFIG_GLOBAL;
+		delete process.env.GIT_CONFIG_NOSYSTEM;
+		process.env.GIT_AUTHOR_NAME = "someone else";
+		process.env.GIT_COMMITTER_EMAIL = "else@example.invalid";
+		writeFileSync(join(home, ".gitconfig"), "[commit]\n\tgpgsign = true\n[core]\n\thooksPath = /nonexistent\n");
+		try {
+			const { env, store } = setup();
+			await saveMemory(env, told);
+			expect(git(store.root, "log", "-1", "--format=%an <%ae> / %cn <%ce>")).toBe(
+				"xpi-memory <memory@xpi.invalid> / xpi-memory <memory@xpi.invalid>\n",
+			);
+		} finally {
+			for (const k of keys) {
+				if (saved[k] === undefined) delete process.env[k];
+				else process.env[k] = saved[k];
+			}
+		}
 	});
 
 	it("reverts a commit with trailers (undo) and aborts on a conflict", async () => {

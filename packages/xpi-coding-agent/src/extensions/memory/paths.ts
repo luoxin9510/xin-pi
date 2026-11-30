@@ -46,6 +46,16 @@ export function scrubbedGitEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.Pro
 		"GIT_ALTERNATE_OBJECT_DIRECTORIES",
 		"GIT_NAMESPACE",
 		"GIT_PREFIX",
+		"GIT_AUTHOR_NAME",
+		"GIT_AUTHOR_EMAIL",
+		"GIT_AUTHOR_DATE",
+		"GIT_COMMITTER_NAME",
+		"GIT_COMMITTER_EMAIL",
+		"GIT_COMMITTER_DATE",
+		"GIT_CONFIG_COUNT",
+		"GIT_CONFIG_PARAMETERS",
+		"GIT_EDITOR",
+		"GIT_SEQUENCE_EDITOR",
 	])
 		delete copy[name];
 	copy.GIT_CONFIG_NOSYSTEM = "1";
