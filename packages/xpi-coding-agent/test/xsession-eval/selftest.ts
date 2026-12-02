@@ -8,7 +8,9 @@ import { join } from "node:path";
 import { parseEvalArgs } from "./args.ts";
 import {
 	hasTagMatch,
+	hopsAfter,
 	hopsOf,
+	lastToolText,
 	messageBetweenToolAndAssistant,
 	noticesOf,
 	parseRequestLog,
@@ -203,6 +205,18 @@ export const cases: Case[] = [
 				script,
 			);
 			yes((other.content as { type: string }[])[0]?.type === "text", "unknown index or text is ok");
+		},
+	],
+	[
+		"loop hops count only what came after the snapshot; the last tool result is the one asked about",
+		() => {
+			const entries = [xs(1), xs(1), xs(3), xs(4)];
+			eq(hopsAfter(entries, 2), [3, 4], "after the snapshot");
+			eq(hopsAfter(entries, 4), [], "a loop that never started leaves nothing");
+			const tool = (t: string): SessionEntry => ({ type: "message", message: { role: "toolResult", content: t } });
+			yes(lastToolText([tool("queued"), tool("refused")]).includes("refused"), "the last result");
+			yes(!lastToolText([tool("refused"), tool("queued")]).includes("refused"), "not an earlier one");
+			eq(lastToolText([]), "", "none");
 		},
 	],
 	[
