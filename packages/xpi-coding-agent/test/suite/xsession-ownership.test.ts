@@ -222,3 +222,23 @@ describe("the session branch of SendMessage", () => {
 		}
 	});
 });
+
+describe("a child's tool allowlist", () => {
+	it("a definition whose tools do not name SendMessage or ListAgents leaves them out of --tools", async () => {
+		const { resolveChild } = await import("../../src/extensions/subagent/resolve.ts");
+		const { readConfig } = await import("../../src/extensions/subagent/config.ts");
+		const def = { name: "reader", description: "d", prompt: "p", tools: ["Read", "Grep"] } as never;
+		const spec = resolveChild(
+			def,
+			{ description: "x", prompt: "y" },
+			readConfig({}),
+			{ thinking: "low", cwd: process.cwd(), trusted: true, sessionId: "p" },
+			{ mcpServers: [] },
+		);
+		const at = spec.args.indexOf("--tools");
+		const list = spec.args[at + 1]?.split(",") ?? [];
+		expect(at).toBeGreaterThan(-1);
+		expect(list).not.toContain("SendMessage");
+		expect(list).not.toContain("ListAgents");
+	});
+});

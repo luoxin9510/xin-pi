@@ -8,7 +8,7 @@
 //   npm run test:xsession:real --workspace packages/xpi-coding-agent -- --selftest      (no model, no login, no network)
 //
 // Options: --cli <cli.js> (default dist/bundle/cli.js), --auth <auth.json> (default ~/.pi/agent/auth.json, copied only
-// when its OAuth token is not near its expiry), --model <haiku model>, --keep (keep the temp directory), --only <n,n>.
+// when its OAuth token is not near its expiry), --model <haiku model>, --keep (keep the temp directory), --allow-no-cache (step 7: cacheRead 0 is a warning, not a failure), --only <n,n>.
 //
 // What it does: two xpi sessions (`alpha`, `beta`) from the built CLI, driven over `--mode rpc`, in temp project
 // directories with one temp agent directory, temp HOME and a temp roost (so they share one daemon), plus a daemon-run
@@ -32,6 +32,7 @@ async function main(): Promise<number> {
 	});
 	if (args.selftest) return selftest();
 	const w = new World(args.cli, args.model);
+	w.allowNoCache = args.allowNoCache;
 	const results: StepResult[] = [];
 	const stop = () => {
 		void w.finish(args.keep).finally(() => process.exit(130));

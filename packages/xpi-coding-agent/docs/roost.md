@@ -475,7 +475,7 @@ mark. Foreground sessions are not hub rows; they see held messages as the interf
 session, more than 20 waiting for one receiver, and anything past 8 hops. The hop count is the sending extension's
 `chain + 1`; a delivered message raises the chain to its hops, and only input from you (a prompt, an rpc prompt, a hub
 reply) resets it, so two sessions answering each other stop at the eighth hop however slowly they reply. A restart or
-`/resume` rebuilds the chain from the session's own history. Messages are at most 16,000 characters.
+`/resume` rebuilds the chain from the session's own history. A held or abort-kept message that joins after your input raises the chain back to its hops when it enters the context (the same max rule). Messages are at most 16,000 characters.
 
 **Ended and reaped sessions.** A message to an ended background session waits in its mailbox (`xsession.mailboxDays`,
 7 days, 20 messages) and is delivered when you start the session again; a message never starts a session, and one that

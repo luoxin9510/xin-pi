@@ -280,10 +280,16 @@ export default function xsession(pi: ExtensionAPI, deps: XsessionDeps = {}): voi
 		inbox = !printLike || settings.printInbox;
 		worker = !child && isRoostSession();
 		s.workerEvents = undefined;
-		if (!on) return;
+		if (!on) {
+			// turned off by a setting or a project's tightening, then /reload or /new: nothing stays registered
+			s.fg?.close();
+			s.fg = undefined;
+			return;
+		}
 		if (ctx.hasUI) for (const w of settings.warnings) ctx.ui.notify(w, "warning");
 		else for (const w of settings.warnings) process.stderr.write(`xsession: ${w}\n`);
-		delivery.reset(ctx.sessionManager.getEntries());
+		// the branch, not every entry: after a fork to a branch without the message a redelivery is delivered, not acked as held
+		delivery.reset(ctx.sessionManager.getBranch());
 		chain.rebuild(ctx.sessionManager.getBranch());
 		registerTools(ctx);
 

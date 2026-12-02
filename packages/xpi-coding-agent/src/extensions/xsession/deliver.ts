@@ -242,13 +242,17 @@ export class Delivery {
 			this.running = false;
 			this.report();
 		});
-		pi.on("agent_settled", () => {
+		pi.on("agent_settled", (_event, ctx) => {
 			this.running = false;
-			// a message handed as a steer and never taken: the owner aborted before the next model call
-			for (const [id, item] of this.handed) {
-				if (!this.nextIds.has(id) && (item.kind === "msg" || PUSHED.includes(item.e.kind))) {
-					this.handed.delete(id);
-					this.lost.push(item);
+			// A message handed as a steer and never taken: the owner aborted before the next model call and the queue was
+			// cleared. While pi still holds a steer (an abort that did not clear it) the next run takes it: not lost, and
+			// no copy is made.
+			if (!ctx.hasPendingMessages()) {
+				for (const [id, item] of this.handed) {
+					if (!this.nextIds.has(id) && (item.kind === "msg" || PUSHED.includes(item.e.kind))) {
+						this.handed.delete(id);
+						this.lost.push(item);
+					}
 				}
 			}
 			this.report();

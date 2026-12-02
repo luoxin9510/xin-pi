@@ -336,7 +336,9 @@ export const STEPS: Step[] = [
 			if (read === 0) {
 				const lastAssistant = [...entries].reverse().find(isAssistant);
 				const input = lastAssistant?.message?.usage?.input ?? 0;
-				r.skipped = `cacheRead was 0 (input ${input}): the prompt may be below the model's cache minimum`;
+				const why = `cacheRead was 0 (input ${input}): the prompt may be below the model's cache minimum; pad the first prompt, or pass --allow-no-cache to accept it`;
+				if (w.allowNoCache) r.skipped = why;
+				else fail(r, why);
 			}
 		},
 	},

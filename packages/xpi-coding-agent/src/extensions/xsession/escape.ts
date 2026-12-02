@@ -11,6 +11,7 @@
 
 import type { AgentMessage } from "xpi-agent-core";
 import type { ExtensionAPI } from "../../core/extensions/types.ts";
+import { MESSAGE_TYPE, NOTICE_TYPE } from "./wrap.ts";
 
 /** The tag-opening pattern: `<`, optional spaces, an optional `/`, optional spaces and `xsession-`; also with the full-width `＜`. */
 const TAG_OPEN = /[<＜](\s*\/?\s*xsession-)/gi;
@@ -49,7 +50,7 @@ export function escapeMessage(message: AgentMessage): AgentMessage {
 		}
 		case "custom": {
 			// xsession's own messages carry their own tag: they are built by wrap.ts, already escaped at the source
-			if (message.customType.startsWith("xsession-")) return message;
+			if (message.customType === MESSAGE_TYPE || message.customType === NOTICE_TYPE) return message;
 			if (typeof message.content === "string") {
 				const content = escapeTag(message.content);
 				return content === message.content ? message : { ...message, content };

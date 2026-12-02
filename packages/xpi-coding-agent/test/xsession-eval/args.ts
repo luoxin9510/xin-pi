@@ -6,6 +6,8 @@ export interface EvalArgs {
 	auth: string;
 	model: string;
 	keep: boolean;
+	/** Step 7: a cacheRead of 0 is a warning, not a failure (the prompt may be below the model's cache minimum). */
+	allowNoCache: boolean;
 	/** Step numbers to run (1 to 8); empty: all. */
 	only: number[];
 }
@@ -19,6 +21,7 @@ export function parseEvalArgs(argv: string[], defaults: { cli: string; auth: str
 		auth: defaults.auth,
 		model: MODEL,
 		keep: false,
+		allowNoCache: false,
 		only: [],
 	};
 	for (let i = 0; i < argv.length; i++) {
@@ -30,6 +33,7 @@ export function parseEvalArgs(argv: string[], defaults: { cli: string; auth: str
 		};
 		if (a === "--selftest") out.selftest = true;
 		else if (a === "--keep") out.keep = true;
+		else if (a === "--allow-no-cache") out.allowNoCache = true;
 		else if (a === "--cli") out.cli = value();
 		else if (a === "--auth") out.auth = value();
 		else if (a === "--model") out.model = value();

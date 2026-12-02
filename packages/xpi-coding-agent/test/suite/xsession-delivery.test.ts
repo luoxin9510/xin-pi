@@ -159,6 +159,39 @@ describe("compaction and abort", () => {
 	});
 });
 
+describe("an abort that does not clear pi's queue", () => {
+	it("the steer pi still holds is taken by the next run: one copy in the conversation, one ack, no nextTurn duplicate", async () => {
+		const s = await start();
+		const seen: Seen[] = [];
+		const m = deliver("kept by pi");
+		hooks.onTool = () => {
+			s.daemon.emit(m);
+			// rpc abort / ctx.abort(): the run is aborted and the queue is left alone
+			void s.harness.session.abort();
+		};
+		s.harness.setResponses([toolCall(), recorder(seen, "after abort"), recorder(seen, "next")]);
+		await s.harness.session.prompt("go").catch(() => {});
+		await new Promise((r) => setTimeout(r, 100));
+		hooks.onTool = undefined;
+		await s.harness.session.prompt("carry on").catch(() => {});
+		await new Promise((r) => setTimeout(r, 100));
+		expect(customs(s, "xsession-message")).toHaveLength(1);
+		expect(acks(s).filter((a) => a.id === (m as { id: string }).id)).toHaveLength(1);
+	});
+});
+
+describe("turning xsession off", () => {
+	it("a session start with xsession off (a /reload or /new after the setting changed) closes the registration the process kept", async () => {
+		const first = await start();
+		expect(slot().fg?.registered).toBe(true);
+		// the same process, the next session start: the slot outlives the extension instance
+		await start({ settings: { xsession: { enabled: false } } as never, registered: false });
+		expect(slot().fg).toBeUndefined();
+		expect(first.daemon.isClosed).toBe(true);
+		expect(slot().xsession?.isOn()).toBe(false);
+	});
+});
+
 describe("held messages, receipts and idle notices", () => {
 	it("a held message is an interface line and nothing in the model's request", async () => {
 		const s = await start();

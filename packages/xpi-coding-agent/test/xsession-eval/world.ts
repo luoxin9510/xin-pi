@@ -33,6 +33,8 @@ export class World {
 	readonly runtime: string;
 	readonly cli: string;
 	readonly model: string;
+	/** Step 7: a cacheRead of 0 is a warning (--allow-no-cache) instead of a failure. */
+	allowNoCache = false;
 	readonly sessions = new Map<string, RpcSession>();
 	private readonly cwds = new Map<string, string>();
 
