@@ -28,11 +28,11 @@ function modelKeys(json) {
 
 const providerFiles = (names) =>
 	names.filter((entry) => entry.endsWith(".json") && entry !== ".manifest.json").map((entry) => entry.slice(0, -".json".length));
-const before_names = (git(["ls-tree", "--name-only", "HEAD", `${dataDir}/`]) ?? "")
+const beforeNames = (git(["ls-tree", "--name-only", "HEAD", `${dataDir}/`]) ?? "")
 	.split("\n")
 	.filter(Boolean)
 	.map((path) => path.slice(dataDir.length + 1));
-const providers = [...new Set([...providerFiles(readdirSync(dataDir)), ...providerFiles(before_names)])].sort();
+const providers = [...new Set([...providerFiles(readdirSync(dataDir)), ...providerFiles(beforeNames)])].sort();
 const lines = [];
 let changedProviders = 0;
 for (const provider of providers) {

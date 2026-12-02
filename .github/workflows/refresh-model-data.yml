@@ -64,26 +64,60 @@ jobs:
             exit 0
           fi
 
+          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::${auth_header}"
           authgit() {
-            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')" "$@"
+            git -c "http.https://github.com/.extraheader=${auth_header}" "$@"
           }
 
           git add -A packages/xpi-ai/src
 
-          open_pr="$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')"
-          if authgit fetch --quiet origin "+refs/heads/${BRANCH}:refs/remotes/origin/${BRANCH}" 2>/dev/null; then
-            # The branch may carry a human fix (for example updated test fixtures). Never overwrite it.
-            if [ -n "$open_pr" ] && git log --format='%an' "origin/main..origin/${BRANCH}" | grep -qvx 'github-actions\[bot\]'; then
-              if git diff --cached --quiet "origin/${BRANCH}" -- packages/xpi-ai/src; then
+          # Open PRs from forks are not ours.
+          open_pr="$(gh pr list --head "$BRANCH" --state open --json number,isCrossRepository \
+            --jq '[.[] | select(.isCrossRepository | not)][0].number // empty')"
+
+          # exit 2 means the branch does not exist; any other failure fails the job.
+          rc=0
+          authgit ls-remote --exit-code --heads origin "$BRANCH" > /dev/null || rc=$?
+          if [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ]; then
+            echo "::error::Could not list the remote branch (exit ${rc})."
+            exit 1
+          fi
+          if [ "$rc" -eq 0 ]; then
+            # Fetch again: someone may have pushed after checkout. A fetch error fails the job.
+            authgit fetch --quiet origin "+refs/heads/${BRANCH}:refs/remotes/origin/${BRANCH}"
+
+            # The branch may carry a human fix (for example updated test fixtures). Never overwrite it. Author and
+            # committer are both checked: an amend by a human keeps the bot as author. Captured in a variable, not
+            # piped into grep -q, so a SIGPIPE under pipefail cannot read as "no human commits".
+            people="$(git log --format='%an%n%cn' "origin/main..origin/${BRANCH}")"
+            human_commits=false
+            if [ -n "$open_pr" ] && [ -n "$(printf '%s\n' "$people" | grep -vxF 'github-actions[bot]' || true)" ]; then
+              human_commits=true
+            fi
+            same_data=false
+            if git diff --cached --quiet "origin/${BRANCH}" -- packages/xpi-ai/src; then
+              same_data=true
+            fi
+
+            if [ "$human_commits" = true ]; then
+              if [ "$same_data" = true ]; then
                 echo "PR #${open_pr} has human commits and already holds the fresh data."
               else
-                echo "::notice::PR #${open_pr} has commits that are not from the bot, so it was not overwritten; a newer refresh is waiting."
-                gh pr comment "$open_pr" --body "A newer model data refresh is available, but this branch has commits that are not from the bot, so it was not overwritten. Merge this PR first (the next weekly run will open a new one), or rerun the refresh by hand."
+                echo "::notice::PR #${open_pr} has commits that are not from the bot, so it was not overwritten."
+                marker="<!-- refresh-model-data-waiting -->"
+                existing="$(gh pr view "$open_pr" --json comments --jq '[.comments[].body | select(contains("refresh-model-data-waiting"))] | length')"
+                if [ "$existing" = 0 ]; then
+                  note="A newer model data refresh is available, but this branch has commits that are not from the bot,"
+                  note="${note} so it was not overwritten. Merge this PR first (the next weekly run opens a new one),"
+                  note="${note} or rerun the refresh by hand."
+                  gh pr comment "$open_pr" --body "$(printf '%s\n\n%s' "$marker" "$note")"
+                fi
               fi
               exit 0
             fi
             # The open PR already has this exact data: no new commit and no new CI run.
-            if [ -n "$open_pr" ] && git diff --cached --quiet "origin/${BRANCH}" -- packages/xpi-ai/src; then
+            if [ -n "$open_pr" ] && [ "$same_data" = true ]; then
               echo "PR #${open_pr} already holds the fresh data."
               exit 0
             fi
