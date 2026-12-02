@@ -4271,7 +4271,8 @@ export class AgentSession {
 					}
 					void this.abort();
 				},
-				hasPendingMessages: () => this.pendingMessageCount > 0,
+				// custom steers (an extension's sendMessage) are in the agent's queue only, not in the session's lists
+				hasPendingMessages: () => this.pendingMessageCount > 0 || this.agent.hasQueuedMessages(),
 				shutdown: () => {
 					this._extensionShutdownHandler?.();
 				},

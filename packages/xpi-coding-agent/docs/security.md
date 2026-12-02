@@ -89,6 +89,16 @@ private keys and the other protected paths. It prevents mistakes. It is not a se
 path, runs a program that writes files (`python -c`, `make`, `git config`) or uses a shell feature the reader does not follow goes
 through, and `powershell` is not read. Do not rely on it against a model that is trying to get around it.
 
+## Messages between sessions
+
+Sessions of one user can message each other ([Messages between sessions](roost.md#messages-between-sessions)). A message
+is framed as a teammate's, never as yours: it cannot change settings, `AGENTS.md` or protection rules, is not an
+approval, and an action refused to the sender must not be relayed. The opening of the message tag is escaped in tool
+results, summaries and extension-sent user text, so a web page cannot forge one. A subagent runs in rpc mode, so the task text its parent wrote counts as owner input there and is not escaped, the same as the assistant's own text. `xsession.inbound` (`accept`, `hold`,
+`refuse`; a project can only tighten it) controls what reaches the model, and held messages need you at `/inbox`. This
+protects a model from another model, not a machine from its own user: code running as you can already read the
+daemon's socket and state.
+
 ## Reduce impact and improve recovery
 
 These practices do not replace isolation, but they reduce exposure or make recovery easier:

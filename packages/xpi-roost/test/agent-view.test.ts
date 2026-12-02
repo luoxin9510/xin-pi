@@ -285,6 +285,18 @@ describe("AgentView render", () => {
 		view.dispose();
 	});
 
+	it("xsession: a row with messages its owner has not seen shows the unread mark, one without shows none", async () => {
+		const { view } = setup([
+			row({ name: "has-mail", state: "done", status: "idle", unread: 2 }),
+			row({ name: "no-mail", state: "done", status: "idle" }),
+		]);
+		await view.start();
+		const lines = view.render(120);
+		expect(lines.find((l) => l.includes("has-mail"))).toContain("✉ 2");
+		expect(lines.find((l) => l.includes("no-mail"))).not.toContain("✉");
+		view.dispose();
+	});
+
 	it("shows every group header with a hint when there are no jobs", async () => {
 		const { view } = setup([]);
 		await view.start();

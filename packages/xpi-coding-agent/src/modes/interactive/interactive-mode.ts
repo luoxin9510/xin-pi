@@ -2483,7 +2483,7 @@ export class InteractiveMode {
 			abort: () => {
 				this.restoreQueuedMessagesToEditor({ abort: true });
 			},
-			hasPendingMessages: () => this.session.pendingMessageCount > 0,
+			hasPendingMessages: () => this.session.pendingMessageCount > 0 || this.session.agent.hasQueuedMessages(),
 			shutdown: () => {
 				this.shutdownRequested = true;
 			},

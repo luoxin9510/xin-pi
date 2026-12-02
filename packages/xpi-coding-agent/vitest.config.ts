@@ -13,6 +13,7 @@ export default mergeConfig(
 				"test/upstream/**",
 				"test/relay/**",
 				"test/web/real/**",
+				"test/xsession-eval/**",
 			],
 			globals: true,
 			environment: "node",

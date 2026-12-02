@@ -22,7 +22,7 @@ It has the core, the `xpi roost` commands (schedules and `daemon install` includ
   `xs-*` ops (registration and address claims, limits, held messages, mailboxes, receipts, delegations; no sockets and no
   processes), its file `xsession.json`, the idle notices, the daemon's event sink and the `roost.notifyCommand` notifier.
   The clients are `Reporter` (a worker joins with `xs-join`) and `XsessionClient` (a foreground session registers) in
-  `lib/agent-client.ts`; the session side (the tools, the wrapper, `/inbox`) is `builtin:xsession`, a later PR.
+  `lib/agent-client.ts`; the session side (the tools, the wrapper, `/inbox`) is `builtin:xsession` in xpi-coding-agent (`src/extensions/xsession/`).
 - `src/lib/service.ts`: the login service (`xpi roost daemon install|uninstall`): a launchd agent or a systemd user
   unit that starts the daemon once per login.
 - `src/index.ts`: what xpi imports (the client, the CLI, the settings merge, the detach-key scanner, and for the session

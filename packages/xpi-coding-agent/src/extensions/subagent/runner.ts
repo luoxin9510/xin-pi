@@ -9,6 +9,7 @@ import { type Static, Type } from "typebox";
 import type { ModelUsage } from "xpi-ai";
 import { mergeModelUsage } from "../../core/usage-totals.ts";
 import { isVirtualModel } from "../../core/virtual-models.ts";
+import { slot } from "../xsession/slot.ts";
 import { GROUPS, signalTree, trackTree } from "./process-tree.ts";
 import { type ChildSpec, STRUCTURED_OUTPUT_TOOL } from "./resolve.ts";
 import { MAX_STRUCTURED_ATTEMPTS, SCHEMA_FILE_ENV, STRUCTURED_REMINDER } from "./structured-output.ts";
@@ -107,7 +108,27 @@ export interface ChildHandle {
 	setModel(provider: string, modelId: string): Promise<string | undefined>;
 }
 
+/**
+ * Starts a child. With xsession on, the main session first issues a delegation (a token bound to its registration) and
+ * the child gets it in its environment (`XPI_XSESSION_SOCKET`, `XPI_XSESSION_DELEGATE`), so it can message other
+ * sessions as the main session. Teammates get none (their `SendMessage` is the team's). Without a delegation nothing
+ * is added and the child's session tools report that the main session is not registered.
+ */
 export function runChild(
+	spec: ChildSpec,
+	signal: AbortSignal | undefined,
+	onProgress: (p: Progress) => void,
+	onStart?: (handle: ChildHandle) => void,
+	onEvent?: (event: ChildEvent) => void,
+): Promise<RunResult> {
+	const xs = slot().xsession;
+	if (!xs?.isOn() || spec.env?.XPI_TEAM_DIR) return runChildNow(spec, signal, onProgress, onStart, onEvent);
+	return xs
+		.childEnv()
+		.then((extra) => runChildNow({ ...spec, env: { ...spec.env, ...extra } }, signal, onProgress, onStart, onEvent));
+}
+
+function runChildNow(
 	spec: ChildSpec,
 	signal: AbortSignal | undefined,
 	onProgress: (p: Progress) => void,

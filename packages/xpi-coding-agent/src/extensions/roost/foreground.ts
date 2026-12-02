@@ -23,6 +23,7 @@ import { getAgentDir, getRoostEntries } from "../../config.ts";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "../../core/extensions/types.ts";
 import { SessionManager } from "../../core/session-manager.ts";
 import { type Settings, SettingsManager } from "../../core/settings-manager.ts";
+import { slot } from "../xsession/slot.ts";
 import type { HandoffInput } from "./handoff.ts";
 import { loadHandoff, loadOpenView } from "./hub.lazy.ts";
 import { NO_PTY_MESSAGE, ptyInstalled, roostUnavailable } from "./messages.ts";
@@ -234,11 +235,14 @@ export function registerForeground(pi: ExtensionAPI, deps: ForegroundDeps = {}):
 		pendingUntil = 0;
 		if (moving) return;
 		moving = { skip: noop };
+		// xsession: deliveries wait while the conversation is moving
+		slot().xsession?.setBlocked(true);
 		let switched = false;
 		try {
 			switched = await moveToBackground(ctx, args.trim());
 		} finally {
 			moving = undefined;
+			slot().xsession?.setBlocked(false);
 			// after a switch ctx belongs to a runtime that is gone
 			if (!switched) safely(() => ctx.ui.setStatus(STATUS_KEY, undefined));
 		}

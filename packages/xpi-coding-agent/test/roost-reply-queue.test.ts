@@ -2,6 +2,7 @@
 // reply-queue.test.ts without the agent items (M9, decision 6).
 import { describe, expect, it } from "vitest";
 import { ReplyQueue } from "../src/extensions/roost/worker.ts";
+import { slot } from "../src/extensions/xsession/slot.ts";
 
 function harness(opts: { setModel?: () => Promise<boolean> } = {}) {
 	const sent: { text: string; opts: unknown }[] = [];
@@ -101,5 +102,52 @@ describe("ReplyQueue", () => {
 		await sleep(600);
 		expect(h.sent.map((s) => s.text)).toEqual(["after the dialog"]);
 		expect(h.acks).toEqual([1]);
+	});
+});
+
+describe("ReplyQueue and xsession (the owner-input signal)", () => {
+	const calls: string[] = [];
+	const install = () => {
+		calls.length = 0;
+		const s = slot();
+		s.xsession = {
+			isOn: () => true,
+			send: async () => ({ content: [], details: undefined, isError: false }),
+			sessionNames: async () => [],
+			ownerInput: (text: string) => calls.push(`input:${text}`),
+			ownerSeen: () => calls.push("seen"),
+			setBlocked: () => {},
+			childEnv: async () => ({}),
+		};
+	};
+	const uninstall = () => {
+		slot().xsession = undefined;
+	};
+
+	it("tells xsession just before it hands a reply to xpi, one call per reply", () => {
+		install();
+		try {
+			const h = harness();
+			h.q.add({ seq: 1, text: "first" });
+			h.state.running = true;
+			h.state.idle = false;
+			h.q.add({ seq: 2, text: "first" });
+			h.q.add({ seq: 3, text: "other" });
+			expect(calls).toEqual(["input:first", "input:first", "input:other"]);
+		} finally {
+			uninstall();
+		}
+	});
+
+	it("a setting reply (/name, /compact, /thinking, /model) counts as seen, not as owner input", () => {
+		install();
+		try {
+			const h = harness();
+			h.q.add({ seq: 1, text: "/name docs" });
+			h.q.add({ seq: 2, text: "/thinking low" });
+			expect(calls).toEqual(["seen", "seen"]);
+		} finally {
+			uninstall();
+		}
 	});
 });

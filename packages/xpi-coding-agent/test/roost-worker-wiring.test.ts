@@ -11,6 +11,7 @@ import { encodeLine, LineReader } from "../../xpi-roost/src/lib/protocol.ts";
 import { KeybindingsManager } from "../src/core/keybindings.ts";
 import { WAIT_EVENT } from "../src/core/waits.ts";
 import { registerWorker } from "../src/extensions/roost/worker.ts";
+import { slot } from "../src/extensions/xsession/slot.ts";
 
 type Handler = (event: any, ctx?: any) => unknown;
 
@@ -191,6 +192,66 @@ describe("worker wiring", () => {
 			expect(done.args.report.summary).toContain("All green.");
 			expect(sent.map((s) => s.text)).not.toContain("nope");
 		} finally {
+			await emit("session_shutdown", {}, ctx);
+			await daemon.close();
+		}
+	});
+
+	it("xsession: says the capability, joins after the first report with the effective inbound, and hands the xs-* events to it", async () => {
+		const daemon = await fakeDaemon();
+		const { pi, emit } = fakePi();
+		const events: unknown[] = [];
+		slot().workerEvents = {
+			join: () => ({ inbound: "hold", inbox: true }),
+			onEvent: (e) => events.push(e),
+			onUnsupported: () => {},
+		};
+		process.env.ROOST_JOB_TOKEN = "t";
+		registerWorker(pi, { job: { id: "j1", token: "t", socket: daemon.socket }, reportIntervalMs: 20 });
+		const ctx = ctxOf();
+		try {
+			await emit("session_start", { reason: "startup" }, ctx);
+			const join = await waitFor(() => daemon.requests.find((r) => r.op === "xs-join"));
+			expect(join.args).toEqual({ inbound: "hold", inbox: true });
+			expect(daemon.requests[0]?.args.capabilities).toContain("xsession");
+			expect(daemon.requests.findIndex((r) => r.op === "report")).toBeLessThan(
+				daemon.requests.findIndex((r) => r.op === "xs-join"),
+			);
+			daemon.push({
+				event: "xs-held",
+				to: "roost:j1",
+				count: 1,
+				from: { address: "roost:3fa91c2e", name: "api" },
+				preview: "p",
+			});
+			await waitFor(() => events.length === 1);
+			expect(events[0]).toMatchObject({ event: "xs-held" });
+			// the tools reach the daemon on the same connection
+			expect(slot().worker?.joined()).toBe(true);
+			await slot().worker?.request("xs-list", {});
+			expect(daemon.requests.some((r) => r.op === "xs-list")).toBe(true);
+		} finally {
+			slot().workerEvents = undefined;
+			slot().worker = undefined;
+			await emit("session_shutdown", {}, ctx);
+			await daemon.close();
+		}
+	});
+
+	it("without xsession the worker does not say the capability and does not join", async () => {
+		const daemon = await fakeDaemon();
+		const { pi, emit } = fakePi();
+		slot().workerEvents = undefined;
+		process.env.ROOST_JOB_TOKEN = "t";
+		registerWorker(pi, { job: { id: "j1", token: "t", socket: daemon.socket }, reportIntervalMs: 20 });
+		const ctx = ctxOf();
+		try {
+			await emit("session_start", { reason: "startup" }, ctx);
+			await waitFor(() => daemon.requests.find((r) => r.op === "report"));
+			expect(daemon.requests[0]?.args.capabilities).not.toContain("xsession");
+			expect(daemon.requests.some((r) => r.op === "xs-join")).toBe(false);
+		} finally {
+			slot().worker = undefined;
 			await emit("session_shutdown", {}, ctx);
 			await daemon.close();
 		}

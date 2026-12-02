@@ -32,12 +32,16 @@ export { buildLaunch, fallbackName } from "./lib/dispatch.ts";
 export { clip, messageText } from "./lib/heuristics.ts";
 export { hostControl } from "./lib/hostclient.ts";
 export { JOB_ENV, readJobEnv } from "./lib/identity.ts";
+export { daemonSocketPath } from "./lib/paths.ts";
+export { processStartToken } from "./lib/proc.ts";
 export {
 	ADDRESS_RE,
 	type AgentRow,
 	type AgentStatus,
+	type ArgsOf,
 	type ContextInfo,
 	type DispatchArgs,
+	type Event as DaemonEvent,
 	foregroundAddress,
 	INBOUND_ORDER,
 	type InboundMode,
@@ -45,8 +49,12 @@ export {
 	jobAddress,
 	type MsgRow,
 	type NoteKind,
+	type Op,
+	type OpArgs,
+	type OpResults,
 	PROTOCOL_VERSION,
 	parseTo,
+	type ResultOf,
 	refOf,
 	type SendResult,
 	sanitizeName,

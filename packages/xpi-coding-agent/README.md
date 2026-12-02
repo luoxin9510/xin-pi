@@ -65,6 +65,11 @@ What xin-pi adds to pi:
   (`xpi roost schedule add`, or `/schedule` in the hub) start a task as a new session on a time rule;
   `xpi roost daemon install` starts the daemon at login so they run without xpi open. See
   [Background Sessions](docs/roost.md).
+- **Messages between sessions**: `ListAgents` and `SendMessage` list this user's other xpi sessions on the machine
+  and send them a message that arrives between tool calls or starts a turn when they are idle; foreground and
+  background sessions take part. A message is framed as a teammate's, never yours, its tag is escaped everywhere else, and
+  `xsession.inbound` (`accept`, `hold`, `refuse`) with `/inbox` lets you hold or refuse what comes in. On by default;
+  `--no-xsession` turns it off. See [Messages between sessions](docs/roost.md#messages-between-sessions).
 
 ## Install
 

@@ -218,6 +218,8 @@ See [Configuration](configuration.md) for conventional directories and project t
   An `-e` source that loads no extension stops the start with the error, instead of a warning (or nothing) and a session without it: a package (`npm:`, `git:`) that fails to install, one skipped in offline mode, a directory or package without an extension, or a string that is not a source (such as `github:owner/repo`). A missing `-e` path and an extension that throws while loading stop the start either way. Subagents pass it to a child whose agent has [`extensions`](subagent.md#extensions-as-hooks).
 - `--no-memory`<br>
   Turns the built-in [long-term memory](memory.md) off for this run: no `memory` functions, no index message, no `/memory`. `-builtin:memory` in `extensions` and `memory.enabled: false` (user settings) do the same permanently. Text piped on stdin and `@file` contents are not evidence for a memory: they count as pasted.
+- `--no-xsession`<br>
+  Turns [messages between sessions](roost.md#messages-between-sessions) off for this run: no `ListAgents`, no session branch of `SendMessage`, no registration with the background service, no `/inbox`. `-builtin:xsession` in `extensions` and `xsession.enabled: false` do the same permanently. In print mode (`-p`, `--mode json`) a run can list and send but registers without an inbox (`xsession.printInbox` gives it one); with `--no-session` it is not verified by the daemon, so what it sends is held at the receiver until its owner releases it.
 - `--no-mcp`<br>
   Disables the built-in MCP support for this run: no servers connect, and there are no MCP tools or `/mcp`. It does not affect an extension that replaces the built-in MCP support.
 - `--skill <path>`<br>
@@ -374,7 +376,7 @@ pseudo-terminals, so they keep running after the terminal that started them clos
 | Command | Description |
 |---|---|
 | `xpi roost hub [dir]` | The hub in this terminal: every session, peek, reply, attach, start new ones (in `dir`, default the current directory). A session it starts outside a folder with a stored trust decision gets `--no-approve`. Needs a terminal; see [The hub](roost.md#the-hub) |
-| `xpi roost ls [--all] [--cwd <dir>] [--json]` | List sessions (also `list`). Ended sessions older than 48 hours are shown with `--all`; `--cwd` keeps the sessions of one directory; `--json` prints the rows for programs |
+| `xpi roost ls [--all] [--cwd <dir>] [--json]` | List sessions (also `list`). Ended sessions older than 48 hours are shown with `--all`; `--cwd` keeps the sessions of one directory; `--json` prints the rows for programs; a session with messages its owner has not seen shows `✉ N` after its name (and `unread` in the rows) |
 | `xpi roost attach <id\|name>` | Open a session in this terminal. The `app.suspend` key (default `ctrl+z`, see [Keybindings](keybindings.md)) detaches and leaves it running. An ended session is started again first; one that failed is told to continue where it left off. Needs a terminal |
 | `xpi roost logs <id\|name>` | Print the session's current screen, or its last one when it has ended |
 | `xpi roost log [-n <count>] [--follow] [<id\|name>]` | What happened lately (started, finished, stopped, ...), oldest first; `--follow` keeps printing |

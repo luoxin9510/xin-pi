@@ -93,6 +93,31 @@ relative to the repo root; `coding-agent/` stands for `packages/xpi-coding-agent
     (unlisted tools), a nested `terminate` that ends a codemode script (`extensions/codemode/execute.ts`), and
     `AgentLoopConfig.resolveUndeclaredTool` (a direct call of a tool only scripts can reach runs as a nested call, with a
     note). User docs: [relay.md](../packages/xpi-coding-agent/docs/relay.md).
+  - `xsession` (`src/extensions/xsession/`, off with `-builtin:xsession`, `--no-xsession` or `xsession.enabled: false`;
+    registered before `relay`): messages between this user's xpi sessions, the session side of
+    `.scratch/xpi-xsession/01-xsession.md` (the daemon's side is in xpi-roost, `lib/xsession*.ts`). `ListAgents` and the
+    session branch of `SendMessage`; the subagent extension owns `SendMessage` and the two meet in a process-wide slot
+    (`Symbol.for("xpi.xsession")`, `slot.ts`) that both fill in their factory; with `-builtin:subagent` xsession registers a
+    sessions-only `SendMessage`, and in a non-teammate subagent child it registers the sessions-only pair from a
+    delegation (`child.ts`; a teammate gets nothing from it). A foreground session registers with the daemon
+    (`register.ts`: a `stat` of the socket at start, else the first tool call or owner input; the client and its secret
+    live in the slot so `/reload` keeps them); a background one joins through `Reporter`'s `xs` hooks (`roost/worker.ts`
+    says the `xsession` capability and the worker's `ReplyQueue` calls `slot.xsession.ownerInput(text)` and `ownerSeen()`);
+    `-p` and json mode register without an inbox. `deliver.ts` turns `xs-deliver` into one `xsession-message` custom message
+    (steer when busy, turn when idle, waits for dialogs, compaction and a `/bg` hand-off, acked on `message_end`, a steer
+    lost to an abort rejoins as `nextTurn` on the owner's next prompt); receipts are `nextTurn`, idle and ended notices are
+    pushed. `wrap.ts` is the only place that builds the wrapper and notice bytes; `escape.ts` neutralises the tag at
+    `context_with_system`, `tool_result` and `input` (the owner marks of the reply queue are a multiset with a 10 s lapse);
+    `chain.ts` keeps the hop count and rebuilds it from `getBranch()`, reading `details.hops` only; `inbox.ts` is `/inbox`.
+    No core file changes: it uses `context_with_system`, `tool_result`, `input`, `pi.sendMessage` with `deliverAs`, and
+    `pi.appendEntry` for the `xsession-owner` marker. Outside the extension it touches `subagent/send-message-tool.ts`,
+    `subagent/index.ts`, `subagent/runner.ts`, `roost/worker.ts`, `roost/foreground.ts`, `roost/commands.ts`, xpi-roost's
+    `hub/agent-view.ts` (`✉ N`) and the `xsession` settings block. Prompt cache: messages, notices and receipts are only ever
+    appended, the two tools and their descriptions are static for the session, nothing is added to the system prompt, and
+    the wrapper has no timestamp, so a delivery leaves the receiver's request prefix byte-identical. Not ported: other
+    machines and carriers, Claude Code interop, starting a session by message, `roost_spawn`, an MCP facade. Tests:
+    `test/xsession-*.test.ts`, `test/suite/xsession-*.test.ts`; by hand on real models `test/xsession-eval/`. User docs:
+    [roost.md](../packages/xpi-coding-agent/docs/roost.md#messages-between-sessions).
   - `upstream` (`src/extensions/upstream/`, off with `-builtin:upstream`): `/upstream`, see below.
   - `commit` (`src/extensions/commit/`, off with `-builtin:commit`): `/commit [hint] [--yes]`. It builds a prompt from
     the staged diff (`context.ts`: lockfiles stat-only, diff capped at 60k characters, the commit section of

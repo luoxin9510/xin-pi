@@ -1582,6 +1582,42 @@
       "additionalProperties": true,
       "description": "Settings of xpi roost (background sessions and the hub)."
     },
+    "xsession": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Whether messages between sessions are on (default true): the ListAgents and SendMessage session branch, the registration with the background service, the escape handlers. A project's false applies; a project's true over a user's false does not. `-builtin:xsession` and `--no-xsession` also turn it off.",
+          "default": true
+        },
+        "inbound": {
+          "type": "string",
+          "description": "What happens to a message another session sends this one: \"accept\" (default), \"hold\" (kept out of the context until you release it with /inbox) or \"refuse\". A project setting can only tighten it. Any other value counts as \"hold\".",
+          "default": "accept"
+        },
+        "printInbox": {
+          "type": "boolean",
+          "description": "Whether `xpi -p` registers an inbox for the run (default false: it can send and list, replies cannot reach it). User settings only.",
+          "default": false
+        },
+        "holdHours": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Hours a held message waits for you before it expires, 1 to 168 (default 24). User settings only; the background service reads it.",
+          "default": 24
+        },
+        "mailboxDays": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Days a message waits in the mailbox of an ended background session, 1 to 30 (default 7). User settings only; the background service reads it.",
+          "default": 7
+        }
+      },
+      "additionalProperties": true,
+      "description": "Settings of the built-in xsession extension (messages between sessions)."
+    },
     "web": {
       "type": "object",
       "properties": {

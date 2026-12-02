@@ -57,6 +57,7 @@ import {
 	type Tone,
 	takesReplies,
 	titleText,
+	unreadMark,
 } from "../lib/view-model.ts";
 import { DOUBLE_PRESS_MS, type Overlay, type OverlayHost } from "./overlay-host.ts";
 import { createLogOverlay } from "./overlays/log.ts";
@@ -3030,7 +3031,7 @@ export class AgentView implements Component {
 						row.id === this.o.selfId ? "accent" : row.pid === null ? "dim" : "muted",
 						truncateToWidth(
 							oneLine(
-								`${row.id === this.o.selfId ? `${SELF_MARK} · ` : ""}${row.schedule ? `${SCHEDULE_MARK}${row.schedule} · ` : ""}${sentenceOf(row)}`,
+								`${row.id === this.o.selfId ? `${SELF_MARK} · ` : ""}${unreadMark(row) ? `${unreadMark(row)} · ` : ""}${row.schedule ? `${SCHEDULE_MARK}${row.schedule} · ` : ""}${sentenceOf(row)}`,
 							),
 							room,
 						),

@@ -14,6 +14,7 @@ import toolSearchExtension from "./tool-search/index.ts";
 import upstreamExtension from "./upstream/index.ts";
 import waitExtension from "./wait/index.ts";
 import webExtension from "./web/index.ts";
+import xsessionExtension from "./xsession/index.ts";
 
 export const builtInExtensions: InlineExtension[] = [
 	{ name: "llama.cpp", factory: llamaExtension, builtin: true },
@@ -24,6 +25,10 @@ export const builtInExtensions: InlineExtension[] = [
 	{ name: "mcp", factory: mcpExtension, replaceable: true, builtin: true },
 	// Not replaceable: subagent must never be silently dropped. Disable it with `-builtin:subagent`.
 	{ name: "subagent", factory: subagentExtension, builtin: true },
+	// Not replaceable. Messages between this user's xpi sessions (`ListAgents`, the session branch of `SendMessage`, `/inbox`).
+	// Before relay: the relay's context handler replaces the message list with a quote, so xsession's escape must run
+	// first. Disable it with `-builtin:xsession` (or `--no-xsession`, `xsession.enabled: false`).
+	{ name: "xsession", factory: xsessionExtension, builtin: true },
 	// Not replaceable. Disable it with `-builtin:relay`.
 	{ name: "relay", factory: relayExtension, builtin: true },
 	// Not replaceable. Waits that do not hold a process (`tools.wait`, `/wait`). Before graph: graph reads the wait it

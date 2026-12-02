@@ -14,6 +14,9 @@ reference. The owner accepted all four recommendations ("好的可以开始吧")
    `XPI_EXPERIMENTAL_AGENT_TEAMS=1`, and only in interactive mode. With it off, named subagents behave exactly as today.
 3. **pi-roost's cross-session collaboration** (`roost_send`, `roost_spawn`, watches, its task board) is not ported.
    It stays in roost's "Left out" list, with the reason that teams live inside one session as Claude Code's do.
+   Update (xsession, `.scratch/xpi-xsession/01-xsession.md`, decision 13): messages between sessions came back as
+   xsession, built into xpi-roost and a separate built-in extension; it is separate from teams (a different envelope;
+   the structured team protocol stays inside a team), and `ListAgents` lists both.
 4. **Porting guide.** There is one entry page, a component menu read like kernel configuration options, with Linux
    first. The existing guides fit its shape. The menu was done in its own PR first (#81). Agent teams get their entry
    when they are built. AGENTS.md carries the rule for every new feature.

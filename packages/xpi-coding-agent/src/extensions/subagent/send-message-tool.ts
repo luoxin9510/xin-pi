@@ -5,6 +5,8 @@
 import { type Static, Type } from "typebox";
 import type { JsonValue } from "xpi-ai";
 import type { ExtensionContext } from "../../core/extensions/types.ts";
+import { slot } from "../xsession/slot.ts";
+import { SEND_ADDED, sessionOutputSchema, sessionParameters } from "../xsession/tools.ts";
 import { type AgentInput, type AgentResult, outputSchema as agentOutput, type agentTool } from "./agent-tool.ts";
 import { registry } from "./registry.ts";
 import { teams } from "./team.ts";
@@ -60,16 +62,43 @@ const teamOutputSchema = Type.Object(
 	{ description: "To a member: sent. To a finished subagent: every field of an Agent result" },
 );
 
-export function sendMessageTool(agent: ReturnType<typeof agentTool>, withTeams = false) {
-	const params = withTeams ? (teamParameters as unknown as typeof parameters) : parameters;
+// With xsession on (`withSessions`): the call may also name another xpi session. The parameters gain the session
+// fields and the description its paragraph; `outputSchema` becomes a union discriminated by `via` (present only on the
+// session variant), so nothing that reads today's result breaks.
+const sessionsToo = (base: typeof parameters) =>
+	Type.Object({ ...base.properties, ...sessionParameters, message: sessionParameters.message });
+
+function notifyOnlyForSessions() {
+	return {
+		content: [
+			{
+				type: "text" as const,
+				text: "notify_when_idle is for other sessions; a subagent's end already reaches you.",
+			},
+		],
+		details: undefined,
+		isError: true,
+	};
+}
+
+export function sendMessageTool(agent: ReturnType<typeof agentTool>, withTeams = false, withSessions = false) {
+	const base = withTeams ? (teamParameters as unknown as typeof parameters) : parameters;
+	const params = withSessions
+		? ((withTeams
+				? Type.Object({ ...teamParameters.properties, ...sessionParameters })
+				: sessionsToo(base)) as unknown as typeof parameters)
+		: base;
+	const baseOutput = withTeams ? (teamOutputSchema as unknown as typeof outputSchema) : outputSchema;
 	return {
 		name: "SendMessage",
 		label: "SendMessage",
 		effect: "write" as const,
 		exposure: "codemode" as const,
-		description: withTeams ? TEAM_SEND_MESSAGE_DESCRIPTION : SEND_MESSAGE_DESCRIPTION,
+		description: `${withTeams ? TEAM_SEND_MESSAGE_DESCRIPTION : SEND_MESSAGE_DESCRIPTION}${withSessions ? `\n${SEND_ADDED}` : ""}`,
 		parameters: params,
-		outputSchema: withTeams ? (teamOutputSchema as unknown as typeof outputSchema) : outputSchema,
+		outputSchema: withSessions
+			? (Type.Union([baseOutput, sessionOutputSchema]) as unknown as typeof outputSchema)
+			: baseOutput,
 		async execute(
 			toolCallId: string,
 			params: SendInput | TeamSendInput,
@@ -78,6 +107,9 @@ export function sendMessageTool(agent: ReturnType<typeof agentTool>, withTeams =
 			ctx: ExtensionContext,
 		) {
 			const sessionId = ctx.sessionManager.getSessionId();
+			// notify_when_idle is for other sessions (a subagent's end already reaches the main session)
+			const xs = withSessions ? slot().xsession : undefined;
+			const wantsWatch = "notify_when_idle" in params && params.notify_when_idle === true;
 			if (teams.on) {
 				const team = teams.current();
 				// A teammate is reached by its name or by its agentId.
@@ -88,6 +120,7 @@ export function sendMessageTool(agent: ReturnType<typeof agentTool>, withTeams =
 				const kind = "kind" in params ? params.kind : undefined;
 				if (params.to === LEAD) throw new Error("you are the lead");
 				if (team && member) {
+					if (wantsWatch) return notifyOnlyForSessions() as unknown as Awaited<ReturnType<typeof agent.execute>>;
 					if (kind === "shutdown_response") throw new Error("only a teammate answers a shutdown request");
 					// The teammate's answer needs the mark, so it is set before the request can arrive; a request that could
 					// not be sent leaves what was there before.
@@ -131,9 +164,27 @@ export function sendMessageTool(agent: ReturnType<typeof agentTool>, withTeams =
 					throw new Error(`"${params.kind}" is for team members: "${params.to}" is not one`);
 				}
 			}
-			if (params.message === undefined) throw new Error("`message` is required");
 			const id = registry.find(sessionId, params.to);
 			const record = id === undefined ? undefined : registry.get(id);
+			// Resolution order: this session's subagents and teammates first, then other sessions (by name, then address)
+			if (!record && xs?.isOn()) {
+				const out = await xs.send({
+					to: params.to,
+					...(params.message !== undefined ? { message: params.message } : {}),
+					...(params.summary !== undefined ? { summary: params.summary } : {}),
+					...(wantsWatch ? { notify_when_idle: true } : {}),
+				});
+				if ((out.structuredContent as { status?: string } | undefined)?.status === "not_found") {
+					const agents = registry.list(sessionId).map((r) => r.name ?? r.id);
+					const sessions = await xs.sessionNames();
+					throw new Error(
+						`no agent "${params.to}" in this session or among other sessions. Agents: ${agents.length > 0 ? agents.join(", ") : "none"}. Sessions: ${sessions.length > 0 ? sessions.join(", ") : "none"}.`,
+					);
+				}
+				return out as unknown as Awaited<ReturnType<typeof agent.execute>>;
+			}
+			if (params.message === undefined) throw new Error("`message` is required");
+			if (wantsWatch) return notifyOnlyForSessions() as unknown as Awaited<ReturnType<typeof agent.execute>>;
 			if (!record) {
 				const known = registry.list(sessionId).map((r) => (r.name ? `${r.name} (${r.id})` : r.id));
 				throw new Error(
