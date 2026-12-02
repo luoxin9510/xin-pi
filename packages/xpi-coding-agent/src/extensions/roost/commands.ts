@@ -51,6 +51,8 @@ const CORE: Record<string, How> = {
  * - /commit asks to confirm the message, /mcp (bare) and /llama open their managers, /workflows and /subagents (bare)
  *   open a list, /tasks opens the agent team's task overlay, /agents opens the hub inside the session: picker.
  * - /restart is the hub's own in a peek (it asks the daemon to restart that session): hub.
+ * - /inbox lists the session's held, dropped and sent messages or releases or refuses held ones: a notice on the
+ *   session's screen: screen.
  * - /codemode-template save asks in the session (an editor, a few questions), so a peek shows the session's screen;
  *   /relay only says where the work stands, /protect shows or switches the protected paths, /wait shows or cancels the
  *   pending wait (a notice on the session's screen): screen.
@@ -69,6 +71,12 @@ export const EXTENSION_COMMANDS: Record<string, How & { description: string; arg
 		how: "hub",
 		args: "optional",
 		description: "Restart on the installed build (all: the service and every session)",
+	},
+	inbox: {
+		how: "screen",
+		args: "optional",
+		argumentHint: "show <id> | release <id|all> | refuse <id|all>",
+		description: "Messages from other sessions: held, dropped and sent; release or refuse held ones",
 	},
 	relay: { how: "screen", description: "Relay: who has the work, the round and the two models" },
 	graph: {

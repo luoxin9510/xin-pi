@@ -32,6 +32,8 @@ export const SETTINGS_DEFAULTS = {
 	commit: {
 		model: "haiku",
 	},
+	// The built-in xsession extension (messages between sessions): inbound and enabled can only be tightened by a project.
+	xsession: { enabled: true, inbound: "accept", printInbox: false, holdHours: 24, mailboxDays: 7 },
 	// The built-in memory extension (specs 02 and 03). Read from user settings only.
 	memory: {
 		enabled: true,

@@ -1,0 +1,321 @@
+/**
+ * `builtin:xsession`: messages between this user's xpi sessions (spec .scratch/xpi-xsession/01-xsession.md).
+ *
+ * - `ListAgents`, and `SendMessage` when the subagent extension is not there (it owns the tool otherwise and calls
+ *   `send` through the process-wide slot); the same two tools, sessions only, in a subagent child that has a delegation.
+ * - A foreground session registers with the roost daemon (`register.ts`); a background session joins on its reporting
+ *   connection (the worker role asks for the bindings in the slot); `-p` sends without an inbox.
+ * - Push delivery, receipts and idle notices (`deliver.ts`), the wrapper (`wrap.ts`), the escape of the tag everywhere else
+ *   (`escape.ts`), the hop chain (`chain.ts`), `/inbox` (`inbox.ts`).
+ *
+ * Registered before the relay built-in: the relay's `context_with_system` handler replaces the message list with a quote
+ * of it, so the escape must have run first. Off with `-builtin:xsession`, `--no-xsession` or `xsession.enabled: false`.
+ */
+
+import type { XsEvent } from "xpi-roost";
+import { isRoostSession } from "xpi-roost/session";
+import type { ExtensionAPI, ExtensionContext } from "../../core/extensions/types.ts";
+import { Chain } from "./chain.ts";
+import { CHILD_ENV, ChildLink, takeGrant } from "./child.ts";
+import { Delivery } from "./deliver.ts";
+import { OwnerMarks, registerEscapes } from "./escape.ts";
+import { INBOX_USAGE, inboxText, parseInbox, releaseText } from "./inbox.ts";
+import { type Link, Unavailable } from "./link.ts";
+import { type ForegroundDeps, ForegroundLink, type Handlers } from "./register.ts";
+import { renderMessage, renderNotice } from "./render.ts";
+import { readXsSettings, type XsSettings } from "./settings.ts";
+import { slot, type ToolOut } from "./slot.ts";
+import {
+	childParameters,
+	LIST_DESCRIPTION,
+	listAgents,
+	listOutputSchema,
+	listParameters,
+	SESSIONS_SEND_DESCRIPTION,
+	type SessionsOnlyInput,
+	sendToSession,
+	sessionOutputSchema,
+	sessionsOnlyParameters,
+} from "./tools.ts";
+import { MESSAGE_TYPE, NOTICE_TYPE, OWNER_TYPE } from "./wrap.ts";
+
+export interface XsessionDeps {
+	foreground?: ForegroundDeps;
+	/** How a subagent child connects to the daemon (tests). */
+	connectChild?: ConstructorParameters<typeof ChildLink>[1];
+}
+
+const WORKER_WAIT_MS = 3000;
+
+export function createXsessionExtension(deps: XsessionDeps = {}): (pi: ExtensionAPI) => void {
+	return (pi) => xsession(pi, deps);
+}
+
+export default function xsession(pi: ExtensionAPI, deps: XsessionDeps = {}): void {
+	const teammate = !!process.env.XPI_TEAM_DIR;
+	const child = !!process.env.XPI_SUBAGENT_DEPTH;
+	// A teammate keeps the subagent extension's team-only SendMessage; xsession adds nothing there.
+	if (child && teammate) return;
+	const s = slot();
+	const grant = child ? takeGrant() : undefined;
+	if (!child)
+		pi.registerFlag("no-xsession", {
+			type: "boolean",
+			description: "Turn messages between sessions off for this run",
+		});
+
+	const chain = new Chain();
+	const marks = new OwnerMarks();
+	let ctxNow: ExtensionContext | undefined;
+	let on = false;
+	let settings: XsSettings = readXsSettings(undefined, undefined);
+	/** Whether xsession is on, from the flag and the settings: asked at `session_start` and by the extensions that start earlier. */
+	const compute = (): { on: boolean; settings: XsSettings } => {
+		const st = readXsSettings(
+			(pi.getGlobalSettings() as { xsession?: unknown }).xsession,
+			(pi.getSettings() as { xsession?: unknown }).xsession,
+		);
+		return { on: st.enabled && pi.getFlag("no-xsession") !== true && process.platform !== "win32", settings: st };
+	};
+	let inbox = true;
+	let childLink: ChildLink | undefined;
+	let worker = false;
+
+	const say = (text: string) => {
+		const ctx = ctxNow;
+		if (!ctx?.hasUI) return;
+		try {
+			ctx.ui.notify(text, "info");
+		} catch {
+			// a stale context after a session switch: nobody to tell
+		}
+	};
+
+	const currentLink = (): Link | undefined => {
+		if (worker) return s.worker?.joined() ? s.worker : undefined;
+		if (child) return undefined;
+		return s.fg?.registered ? s.fg : undefined;
+	};
+
+	const delivery = new Delivery({
+		pi,
+		link: currentLink,
+		chain,
+		ctx: () => ctxNow,
+		say,
+		onStatus: (status) => {
+			if (!worker && !child && s.fg?.registered) void s.fg.request("xs-update", { status }).catch(() => {});
+		},
+	});
+
+	const link = async (): Promise<Link> => {
+		if (!on) throw new Unavailable("xsession is off in this session");
+		if (child) return childLink ?? new ChildLink(undefined);
+		if (worker) {
+			const stop = Date.now() + WORKER_WAIT_MS;
+			while (!s.worker?.joined() && Date.now() < stop) await new Promise((r) => setTimeout(r, 100));
+			if (!s.worker?.joined()) throw new Unavailable("this session has not joined the background service");
+			return s.worker;
+		}
+		const fg = s.fg;
+		if (!fg) throw new Unavailable("not started");
+		await fg.ensure();
+		return fg;
+	};
+
+	const markSeen = () => {
+		if (!delivery.unseen) return;
+		delivery.unseen = false;
+		const l = currentLink();
+		if (l) void l.request("xs-inbox", { seen: true }).catch(() => {});
+	};
+
+	/** The owner gave input: the chain restarts, held aborted steers join the next run, the unread count goes. */
+	const ownerActed = () => {
+		chain.reset();
+		try {
+			pi.appendEntry(OWNER_TYPE, {});
+		} catch {
+			// no session to write to yet
+		}
+		delivery.flushLost();
+		markSeen();
+	};
+
+	const sendRuntime = { child, link, nextHops: () => chain.next() };
+	const sessionNames = async (): Promise<string[]> => {
+		try {
+			const r = await (await link()).request("xs-list", {});
+			return r.sessions.map((x) => x.name);
+		} catch {
+			return [];
+		}
+	};
+
+	// ---- what the other extensions reach through the slot -------------------------------------------------
+	s.xsession = {
+		isOn: () => compute().on,
+		send: (args) => sendToSession(sendRuntime, args),
+		sessionNames,
+		ownerInput: (text) => {
+			// only text that will reach `input` as a prompt is marked: a command runs before `input` and would leave a stale mark
+			if (!text.startsWith("/")) marks.add(text);
+			ownerActed();
+		},
+		ownerSeen: () => markSeen(),
+		setBlocked: (blocked) => delivery.setBlocked(blocked),
+		childEnv: async (): Promise<Record<string, string>> => {
+			if (!on || child) return {};
+			const l = currentLink();
+			if (!l) return {};
+			try {
+				const r = await l.request("xs-delegate", { hops: chain.value });
+				const path = worker ? s.worker?.socket : s.fg?.socketPath();
+				return path ? { [CHILD_ENV.socket]: path, [CHILD_ENV.token]: r.token } : {};
+			} catch {
+				return {};
+			}
+		},
+	};
+
+	registerEscapes(pi, marks, () => on);
+
+	if (!child) {
+		pi.registerMessageRenderer(MESSAGE_TYPE, renderMessage);
+		pi.registerMessageRenderer(NOTICE_TYPE, renderNotice);
+		delivery.attach(pi);
+
+		pi.on("input", (event) => {
+			if (!on) return undefined;
+			if (event.source === "interactive" || event.source === "rpc") {
+				ownerActed();
+				// started before the daemon and used no tool: the first owner input finds the socket
+				const fg = s.fg;
+				if (!worker && fg && !fg.registered && inbox && fg.socketExists()) void fg.ensure().catch(() => {});
+			}
+			return undefined;
+		});
+
+		pi.on("session_info_changed", () => {
+			const fg = s.fg;
+			if (!on || worker || !fg?.registered) return;
+			void fg.reregister().catch(() => {});
+		});
+
+		pi.registerCommand("inbox", {
+			description: "Messages from other sessions: held, dropped and sent; release or refuse held ones",
+			handler: async (args, ctx) => {
+				const tell = (m: string, kind: "info" | "warning" | "error" = "info") => ctx.ui.notify(m, kind);
+				if (!on) return tell("messages between sessions are off in this session", "warning");
+				const action = parseInbox(args);
+				if (action.kind === "usage") return tell(INBOX_USAGE, "warning");
+				try {
+					const l = await link();
+					if (action.kind === "list") {
+						tell(inboxText(await l.request("xs-inbox", { seen: true })));
+						delivery.unseen = false;
+					} else if (action.kind === "show") {
+						const r = await l.request("xs-inbox", { show: action.id });
+						tell(r.text ?? `no message ${action.id} here (it may have been delivered, refused or expired)`);
+					} else {
+						tell(releaseText(await l.request("xs-release", { id: action.id, action: action.kind }), action.kind));
+					}
+				} catch (err) {
+					tell(`inbox: ${(err as Error).message}`, "error");
+				}
+			},
+		});
+	}
+
+	// ---- the session --------------------------------------------------------------------------------------
+	const who = (ctx: ExtensionContext): Handlers => ({
+		who: () => ({
+			file: ctx.sessionManager.getSessionFile(),
+			name: pi.getSessionName(),
+			cwd: ctx.cwd,
+			inbound: settings.inbound,
+			inbox,
+		}),
+		onEvent: (e: XsEvent) => delivery.onEvent(e),
+		onRegistered: () => {
+			const status = delivery.currentStatus();
+			if (status !== "idle" && s.fg?.registered) void s.fg.request("xs-update", { status }).catch(() => {});
+		},
+	});
+
+	const registerTools = (ctx: ExtensionContext) => {
+		const sessionId = ctx.sessionManager.getSessionId();
+		pi.registerTool({
+			name: "ListAgents",
+			label: "ListAgents",
+			effect: "read",
+			exposure: "codemode",
+			description: LIST_DESCRIPTION,
+			parameters: listParameters,
+			outputSchema: listOutputSchema,
+			async execute(_id: string, params: { cursor?: string }): Promise<ToolOut> {
+				return listAgents(link, () => (child ? [] : (s.subagent?.agents(sessionId) ?? [])), params.cursor);
+			},
+		});
+		// The subagent extension owns SendMessage whenever it is on; this is the sessions-only one.
+		if (!child && s.subagent) return;
+		pi.registerTool({
+			name: "SendMessage",
+			label: "SendMessage",
+			effect: "write",
+			exposure: "codemode",
+			description: SESSIONS_SEND_DESCRIPTION,
+			parameters: child ? childParameters : sessionsOnlyParameters,
+			outputSchema: sessionOutputSchema,
+			async execute(_id: string, params: SessionsOnlyInput): Promise<ToolOut> {
+				return sendToSession(sendRuntime, params);
+			},
+		});
+	};
+
+	pi.on("session_start", async (_event, ctx) => {
+		ctxNow = ctx;
+		const printLike = ctx.mode === "print" || ctx.mode === "json";
+		({ on, settings } = compute());
+		inbox = !printLike || settings.printInbox;
+		worker = !child && isRoostSession();
+		s.workerEvents = undefined;
+		if (!on) return;
+		if (ctx.hasUI) for (const w of settings.warnings) ctx.ui.notify(w, "warning");
+		else for (const w of settings.warnings) process.stderr.write(`xsession: ${w}\n`);
+		delivery.reset(ctx.sessionManager.getEntries());
+		chain.rebuild(ctx.sessionManager.getBranch());
+		registerTools(ctx);
+
+		if (child) {
+			childLink = new ChildLink(grant, deps.connectChild);
+			if (grant) void childLink.ensure().catch(() => {});
+			return;
+		}
+		if (worker) {
+			s.workerEvents = {
+				join: () => ({ inbound: settings.inbound, inbox: true }),
+				onEvent: (e) => delivery.onEvent(e as XsEvent),
+				onUnsupported: (m) => ctx.hasUI && ctx.ui.notify(`xsession: ${m}: run xpi roost restart`, "warning"),
+			};
+			return;
+		}
+		if (!s.fg) s.fg = new ForegroundLink(who(ctx), deps.foreground);
+		else s.fg.rebind(who(ctx), deps.foreground ?? {});
+		const fg = s.fg;
+		if (fg.registered) void fg.reregister().catch(() => {});
+		else if (inbox && fg.socketExists()) void fg.ensure().catch(() => {});
+	});
+
+	pi.on("session_shutdown", (event) => {
+		delivery.reset([]);
+		childLink?.close();
+		childLink = undefined;
+		ctxNow = undefined;
+		// a new, resumed or forked session keeps the connection and registers again; only leaving closes it
+		if (event.reason === "quit" && s.fg) {
+			s.fg.close();
+			s.fg = undefined;
+		}
+	});
+}

@@ -842,6 +842,53 @@ const RoostSettingsSchema = Type.Object(
 	{ additionalProperties: true, description: "Settings of xpi roost (background sessions and the hub)." },
 );
 
+// The `xsession` block (messages between this user's xpi sessions, `builtin:xsession`). `inbound` and `enabled` are
+// the user's, and a project's value can only tighten them (the stricter wins); `printInbox`, `holdHours` and
+// `mailboxDays` are read from the user's settings only (the daemon reads the last two from the user's file).
+const XsessionSettingsSchema = Type.Object(
+	{
+		enabled: Type.Optional(
+			Type.Boolean({
+				description:
+					"Whether messages between sessions are on (default true): the ListAgents and SendMessage session branch, the registration with the background service, the escape handlers. A project's false applies; a project's true over a user's false does not. `-builtin:xsession` and `--no-xsession` also turn it off.",
+				default: SETTINGS_DEFAULTS.xsession.enabled,
+			}),
+		),
+		inbound: Type.Optional(
+			Type.String({
+				description:
+					'What happens to a message another session sends this one: "accept" (default), "hold" (kept out of the context until you release it with /inbox) or "refuse". A project setting can only tighten it. Any other value counts as "hold".',
+				default: SETTINGS_DEFAULTS.xsession.inbound,
+			}),
+		),
+		printInbox: Type.Optional(
+			Type.Boolean({
+				description:
+					"Whether `xpi -p` registers an inbox for the run (default false: it can send and list, replies cannot reach it). User settings only.",
+				default: SETTINGS_DEFAULTS.xsession.printInbox,
+			}),
+		),
+		holdHours: Type.Optional(
+			nonNegativeSafeInteger({
+				description:
+					"Hours a held message waits for you before it expires, 1 to 168 (default 24). User settings only; the background service reads it.",
+				default: SETTINGS_DEFAULTS.xsession.holdHours,
+			}),
+		),
+		mailboxDays: Type.Optional(
+			nonNegativeSafeInteger({
+				description:
+					"Days a message waits in the mailbox of an ended background session, 1 to 30 (default 7). User settings only; the background service reads it.",
+				default: SETTINGS_DEFAULTS.xsession.mailboxDays,
+			}),
+		),
+	},
+	{
+		additionalProperties: true,
+		description: "Settings of the built-in xsession extension (messages between sessions).",
+	},
+);
+
 // The `web` block (built-in web tools: web_search, web_fetch, web_read). `builtin:web` (extensions/web/settings.ts)
 // resolves it: values are literals, `$NAME`, `${NAME}` or `!command`, and a project's settings may set only
 // `search.order` and `fetch.jinaReader` (false): keys, base URLs, custom providers and `allow` come from the user's
@@ -1227,6 +1274,7 @@ export const SettingsSchema = Type.Object(
 		checks: Type.Optional(ChecksSettingsSchema),
 		protect: Type.Optional(ProtectSettingsSchema),
 		roost: Type.Optional(RoostSettingsSchema),
+		xsession: Type.Optional(XsessionSettingsSchema),
 		web: Type.Optional(WebSettingsSchema),
 		showCacheMissNotices: Type.Optional(
 			Type.Boolean({

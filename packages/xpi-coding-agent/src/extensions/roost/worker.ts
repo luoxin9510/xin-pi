@@ -33,6 +33,7 @@ import { getKeybindings } from "xpi-tui";
 import { VERSION } from "../../config.ts";
 import type { ExtensionAPI, ExtensionContext } from "../../core/extensions/types.ts";
 import { pendingWait, WAIT_EVENT, type WaitEvent } from "../../core/waits.ts";
+import { slot } from "../xsession/slot.ts";
 import { detachKeyHandler } from "./detach-keys.ts";
 import { registerEarlierHistory } from "./earlier-history.ts";
 import { registerRecap, sigusr2Handled } from "./recap.ts";
@@ -128,6 +129,9 @@ export class ReplyQueue {
 	private applySetting(ctx: ExtensionContext, text: string): boolean {
 		const [cmd, ...rest] = text.split(/\s+/);
 		const arg = rest.join(" ").trim();
+		const setting = cmd === "/name" || cmd === "/compact" || cmd === "/thinking" || cmd === "/model";
+		// xsession: seen by the owner, but not input to the model
+		if (setting) slot().xsession?.ownerSeen();
 		const warn = (m: string) => {
 			try {
 				ctx.ui.notify(`xpi roost: ${m}`, "warning");

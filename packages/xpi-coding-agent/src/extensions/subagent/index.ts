@@ -5,6 +5,7 @@ import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "..
 import { isStdoutTakenOver, writeRawStdout } from "../../core/output-guard.ts";
 import { BUILTIN_SLASH_COMMANDS } from "../../core/slash-commands.ts";
 import { codemodeAddons } from "../codemode/addons.ts";
+import { slot } from "../xsession/slot.ts";
 import { agentTool, describeAgents, parentContext } from "./agent-tool.ts";
 import { scripts } from "./background.ts";
 import { type Config, readConfig } from "./config.ts";
@@ -51,6 +52,20 @@ export default function subagent(pi: ExtensionAPI) {
 		registerTeamTools(pi); // only for a teammate (XPI_TEAM_DIR): SendMessage to its team
 		return;
 	}
+	// xsession (they meet in the process-wide slot, filled here in the factory so load order does not matter): this
+	// session's subagents and teammates, and the first step of `SendMessage`'s resolution order.
+	slot().subagent = {
+		agents: (sessionId) =>
+			registry
+				.list(sessionId)
+				.slice(0, 20)
+				.map((r) => ({
+					name: r.name ?? r.id,
+					kind: r.teammate ? ("teammate" as const) : ("subagent" as const),
+					status: r.status,
+				})),
+		resolves: (sessionId, to) => registry.find(sessionId, to) !== undefined,
+	};
 	pi.registerFlag("agents", {
 		type: "string",
 		description:
@@ -379,7 +394,8 @@ export default function subagent(pi: ExtensionAPI) {
 		);
 		subtask = (task, cctx) => runSubtask(agent, task, cctx);
 		pi.registerTool(agent);
-		pi.registerTool(sendMessageTool(agent, teamsOn));
+		// With xsession on, the call may also name another session (the session branch; xsession registers its own tool only without this extension)
+		pi.registerTool(sendMessageTool(agent, teamsOn, slot().xsession?.isOn() === true));
 		// The task list: the lead gets the four tools while teams are on (a teammate's process registers its own).
 		if (teamsOn)
 			for (const tool of taskTools({ exposure: "codemode", env: (c, write) => leadTaskEnv(c, pi.events, write) }))
