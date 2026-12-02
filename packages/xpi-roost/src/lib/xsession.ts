@@ -644,7 +644,8 @@ export function createXsession(d: XsDeps): Xsession {
 		graced.delete(address);
 		st.tombstones = st.tombstones.filter((t) => t.address !== address);
 		let secret: string | undefined;
-		let hash = secretOk ? st.registrations[address]! : undefined;
+		// the same connection registering its own address again keeps its secret (nothing was claimed)
+		let hash = secretOk ? st.registrations[address] : existing?.wire === wire ? existing.secretHash : undefined;
 		if (!hash) {
 			secret = rand(32);
 			hash = sha256(secret);
@@ -653,7 +654,7 @@ export function createXsession(d: XsDeps): Xsession {
 			address,
 			wire,
 			name: sanitizeName(a.name),
-			cwd: a.cwd,
+			cwd: a.cwd.slice(0, 4096),
 			pid: a.pid,
 			session: a.session,
 			verified,

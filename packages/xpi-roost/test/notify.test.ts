@@ -358,3 +358,26 @@ describe("the command's contract", () => {
 		expect(notifier!.running()).toBe(0);
 	});
 });
+
+describe("the docs' recipes", () => {
+	const doc = readFileSync(new URL("../../xpi-coding-agent/docs/roost.md", import.meta.url), "utf8");
+
+	it("the macOS recipe reads the text inside the AppleScript with `system attribute`, never interpolating it", () => {
+		expect(doc).toContain('(system attribute \\"ROOST_NOTIFY_TEXT\\")');
+		// no recipe puts a variable into AppleScript source or a quoted `-e` string
+		expect(doc).not.toMatch(/osascript[^\n]*\$\{?ROOST_NOTIFY/);
+		expect(doc).not.toMatch(/display notification "[^"]*\$/);
+	});
+
+	it("names every variable of the contract, and the setting names", () => {
+		for (const v of [
+			"ROOST_NOTIFY_EVENT",
+			"ROOST_NOTIFY_ID",
+			"ROOST_NOTIFY_NAME",
+			"ROOST_NOTIFY_CWD",
+			"ROOST_NOTIFY_TEXT",
+		])
+			expect(doc, v).toContain(v);
+		for (const k of ["notifyCommand", "notifyOn", "notifySettleSeconds"]) expect(doc, k).toContain(k);
+	});
+});

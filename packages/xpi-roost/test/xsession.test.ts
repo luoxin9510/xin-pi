@@ -732,6 +732,15 @@ describe("registering and claiming an address", () => {
 		expect(b.secret).not.toBe(a.secret);
 	});
 
+	it("the same connection registering its own address again keeps its secret", () => {
+		h = harness();
+		const a = h.fg("alpha", { session: "/s/one.jsonl" });
+		const r = h.xs.register(a.wire, { ...a.register, name: "renamed" });
+		expect(r).toMatchObject({ address: a.address, name: "renamed" });
+		expect(r.secret).toBeUndefined();
+		expect(h.store.state.registrations[a.address]).toBe(createHash("sha256").update(a.secret!).digest("hex"));
+	});
+
 	it("after a daemon restart the address waits for its session: no secret, refused; with it, accepted; and after the grace a fresh claim works", () => {
 		h = harness({ graceMs: 120_000 });
 		const a = h.fg("alpha", { session: "/s/one.jsonl" });

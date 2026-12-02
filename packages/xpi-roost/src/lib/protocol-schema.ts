@@ -540,11 +540,14 @@ export const ArgSchemas = {
 			session: opt(
 				str(
 					"The session file; the address follows it. Without one (`--no-session`, `-p` in memory) the daemon checks only `pid`, and `start` when given.",
+					{ maxLength: 4096 },
 				),
 			),
 			pid: numS({ description: "The process.", int: true, min: 1, message: "pid must be a process id" }),
 			start: opt(
-				str("The process's start time as `ps -o lstart=` prints it (checked against the process when given)."),
+				str("The process's start time as `ps -o lstart=` prints it (checked against the process when given).", {
+					maxLength: 100,
+				}),
 			),
 			name: strS({
 				description: "The session's name, sanitised.",
@@ -553,15 +556,23 @@ export const ArgSchemas = {
 				maxBy: "cut",
 				message: "name required",
 			}),
-			cwd: need("cwd required"),
+			cwd: strS({
+				description: "The session's directory.",
+				min: 1,
+				max: 4096,
+				maxBy: "cut",
+				message: "cwd required",
+			}),
 			inbound: oneOf(INBOUND_MODES, "The effective inbound policy of this session."),
 			inbox: boolS({
 				description: "false: sends only (print mode); not listed and takes no deliveries.",
 				message: "inbox must be a boolean",
 			}),
-			build: opt(str("The build id of the code it runs.")),
-			address: opt(str("The address to take again (a session without a file): `roost:f<7 hex>`.")),
-			secret: opt(str("The registration secret of an earlier registration of this address.")),
+			build: opt(str("The build id of the code it runs.", { maxLength: 100 })),
+			address: opt(
+				str("The address to take again (a session without a file): `roost:f<7 hex>`.", { maxLength: 40 }),
+			),
+			secret: opt(str("The registration secret of an earlier registration of this address.", { maxLength: 128 })),
 		},
 		{
 			description:
@@ -589,7 +600,7 @@ export const ArgSchemas = {
 					message: "name required",
 				}),
 			),
-			cwd: opt(str()),
+			cwd: opt(strS({ min: 1, max: 4096, maxBy: "cut", message: "cwd must not be empty" })),
 			inbound: opt(InboundS),
 			status: opt(
 				oneOf(LIVE_STATUSES, "A foreground session's state; a background session's comes from its reports."),
@@ -597,10 +608,13 @@ export const ArgSchemas = {
 		},
 		{ description: "xsession: what changed in the caller's own registration." },
 	),
-	"xs-list": obj({ cursor: opt(str("The `next` of a previous result.")) }),
+	"xs-list": obj({ cursor: opt(str("The `next` of a previous result.", { maxLength: 20 })) }),
 	"xs-send": obj(
 		{
-			to: filled("to required", "A name, `name [ref]` or `roost:<8 hex>`; exact, case-sensitive."),
+			to: filled("to required", "A name, `name [ref]` or `roost:<8 hex>`; exact, case-sensitive.", {
+				max: 300,
+				maxBy: "cut",
+			}),
 			message: opt(
 				strS({
 					description:
