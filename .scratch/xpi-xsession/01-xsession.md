@@ -184,7 +184,10 @@ Checked on main (the worktree of this spec) and in `~/Developer/pi-roost`.
   `agent_end`** (decision 27), and the session registers as soon as the socket file exists: a foreground session that
   started before the daemon becomes reachable at its next turn boundary even when it never uses a tool. One registration
   is in flight at a time; after a failed attempt the turn boundaries (not an owner input) wait 30 s before trying again, so a
-  stale socket file costs no process per turn; nothing of this touches the prompt or the context. Re-registered on every `session_start` (new, resume, fork, reload) and after every reconnect. The connection stays
+  stale socket file costs no process per turn; nothing of this touches the prompt or the context. Before it (re)registers
+  at `session_start`, xsession takes the session file's write lock itself (the same re-entrant lock roost takes: the daemon
+  verifies by it, and roost's `session_start` handler runs later) and does not register when another live process holds it.
+  A re-registration the daemon refuses leaves the session unregistered, so the next turn boundary registers it again. Re-registered on every `session_start` (new, resume, fork, reload) and after every reconnect. The connection stays
   open; its closing is the session's exit.
 - **Foreground status**: the session sends `xs-update {status}`: `busy` on `agent_start`, `idle` on `agent_end`, and
   `blocked` while a dialog is open or a `/bg` hand-off is moving (the two states in which deliveries wait). So `ListAgents`

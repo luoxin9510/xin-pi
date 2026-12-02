@@ -9,7 +9,12 @@ export const hasTagMatch = (text: string): boolean => TAG_OPEN.test(text);
 export interface SessionEntry {
 	type: string;
 	customType?: string;
-	message?: { role?: string; content?: unknown; stopReason?: string; usage?: { cacheRead?: number; input?: number } };
+	message?: {
+		role?: string;
+		content?: unknown;
+		stopReason?: string;
+		usage?: { cacheRead?: number; cacheWrite?: number; input?: number };
+	};
 	content?: unknown;
 	details?: Record<string, unknown>;
 }

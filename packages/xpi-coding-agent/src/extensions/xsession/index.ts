@@ -13,7 +13,8 @@
  */
 
 import type { XsEvent } from "xpi-roost";
-import { isRoostSession } from "xpi-roost/session";
+import { acquireWriterLock, isRoostSession, isScratchSession, releaseWriterLock } from "xpi-roost/session";
+import { getAgentDir } from "../../config.ts";
 import type { ExtensionAPI, ExtensionContext } from "../../core/extensions/types.ts";
 import { Chain } from "./chain.ts";
 import { CHILD_ENV, ChildLink, takeGrant } from "./child.ts";
@@ -154,8 +155,7 @@ export default function xsession(pi: ExtensionAPI, deps: XsessionDeps = {}): voi
 		const fg = s.fg;
 		if (!on || child || worker || !fg || fg.registered || !inbox) return;
 		// the turn boundaries wait out a cooldown after a failed attempt (a stale socket file, a daemon that will not
-		// start): no process per boundary. An owner input is rare and always tries (a fresh session's file may only get
-		// its write lock at the first input, which a registration at `session_start` could not show).
+		// start): no process per boundary. An owner input is rare and always tries.
 		if ((boundary && Date.now() - lateFailedAt < LATE_RETRY_COOLDOWN_MS) || !fg.socketExists()) return;
 		void fg.ensure().catch(() => {
 			lateFailedAt = Date.now();
@@ -296,6 +296,40 @@ export default function xsession(pi: ExtensionAPI, deps: XsessionDeps = {}): voi
 		});
 	};
 
+	/**
+	 * The session file's write lock, taken here before any registration. The daemon verifies a registration by that lock
+	 * (the file's `.lock` names this process), and the roost extension takes it in its own `session_start` handler,
+	 * which runs after this one (extension order, and the memory extension between awaits real I/O): without this, the
+	 * registration could reach the daemon first and be refused. `acquireWriterLock` is re-entrant for this process, so
+	 * roost's later `lock()` finds it and still owns the release. A lock the roost extension never takes (`-builtin:roost`)
+	 * is released here: when the file changes and at shutdown. Releasing twice is harmless (only our own lock is removed).
+	 * False when another live process holds the file: nothing is registered, as the daemon would refuse it.
+	 */
+	let lockedFile: string | undefined;
+	const unlockFile = () => {
+		if (!lockedFile) return;
+		try {
+			releaseWriterLock(lockedFile);
+		} catch {
+			// the directory went away with the session
+		}
+		lockedFile = undefined;
+	};
+	const lockSessionFile = (ctx: ExtensionContext): boolean => {
+		const file = ctx.sessionManager.getSessionFile();
+		if (!file) return true; // --no-session: verified by pid and start time, no file
+		if (lockedFile && lockedFile !== file) unlockFile();
+		// a /bg hand-off passes through a scratch session that is never locked
+		if (isScratchSession(file, getAgentDir())) return true;
+		try {
+			if (!acquireWriterLock(file).ok) return false;
+		} catch {
+			return false; // an unwritable session directory
+		}
+		lockedFile = file;
+		return true;
+	};
+
 	pi.on("session_start", async (_event, ctx) => {
 		ctxNow = ctx;
 		const printLike = ctx.mode === "print" || ctx.mode === "json";
@@ -332,7 +366,10 @@ export default function xsession(pi: ExtensionAPI, deps: XsessionDeps = {}): voi
 		if (!s.fg) s.fg = new ForegroundLink(who(ctx), deps.foreground);
 		else s.fg.rebind(who(ctx), deps.foreground ?? {});
 		const fg = s.fg;
-		if (fg.registered) void fg.reregister().catch(() => {});
+		if (!lockSessionFile(ctx)) return;
+		if (fg.registered)
+			// refused (the file's lock, a claim): the link is then unregistered and a turn boundary tries again
+			void fg.reregister().catch(() => {});
 		else if (inbox && fg.socketExists()) void fg.ensure().catch(() => {});
 	});
 
@@ -341,6 +378,7 @@ export default function xsession(pi: ExtensionAPI, deps: XsessionDeps = {}): voi
 		childLink?.close();
 		childLink = undefined;
 		ctxNow = undefined;
+		unlockFile();
 		// a new, resumed or forked session keeps the connection and registers again; only leaving closes it
 		if (event.reason === "quit" && s.fg) {
 			s.fg.close();

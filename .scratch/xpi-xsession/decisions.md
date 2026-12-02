@@ -93,5 +93,9 @@ Approval: the owner approved the spec on 2026-12-02 ("批准，开始实现").
     no connect while it is missing) on every owner input and on `agent_start`, `turn_end` and `agent_end`, and registers
     as soon as the socket exists (one registration in flight). No watcher on the socket directory: the event-driven
     retries are enough.
-    Turn boundaries wait 30 s after a failed attempt (a stale socket file); an owner input always tries, because a fresh
-    session's file gets its write lock only with its first turn and a registration at `session_start` can fail on that.
+    Turn boundaries wait 30 s after a failed attempt (a stale socket file); an owner input always tries.
+    The session file's write lock is taken by xsession itself before it (re)registers at `session_start` (re-entrant for the
+    process; roost's own `lock()` later finds it): the daemon verifies a registration by that lock, and the roost extension
+    takes it in a `session_start` handler that runs after xsession's, so without this the registration could reach the daemon
+    first and be refused ("does not name this process"), for a fresh session and for `/new`, `/resume` and `/fork`. A refused
+    re-registration leaves the link unregistered (not on the old address), so the next boundary registers again.

@@ -1,7 +1,12 @@
 // A foreground session that started before the daemon registers when the daemon's socket file appears: checked on every
 // owner input and turn boundary while unregistered (spec 01-xsession, "Registering"). Fake daemon, faux provider.
+
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { DaemonClient } from "xpi-roost";
+import { SessionManager } from "../../src/core/session-manager.ts";
 import { slot } from "../../src/extensions/xsession/slot.ts";
 import {
 	FakeDaemon,
@@ -121,6 +126,7 @@ describe("a session started before the daemon", () => {
 		await s.harness.session.prompt("two");
 		await new Promise((r) => setTimeout(r, 50));
 		// one attempt per owner input; the run's agent_start, turn_end and agent_end add none
+		expect(state.connects).toBeGreaterThanOrEqual(after + 1);
 		expect(state.connects).toBeLessThanOrEqual(after + 2);
 	});
 });
@@ -166,5 +172,61 @@ describe("no registration attempt at turn boundaries when it must not happen", (
 		open.push(s);
 		await boundaries(s);
 		expect(state.connects).toBe(0);
+	});
+});
+
+describe("a re-registration the daemon refuses (/new, /resume, /fork)", () => {
+	it("leaves the session unregistered, and the next turn boundary registers it again at the new address", async () => {
+		const work = mkdtempSync(join(tmpdir(), "xs-rereg-"));
+		try {
+			mkdirSync(join(work, "s"), { recursive: true });
+			const sm = SessionManager.create(work, join(work, "s"));
+			const daemons: FakeDaemon[] = [];
+			let registrations = 0;
+			const connect = async () => {
+				const d = new FakeDaemon(`roost:f000000${daemons.length + 1}`);
+				d.handlers["xs-register"] = (args) => {
+					registrations++;
+					// the second registration is the /new one: refused, as when the file's lock is not there yet
+					if (registrations === 2) throw new Error("the session file's write lock does not name this process");
+					return {
+						address: `roost:f${String(registrations).padStart(7, "0")}`,
+						name: String(args.name),
+						ref: "000000",
+						verified: true,
+						held: 0,
+						queued: 0,
+						secret: "s",
+					};
+				};
+				daemons.push(d);
+				return d as unknown as DaemonClient;
+			};
+			const s = await xsessionSession({
+				sessionManager: sm,
+				registered: false,
+				deps: { foreground: { connect, socketExists: () => true, socketPath: () => "/tmp/none.sock" } },
+			});
+			open.push(s);
+			await until(() => slot().fg?.registered === true);
+			expect(slot().fg?.address).toBe("roost:f0000001");
+			sm.newSession();
+			await (
+				s.harness.session as unknown as { _extensionRunner: { emit(e: unknown): Promise<void> } }
+			)._extensionRunner.emit({
+				type: "session_start",
+				reason: "new",
+			});
+			await until(() => registrations === 2);
+			await until(() => slot().fg?.registered === false);
+			const seen: Seen[] = [];
+			s.harness.setResponses([recorder(seen)]);
+			await s.harness.session.prompt("go");
+			await until(() => slot().fg?.registered === true);
+			expect(registrations).toBe(3);
+			expect(slot().fg?.address).toBe("roost:f0000003");
+		} finally {
+			rmSync(work, { recursive: true, force: true });
+		}
 	});
 });

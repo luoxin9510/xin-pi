@@ -200,30 +200,40 @@ export class World {
 
 	/**
 	 * What `ListAgents` shows now, as names: a probe connection registers as a foreground session without an inbox (so
-	 * it is not listed itself) and lists. Empty when the daemon is not up. The probe is closed by `finish`.
+	 * it is not listed itself) and lists. Undefined when the daemon cannot be asked (no socket, an error, no answer in
+	 * 5 s): that is not the same as an empty list. The probe is closed by `finish`.
 	 */
-	async listed(): Promise<string[]> {
+	async listed(): Promise<string[] | undefined> {
+		const within = <T>(p: Promise<T>): Promise<T> =>
+			Promise.race([
+				p,
+				new Promise<never>((_, reject) =>
+					setTimeout(() => reject(new Error("the probe got no answer in 5 s")), 5000),
+				),
+			]);
 		try {
 			if (!this.probe || this.probe.isClosed) {
 				const socket = this.daemonSocket();
-				if (!socket) return [];
-				this.probe = await DaemonClient.connect(socket);
-				await this.probe.request("xs-register", {
-					start: processStartToken(process.pid),
-					pid: process.pid,
-					name: "probe",
-					cwd: this.dir,
-					inbound: "refuse",
-					inbox: false,
-				});
+				if (!socket) return undefined;
+				this.probe = await within(DaemonClient.connect(socket));
+				await within(
+					this.probe.request("xs-register", {
+						start: processStartToken(process.pid),
+						pid: process.pid,
+						name: "probe",
+						cwd: this.dir,
+						inbound: "refuse",
+						inbox: false,
+					}),
+				);
 			}
-			const r = await this.probe.request("xs-list", {});
+			const r = await within(this.probe.request("xs-list", {}));
 			return r.sessions.map((x) => x.name);
 		} catch (err) {
 			if (process.env.XS_EVAL_DEBUG) console.error("probe:", (err as Error).message);
 			this.probe?.close();
 			this.probe = undefined;
-			return [];
+			return undefined;
 		}
 	}
 
@@ -232,9 +242,11 @@ export class World {
 		const start = Date.now();
 		for (;;) {
 			const got = await this.listed();
-			if (names.every((n) => got.includes(n))) return;
+			if (got && names.every((n) => got.includes(n))) return;
 			if (Date.now() - start > capMs)
-				throw new Error(`${names.join(", ")} not listed in ${capMs / 1000} s (listed: ${got.join(", ")})`);
+				throw new Error(
+					`${names.join(", ")} not listed in ${capMs / 1000} s (listed: ${got ? got.join(", ") : "unknown, the daemon did not answer"})`,
+				);
 			await new Promise((r) => setTimeout(r, 300));
 		}
 	}
