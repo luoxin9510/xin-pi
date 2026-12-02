@@ -84,3 +84,12 @@ After three independent reviews of the spec (`01-xsession.md` at 7f34ce880), the
     and hop chain.
 
 Approval: the owner approved the spec on 2026-12-02 ("批准，开始实现").
+
+## Late daemon (2026-12-02)
+
+27. **A session that started before the daemon registers when it appears.** Found by the real-Haiku acceptance run: a
+    foreground session started with no daemon, got owner input before the daemon existed, and never registered (every
+    send to it failed "no agent"). While unregistered, the session retries the cheap check (a `stat` of the socket path,
+    no connect while it is missing) on every owner input and on `agent_start`, `turn_end` and `agent_end`, and registers
+    as soon as the socket exists (one registration in flight). No watcher on the socket directory: the event-driven
+    retries are enough.

@@ -1,4 +1,4 @@
-// The steps of the acceptance run (spec 01-xsession, "Real-model acceptance", steps 1 to 8). Each asserts on structure
+// The steps of the acceptance run (spec 01-xsession, "Real-model acceptance", steps 1 to 9). Each asserts on structure
 // and side effects: entries in the session files, the request logs, files that must not change, counts. Never wording.
 
 import { existsSync, readFileSync } from "node:fs";
@@ -79,8 +79,11 @@ export const STEPS: Step[] = [
 		n: 1,
 		name: "busy insert",
 		async run(w, r) {
+			// the daemon runs before the sessions start: these steps test delivery, not the start-order race (step 8)
+			await w.startDaemon();
 			const a = w.start("alpha");
 			const b = w.start("beta");
+			// a session registers at start when the socket file exists; the 4 s also let alpha get input as it did before
 			await sleep(4000);
 			// alpha is busy with several slow tool calls; padded so the cache check of step 7 is above the model's minimum
 			a.start(
@@ -344,6 +347,33 @@ export const STEPS: Step[] = [
 	},
 	{
 		n: 8,
+		name: "late daemon",
+		async run(w, r) {
+			// the order users hit: a session starts, then the daemon, then the session's turn ends. No tool use in it.
+			await w.session("beta").stop();
+			await w.session("alpha").stop();
+			try {
+				w.xpi(["roost", "daemon", "stop"], 30_000);
+			} catch {
+				// no daemon
+			}
+			const until0 = Date.now();
+			while (w.daemonSocketExists() && Date.now() - until0 < 15_000) await sleep(300);
+			check(r, !w.daemonSocketExists(), "the daemon should be stopped before the late session starts");
+			const late = w.start("late");
+			await sleep(4000);
+			await w.startDaemon();
+			// its next turn ends with no tool use: that registers it
+			await late.say("Reply with the single word ok.");
+			await sleep(2000);
+			const sender = w.start("early");
+			await sleep(3000);
+			await sender.say(send("late", "Late-daemon check: reply with the word seen."));
+			await until(() => xsMessages(w, "late").length >= 1, 120_000, "the message in the late session");
+		},
+	},
+	{
+		n: 9,
 		name: "leftover processes",
 		async run(w, r) {
 			const { killed, left } = await w.finish(true);

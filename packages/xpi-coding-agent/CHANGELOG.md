@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- A foreground session that started before the roost daemon now registers for messages between sessions as soon as the daemon's socket file exists: it checks at every input and every turn boundary while unregistered, instead of only at its first input or tool use.
 - A tool's `prepareArguments` no longer changes the tool call in the transcript. Before, the `edit` tool parsed a stringified `edits` in place, so the live request carried an array and the request after a resume the original string, which broke the prompt cache once per resume.
 
 ### Breaking Changes

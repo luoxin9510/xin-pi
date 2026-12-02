@@ -142,6 +142,17 @@ export default function xsession(pi: ExtensionAPI, deps: XsessionDeps = {}): voi
 		markSeen();
 	};
 
+	/**
+	 * A session that started before the daemon registers as soon as the socket file exists: checked (a `stat`, no
+	 * connect while it is missing) on every owner input and every turn boundary while unregistered. `ensure` keeps
+	 * one registration in flight. Nothing here touches the prompt or the context.
+	 */
+	const registerIfDaemonUp = () => {
+		const fg = s.fg;
+		if (!on || child || worker || !fg || fg.registered || !inbox || !fg.socketExists()) return;
+		void fg.ensure().catch(() => {});
+	};
+
 	const sendRuntime = { child, link, nextHops: () => chain.next() };
 	const sessionNames = async (): Promise<string[]> => {
 		try {
@@ -189,12 +200,15 @@ export default function xsession(pi: ExtensionAPI, deps: XsessionDeps = {}): voi
 			if (!on) return undefined;
 			if (event.source === "interactive" || event.source === "rpc") {
 				ownerActed();
-				// started before the daemon and used no tool: the first owner input finds the socket
-				const fg = s.fg;
-				if (!worker && fg && !fg.registered && inbox && fg.socketExists()) void fg.ensure().catch(() => {});
+				// started before the daemon and used no tool: an owner input finds the socket
+				registerIfDaemonUp();
 			}
 			return undefined;
 		});
+		// the turn boundaries of a session that is still unregistered: a daemon started since is found
+		pi.on("agent_start", () => registerIfDaemonUp());
+		pi.on("turn_end", () => registerIfDaemonUp());
+		pi.on("agent_end", () => registerIfDaemonUp());
 
 		pi.on("session_info_changed", () => {
 			const fg = s.fg;

@@ -4,7 +4,16 @@
 // is near its expiry, so the copy cannot rotate the original).
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -164,6 +173,31 @@ export class World {
 	/** `xpi <args>` against this run's roost; returns stdout. */
 	xpi(args: string[], timeoutMs = 60_000): string {
 		return execFileSync(this.cli, args, { env: this.env(), encoding: "utf8", timeout: timeoutMs, cwd: this.dir });
+	}
+
+	/** Whether the run's daemon has a socket file in the runtime directory (what a session stats before it registers). */
+	daemonSocketExists(): boolean {
+		try {
+			return (readdirSync(this.runtime, { recursive: true }) as string[]).some((f) => {
+				try {
+					return statSync(join(this.runtime, f)).isSocket();
+				} catch {
+					return false;
+				}
+			});
+		} catch {
+			return false;
+		}
+	}
+
+	/** Starts the run's daemon (any `xpi roost` command other than `daemon ...` does) and waits for its socket file. */
+	async startDaemon(capMs = 30_000): Promise<void> {
+		this.xpi(["roost", "ls", "--json"]);
+		const start = Date.now();
+		while (!this.daemonSocketExists()) {
+			if (Date.now() - start > capMs) throw new Error(`the daemon's socket did not appear in ${capMs / 1000} s`);
+			await new Promise((r) => setTimeout(r, 200));
+		}
 	}
 
 	/** Stops every session of the run, the daemon, and kills what is left; returns what had to be killed. */

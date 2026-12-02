@@ -8,7 +8,7 @@ export interface EvalArgs {
 	keep: boolean;
 	/** Step 7: a cacheRead of 0 is a warning, not a failure (the prompt may be below the model's cache minimum). */
 	allowNoCache: boolean;
-	/** Step numbers to run (1 to 8); empty: all. */
+	/** Step numbers to run (1 to 9); empty: all. */
 	only: number[];
 }
 
@@ -41,8 +41,8 @@ export function parseEvalArgs(argv: string[], defaults: { cli: string; auth: str
 			out.only = value()
 				.split(",")
 				.map((n) => Number(n));
-			if (out.only.some((n) => !Number.isInteger(n) || n < 1 || n > 8))
-				throw new Error("--only takes step numbers 1 to 8");
+			if (out.only.some((n) => !Number.isInteger(n) || n < 1 || n > 9))
+				throw new Error("--only takes step numbers 1 to 9");
 		} else throw new Error(`unknown argument ${a}`);
 	}
 	// Haiku only (AGENTS.md): any other model is refused, so a run cannot spend more by a typo

@@ -1,7 +1,7 @@
 /**
  * A foreground session's registration (spec 01-xsession, "Registering"): at `session_start` when the daemon's socket
- * file exists (a `stat`, no connect attempt), otherwise on the first list or send (which starts the daemon), and on the
- * first owner input after start. Re-registered on every `session_start` (the address follows the session file) and
+ * file exists (a `stat`, no connect attempt), otherwise on the first list or send (which starts the daemon), and, while
+ * unregistered, on every owner input and turn boundary once the socket file exists. Re-registered on every `session_start` (the address follows the session file) and
  * after every reconnect; the connection stays open and its closing is the session's exit. The client lives in the
  * process-wide slot so a `/reload` keeps its connection and its registration secret.
  */

@@ -179,10 +179,11 @@ Checked on main (the worktree of this spec) and in `~/Developer/pi-roost`.
   each job's last effective `inbound` from `xs-join` (see [Inbound policy](#inbound-policy-decision-6)).
 - **Foreground sessions** run `xs-register` (pi-roost's `peer_register`): at `session_start` when the daemon's socket file
   exists (a `stat` of the path, no connect attempt when it does not, so a session started before any daemon costs
-  nothing), otherwise on the first `ListAgents` or `SendMessage` (which starts the daemon with `connectRoost()`). Also on
-  the first owner input after start when it is not registered and the socket file now exists (**Proposed, for review**: a
-  foreground session that started before the daemon and used no tool would otherwise stay unreachable until its first tool
-  call). Re-registered on every `session_start` (new, resume, fork, reload) and after every reconnect. The connection stays
+  nothing), otherwise on the first `ListAgents` or `SendMessage` (which starts the daemon with `connectRoost()`). While
+  it is not registered, the same `stat` is repeated on **every owner input and every `agent_start`, `turn_end` and
+  `agent_end`** (decision 27), and the session registers as soon as the socket file exists: a foreground session that
+  started before the daemon becomes reachable at its next turn boundary even when it never uses a tool. One registration
+  is in flight at a time; nothing of this touches the prompt or the context. Re-registered on every `session_start` (new, resume, fork, reload) and after every reconnect. The connection stays
   open; its closing is the session's exit.
 - **Foreground status**: the session sends `xs-update {status}`: `busy` on `agent_start`, `idle` on `agent_end`, and
   `blocked` while a dialog is open or a `/bg` hand-off is moving (the two states in which deliveries wait). So `ListAgents`
@@ -1068,7 +1069,10 @@ asserts on structure and side effects, not wording (AGENTS.md). Steps:
    and that `cacheRead` of the next response is not zero (the usage entries in the session file); `cacheRead > 0` needs a prompt
    above the model's cache minimum, so the run's system prompt plus history is padded (a fixed filler in the first user
    message) to be safely above it, and the assertion is skipped with a reason when the minimum is not met.
-8. Check for leftover daemons and hosts afterwards (the `ps` line in AGENTS.md) and remove only the run's.
+8. **Late daemon** (decision 27): the main steps start the daemon before the sessions (they test delivery, not the start
+   order). Here a session starts with no daemon, the daemon is started afterwards, the session's next turn ends with no
+   tool use, and a message from another session reaches it.
+9. Check for leftover daemons and hosts afterwards (the `ps` line in AGENTS.md) and remove only the run's.
 
 The suite lives under `packages/xpi-coding-agent/test/xsession/real/` with its own `test:xsession:real` script, in the
 family of `test:subagent:real`.

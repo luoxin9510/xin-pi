@@ -64,7 +64,7 @@ export const cases: Case[] = [
 			yes(a.selftest && a.keep, "flags");
 			eq(a.only, [1, 7], "only");
 			eq(a.cli, "/c", "default cli");
-			for (const bad of [["--model", "anthropic/claude-opus-5-5"], ["--only", "9"], ["--nope"], ["--cli"]]) {
+			for (const bad of [["--model", "anthropic/claude-opus-5-5"], ["--only", "10"], ["--nope"], ["--cli"]]) {
 				let threw = false;
 				try {
 					parseEvalArgs(bad, d);
@@ -164,11 +164,11 @@ export const cases: Case[] = [
 		},
 	],
 	[
-		"step table: eight steps in order, each named",
+		"step table: nine steps in order, each named",
 		() => {
 			eq(
 				STEPS.map((s) => s.n),
-				[1, 2, 3, 4, 5, 6, 7, 8],
+				[1, 2, 3, 4, 5, 6, 7, 8, 9],
 				"numbers",
 			);
 			yes(
