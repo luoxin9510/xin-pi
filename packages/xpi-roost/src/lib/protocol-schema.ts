@@ -45,6 +45,12 @@ const need = (message: string, description?: string) => strS({ ...d(description)
 /** M76: a string with something in it once trimmed; refused with these words. */
 const filled = (message: string, description?: string, o: { max?: number; maxBy?: "cut" | "op" } = {}) =>
 	strS({ ...d(description), min: 1, trim: true, message, ...o });
+/** M76: a string argument that is refused, when it is not one, with these words (a field the daemon does not just take). */
+const word = (message: string, description?: string, o: { max?: number } = {}) =>
+	strS({ ...d(description), ...o, message });
+/** M76: a value from a list, refused with these words. */
+const oneWord = <const T extends string>(values: readonly T[], message: string, description?: string) =>
+	oneOfS(values, { ...d(description), message });
 /** A type another module owns (its interface stays there); the doc names it. */
 const domain = <T>(title: string, description: string) => opaque<T>(title, description);
 
@@ -131,6 +137,7 @@ export const JobRowSchema = obj({
 	task: opt(nullable(str(), "M48: the task it was started on (one line, at most 200 characters).")),
 	queued: opt(num("M48: user replies waiting for it.")),
 	schedule: opt(nullable(str(), "Phase 2: the schedule that started it (absent or null: none).")),
+	unread: opt(num("xsession: held messages plus delivered ones its owner has not seen (absent: none).")),
 });
 export type JobRow = Infer<typeof JobRowSchema>;
 
@@ -278,6 +285,137 @@ export const HelloResultSchema = obj({
 });
 export type HelloResult = Infer<typeof HelloResultSchema>;
 
+// -- xsession (spec .scratch/xpi-xsession/01-xsession.md) ---------------------------------
+
+export const INBOUND_MODES = ["accept", "hold", "refuse"] as const;
+const InboundS = oneOf(
+	INBOUND_MODES,
+	"The receiver's policy for messages from other sessions (tightening order accept < hold < refuse).",
+);
+export type InboundMode = Infer<typeof InboundS>;
+export const AGENT_STATUSES = ["busy", "idle", "blocked", "ended", "reaped", "off"] as const;
+export type AgentStatus = (typeof AGENT_STATUSES)[number];
+/** The states a foreground session reports with `xs-update`. */
+export const LIVE_STATUSES = ["busy", "idle", "blocked"] as const;
+export type LiveStatus = (typeof LIVE_STATUSES)[number];
+
+const PeerS = obj({ address: str(), name: str() });
+
+export const AgentRowSchema = obj(
+	{
+		address: str("`roost:<8 hex>`."),
+		name: str("A label, sanitised, at most 80 characters."),
+		ref: str("The last 6 characters of the address's id; `name [ref]` tells two sessions of one name apart."),
+		type: oneOf(["background", "foreground"]),
+		status: oneOf(
+			AGENT_STATUSES,
+			'"blocked": waiting for an answer or a dialog (a foreground session also during a `/bg` hand-off); "reaped": a background session the daemon stopped for being idle; "off": a live background session that joined with inbox false or said in its hello it has no xsession (sends to it are refused); one that has not joined yet is listed by its state and takes messages.',
+		),
+		cwd: str(),
+		summary: nullable(str(), "One line, at most 120 characters."),
+		inbound: InboundS,
+	},
+	{ description: "xsession: a session another session can message, as `xs-list` shows it." },
+);
+export type AgentRow = Infer<typeof AgentRowSchema>;
+
+export const SEND_STATUSES = [
+	"queued",
+	"held",
+	"mailbox",
+	"subscribed",
+	"refused",
+	"dropped",
+	"offline",
+	"not_found",
+	"ambiguous",
+] as const;
+export const DROP_REASONS = [
+	"duplicate",
+	"rate",
+	"full",
+	"hops",
+	"held_full",
+	"mailbox_full",
+	"too_long",
+	"self",
+] as const;
+export const REFUSE_REASONS = ["policy", "off", "watches_full"] as const;
+
+export const SendResultSchema = obj(
+	{
+		status: oneOf(SEND_STATUSES),
+		id: opt(str("The message id, `m-<8 hex>`.")),
+		to: opt(obj({ address: str(), name: str(), ref: str() })),
+		target: opt(
+			oneOf(
+				["busy", "idle", "ended", "reaped", "restarting"],
+				'The receiver\'s state when queued or kept ("reaped" is a kind of ended session; "restarting": it crashed and the daemon restarts it by itself, the message waits for that).',
+			),
+		),
+		reason: opt(
+			str(
+				"For `dropped`: duplicate, rate, full, hops, held_full, mailbox_full, too_long or self. For `refused`: policy, off or watches_full (a bare subscription while 20 idle notices are pending). With a message that was queued, held or kept and `subscribed: false`: watches_full, or unauthorized for a subagent child (the message went, the subscription did not).",
+			),
+		),
+		candidates: opt(arr(AgentRowSchema, "For `ambiguous`: the sessions the name matches.")),
+		chars: opt(int("For `too_long`: the message's length.")),
+		subscribed: opt(
+			bool(
+				"An idle notice was asked for together with a message that was queued, held or kept: true when it is pending, false (with reason `watches_full`) when 20 already are.",
+			),
+		),
+		expiresAt: opt(num("When a held, queued or kept message expires (epoch ms).")),
+	},
+	{ description: "xsession: what a send came to. Nothing sent is a result, not an error." },
+);
+export type SendResult = Infer<typeof SendResultSchema>;
+
+export const MSG_STATES = [
+	"queued",
+	"held",
+	"delivered",
+	"released",
+	"denied",
+	"expired",
+	"failed",
+	"dropped",
+	"refused",
+] as const;
+export type MsgState = (typeof MSG_STATES)[number];
+
+export const MsgRowSchema = obj(
+	{
+		id: str(),
+		at: num(),
+		direction: oneOf(["in", "out"]),
+		peer: PeerS,
+		state: oneOf(MSG_STATES),
+		reason: opt(str()),
+		preview: str("The first line, at most 200 characters."),
+		chars: num(),
+		hops: num(),
+		unverified: opt(bool("The sender's identity was not verified by the daemon.")),
+	},
+	{ description: "xsession: a message as `/inbox` lists it." },
+);
+export type MsgRow = Infer<typeof MsgRowSchema>;
+
+export const NOTE_KINDS = [
+	"delivered",
+	"held",
+	"released",
+	"denied",
+	"expired",
+	"failed",
+	"idle",
+	"ended",
+	"idle-expired",
+] as const;
+export type NoteKind = (typeof NOTE_KINDS)[number];
+
+const XsIdent = obj({ address: str(), name: str(), ref: str(), verified: bool(), held: int(), queued: int() });
+
 // -- the ops ------------------------------------------------------------------------------
 
 const Empty = obj({});
@@ -404,6 +542,207 @@ export const ArgSchemas = {
 				"Phase 2: a run at once, also paused or manual, nextAt unmoved; busy while the previous run works.",
 		},
 	),
+	// xsession: messages between sessions (spec 01-xsession). Messages come from the daemon's table, never from the arguments.
+	"xs-register": obj(
+		{
+			session: opt(
+				word(
+					"session must be a file path",
+					"The session file; the address follows it. Without one (`--no-session`, `-p` in memory) the daemon checks only `pid`, and `start` when given.",
+					{ max: 4096 },
+				),
+			),
+			pid: numS({ description: "The process.", int: true, min: 1, message: "pid must be a process id" }),
+			start: opt(
+				word(
+					"start must be a process start time",
+					"The process's start time as `ps -o lstart=` prints it (checked against the process when given).",
+					{ max: 100 },
+				),
+			),
+			name: strS({
+				description: "The session's name, sanitised.",
+				min: 1,
+				max: 80,
+				maxBy: "cut",
+				message: "name required",
+			}),
+			cwd: strS({
+				description: "The session's directory.",
+				min: 1,
+				max: 4096,
+				maxBy: "cut",
+				message: "cwd required",
+			}),
+			inbound: oneWord(
+				INBOUND_MODES,
+				"inbound must be accept, hold or refuse",
+				"The effective inbound policy of this session.",
+			),
+			inbox: boolS({
+				description: "false: sends only (print mode); not listed and takes no deliveries.",
+				message: "inbox must be a boolean",
+			}),
+			build: opt(word("build must be a build id", "The build id of the code it runs.", { max: 100 })),
+			address: opt(
+				word(
+					"address must be roost:f followed by 7 hex",
+					"The address to take again (a session without a file): `roost:f<7 hex>`.",
+					{ max: 40 },
+				),
+			),
+			secret: opt(
+				word(
+					"secret must be a registration secret",
+					"The registration secret of an earlier registration of this address.",
+					{ max: 128 },
+				),
+			),
+		},
+		{
+			description:
+				"xsession: a foreground session registers (its connection becomes a foreground caller). The address is `roost:f<7 hex of the SHA-256 of the session file path>`, or random. The first registration of an address returns a secret; a claim on an address in use needs it.",
+		},
+	),
+	"xs-join": obj(
+		{
+			inbound: oneWord(INBOUND_MODES, "inbound must be accept, hold or refuse", "The effective inbound policy."),
+			inbox: boolS({ description: "false: the session takes no messages.", message: "inbox must be a boolean" }),
+		},
+		{
+			description:
+				"xsession: a background session joins on its reporting connection (after `report`); carries no token.",
+		},
+	),
+	"xs-update": obj(
+		{
+			name: opt(
+				strS({
+					description: "A foreground session's new name.",
+					min: 1,
+					max: 80,
+					maxBy: "cut",
+					message: "name required",
+				}),
+			),
+			cwd: opt(strS({ min: 1, max: 4096, maxBy: "cut", message: "cwd must not be empty" })),
+			inbound: opt(oneWord(INBOUND_MODES, "inbound must be accept, hold or refuse")),
+			status: opt(
+				oneWord(
+					LIVE_STATUSES,
+					"status must be busy, idle or blocked",
+					"A foreground session's state; a background session's comes from its reports.",
+				),
+			),
+		},
+		{ description: "xsession: what changed in the caller's own registration." },
+	),
+	"xs-list": obj({
+		cursor: opt(
+			word("cursor must be the next of a previous result", "The `next` of a previous result.", { max: 20 }),
+		),
+	}),
+	"xs-send": obj(
+		{
+			to: filled("to required", "A name, `name [ref]` or `roost:<8 hex>`; exact, case-sensitive.", {
+				max: 300,
+				maxBy: "cut",
+			}),
+			message: opt(
+				strS({
+					description:
+						"Trimmed; longer than 16,000 characters is `dropped: too_long`. Required unless `notify_when_idle`.",
+					min: 1,
+					max: 16000,
+					trim: true,
+					maxBy: "op",
+					message: "message is empty",
+				}),
+			),
+			summary: opt(
+				strS({
+					description: "One line for the receiver's list.",
+					max: 200,
+					maxBy: "cut",
+					message: "summary must be text",
+				}),
+			),
+			notify_when_idle: opt(
+				boolS({
+					description: "One notice when the target next goes idle or ends.",
+					message: "notify_when_idle must be a boolean",
+				}),
+			),
+			hops: numS({
+				description: "The chain length this message carries, set by the sending extension (chain + 1).",
+				int: true,
+				min: 1,
+				max: 64,
+				message: "hops must be a number from 1 to 64",
+			}),
+		},
+		{ description: "xsession: a message to another session, or an idle subscription." },
+	),
+	"xs-ack": obj(
+		{
+			id: need("id required", "A message id (`m-...`) or a note id (`n-...`)."),
+			outcome: opt(
+				oneWord(
+					["delivered", "held", "refused", "failed"],
+					"outcome must be delivered, held, refused or failed",
+					"For a message; absent for a note.",
+				),
+			),
+			reason: opt(word("reason must be text", undefined, { max: 500 })),
+		},
+		{
+			description:
+				"xsession: the receiver took a message into its context (`delivered`), holds it, turned it down; or got a note.",
+		},
+	),
+	"xs-inbox": obj(
+		{
+			show: opt(
+				word(
+					"show must be a message id",
+					"A message id: its body comes back in `text` when it is still held or kept.",
+					{ max: 40 },
+				),
+			),
+			seen: opt(
+				boolS({
+					description: "The owner saw the delivered messages: the unread count restarts.",
+					message: "seen must be a boolean",
+				}),
+			),
+		},
+		{ description: "xsession: the caller's held, dropped and sent messages." },
+	),
+	"xs-release": obj(
+		{
+			id: need("id required", 'A held message id, or "all".'),
+			action: oneWord(["release", "refuse"], "action must be release or refuse"),
+		},
+		{ description: "xsession: the owner releases or refuses held messages." },
+	),
+	"xs-delegate": obj(
+		{
+			hops: numS({
+				description: "The main session's chain now.",
+				int: true,
+				min: 0,
+				max: 64,
+				message: "hops must be a number from 0 to 64",
+			}),
+		},
+		{ description: "xsession: a token for a subagent child, bound to the caller's registration." },
+	),
+	"xs-child": obj(
+		{ token: need("token required") },
+		{
+			description: "xsession: a subagent child's connection speaks for its main session (xs-list and xs-send only).",
+		},
+	),
 };
 
 const NameId = obj({ id: str(), name: str() });
@@ -449,6 +788,40 @@ export const ResultSchemas = {
 	"schedule-rm": obj({ name: str() }),
 	"schedule-pause": ScheduleRowSchema,
 	"schedule-run": obj({ name: str(), id: str() }),
+	"xs-register": obj({
+		address: str(),
+		name: str(),
+		ref: str(),
+		verified: bool(
+			"Identity verified by the daemon (the session file's write lock names the pid and its start time).",
+		),
+		secret: opt(
+			str(
+				"Only when the address was registered fresh: keep it in the process, present it to claim the address again.",
+			),
+		),
+		held: int(),
+		queued: int(),
+	}),
+	"xs-join": XsIdent,
+	"xs-update": Empty,
+	"xs-list": obj({ self: AgentRowSchema, sessions: arr(AgentRowSchema), next: opt(str()) }),
+	"xs-send": SendResultSchema,
+	"xs-ack": Empty,
+	"xs-inbox": obj({
+		held: arr(MsgRowSchema),
+		dropped: arr(MsgRowSchema),
+		sent: arr(MsgRowSchema),
+		unread: int("Held messages plus delivered ones the owner has not seen."),
+		text: opt(str()),
+	}),
+	"xs-release": obj({
+		released: int(),
+		refused: int(),
+		remaining: opt(int("Held messages not released because 20 already wait for the receiver; they stay held.")),
+	}),
+	"xs-delegate": obj({ token: str() }),
+	"xs-child": obj({ address: str(), name: str() }),
 };
 
 export type OpArgs = { [O in keyof typeof ArgSchemas]: Infer<(typeof ArgSchemas)[O]> };

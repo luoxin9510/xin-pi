@@ -101,6 +101,8 @@ export const daemonLockPath = (agentDir?: string) => join(runtimeDir(agentDir), 
 export const stateLockPath = (agentDir?: string) => join(roostHome(agentDir), "state.lock");
 export const daemonLogPath = () => join(roostHome(), "daemon.log");
 export const rosterPath = () => join(roostHome(), "roster.json");
+/** xsession: messages, mailboxes, notes, idle subscriptions and registrations; written by the daemon only. */
+export const xsessionPath = () => join(roostHome(), "xsession.json");
 /** Throwaway sessions a foreground xpi switches to after handing its own to the daemon (`/bg`, C4). */
 export const scratchDir = (agentDir?: string) => join(roostHome(agentDir), "scratch");
 /** Whether a session file is one of those (no lock, no hand-off from it). */

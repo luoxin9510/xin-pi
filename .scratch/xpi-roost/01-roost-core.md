@@ -171,6 +171,10 @@ Not known yet; settled in the PR that meets it, and a contradiction with a decis
      since phase 1 already behaves as Claude Code does. See `porting.md`, Phase 2: schedules.
    - With agent teams, later: messages between sessions and peers (M9, M50), watches (M43), the `roost_*` agent tools,
      and with them the limits on agents starting agents (`agentMax*`).
+     Note (xsession): messages, peers and watches came back as xsession (`.scratch/xpi-xsession/01-xsession.md`, the owner's
+     decision 1 there): `peer_register` is `xs-register`, `send` is `xs-send`, a watch is an idle subscription, with a
+     hop count, held messages and mailboxes. What stays out: `spawn`, `handback`, the task board, the `roost_*` tool names
+     (the tools are `ListAgents` and `SendMessage`) and the `agentMax*` limits. See `porting.md`, Phase 3: xsession.
    - Only if the owner asks: the task board and workspaces (M47, M52, M54 to M60, M64 to M66; `review` in the CLI,
      `/tasks`), the concierge and standing orders (M44 to M46), worktree isolation for started sessions (M10,
      `--worktree`), pull request status (M16), fan-out and `/compare` (M26), starting a session from an agent

@@ -2,7 +2,7 @@ import { closeSync, mkdirSync, openSync, statSync, unlinkSync, writeSync } from 
 import { dirname } from "node:path";
 import { readJson } from "./atomic.ts";
 import { daemonLockPath, stateLockPath } from "./paths.ts";
-import { ownStartToken, sameProcess } from "./proc.ts";
+import { ownStartToken, processStartTokenAsync, sameProcess } from "./proc.ts";
 
 export interface LockOwner {
 	pid: number;
@@ -136,6 +136,12 @@ export function acquireWriterLock(file: string): { ok: true } | { ok: false; hol
 
 export function releaseWriterLock(file: string): void {
 	release(writerLockPath(file));
+}
+
+/** The same, without blocking the event loop (the daemon's xs-register). */
+export async function readWriterLockAsync(file: string): Promise<LockOwner | undefined> {
+	const h = readOwner(writerLockPath(file));
+	return h && (await processStartTokenAsync(h.pid)) === h.token ? h : undefined;
 }
 
 export function readWriterLock(file: string): LockOwner | undefined {

@@ -48,6 +48,9 @@ export interface LayoutOptions {
 	maxCompleted?: number;
 }
 
+/** xsession: `✉ 2` for a session with messages its owner has not seen (held, or delivered and unseen); empty when none. */
+export const unreadMark = (row: JobRow): string => (row.unread ? `✉ ${row.unread}` : "");
+
 const byNewest = (a: JobRow, b: JobRow) => b.startedAt - a.startedAt;
 const byEnded = (a: JobRow, b: JobRow) => (b.endedAt ?? b.startedAt) - (a.endedAt ?? a.startedAt);
 

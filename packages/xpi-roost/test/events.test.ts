@@ -131,3 +131,20 @@ describe("phase 2: a schedule's events", () => {
 		);
 	});
 });
+
+describe("xsession: a message's events", () => {
+	it("one line: who sent it, to whom, what became of it, the preview", () => {
+		const e = {
+			seq: 1,
+			at: 0,
+			kind: "message" as const,
+			id: "roost:fb7c2e41",
+			name: "docs",
+			who: "api",
+			why: "held",
+			text: "please review",
+		};
+		expect(eventLine(e)).toBe("api → docs (held): please review");
+		expect(eventLine({ ...e, why: "dropped", text: null })).toBe("api → docs (dropped)");
+	});
+});

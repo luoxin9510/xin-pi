@@ -724,7 +724,7 @@ const ProtectSettingsSchema = Type.Object(
 // xpi roost's block (background sessions). xpi-roost validates it itself (its lib/config.ts: a bad value is skipped)
 // and its daemon reads the user's section from <agent dir>/settings.json; this is for the published schema. Defaults are
 // in the descriptions. A project's settings cannot set the four environment keys (inheritEnv, envAllowList,
-// envDenyList, workspaceEnv): a cloned repository must not choose which of the user's environment reaches its sessions.
+// envDenyList, workspaceEnv) or the three notify keys: a cloned repository must not choose which of the user's environment reaches its sessions.
 const RoostPresetSchema = Type.Object(
 	{
 		model: Type.Optional(Type.String({ description: 'Model of a new session, as "provider/model".' })),
@@ -806,6 +806,31 @@ const RoostSettingsSchema = Type.Object(
 				],
 				{ description: 'How the hub makes the terminal notify. Default "auto".' },
 			),
+		),
+		notifyCommand: Type.Optional(
+			Type.String({
+				description:
+					'A command the background service runs (/bin/sh -c) when a session needs you, finishes, fails or holds a message for you, with the hub closed. The event comes in ROOST_NOTIFY_EVENT, _ID, _NAME, _CWD and _TEXT, never in the command text. User settings only. Default "" (none).',
+			}),
+		),
+		notifyOn: Type.Optional(
+			Type.Array(
+				Type.Union([
+					Type.Literal("needs_input"),
+					Type.Literal("done"),
+					Type.Literal("failed"),
+					Type.Literal("held"),
+				]),
+				{ description: "Which events notifyCommand is run for. User settings only. Default all four." },
+			),
+		),
+		notifySettleSeconds: Type.Optional(
+			Type.Number({
+				minimum: 0,
+				maximum: 300,
+				description:
+					'Seconds a "needs input" must still be true before notifyCommand runs; finished and failed wait 2 s. User settings only. Default 10.',
+			}),
 		),
 		presets: Type.Optional(
 			Type.Record(Type.String(), RoostPresetSchema, {

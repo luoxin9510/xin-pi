@@ -137,3 +137,12 @@ describe("phase 2: schedules in ls and schedule list", () => {
 			expect(visibleWidth(l)).toBeLessThanOrEqual(50);
 	});
 });
+
+describe("xsession: the unread mark", () => {
+	it("shows ✉ N after the name of a session with messages its owner has not seen, and nothing without", () => {
+		const out = formatList([row({ name: "has mail", unread: 3 }), row({ name: "no mail" })], { width: 120 });
+		expect(out).toContain("has mail ✉ 3");
+		expect(out).not.toContain("no mail ✉");
+		expect(formatList([row({ name: "zero", unread: 0 })], { width: 120 })).not.toContain("✉");
+	});
+});

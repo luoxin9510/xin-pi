@@ -23,7 +23,7 @@ describe("docs/protocol.md", () => {
 });
 
 describe("the schemas", () => {
-	it("have a result for each op, and a callers row for each op: decision 4's eighteen and spec 02's six", () => {
+	it("have a result for each op, and a callers row for each op: decision 4's eighteen, spec 02's six and xsession's ten", () => {
 		expect(Object.keys(ResultSchemas).sort()).toEqual([...OPS].sort());
 		for (const op of OPS) expect(Object.hasOwn(POLICY, op)).toBe(true);
 		expect([...OPS].sort()).toEqual(
@@ -52,6 +52,16 @@ describe("the schemas", () => {
 				"schedule-rm",
 				"schedule-pause",
 				"schedule-run",
+				"xs-register",
+				"xs-join",
+				"xs-update",
+				"xs-list",
+				"xs-send",
+				"xs-ack",
+				"xs-inbox",
+				"xs-release",
+				"xs-delegate",
+				"xs-child",
 			].sort(),
 		);
 	});

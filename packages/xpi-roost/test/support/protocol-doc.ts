@@ -13,6 +13,7 @@ import {
 	PROTOCOL_VERSION,
 } from "../../src/lib/protocol.ts";
 import {
+	AgentRowSchema,
 	ArgSchemas,
 	ContextInfoS,
 	DaemonStatusSchema,
@@ -20,9 +21,11 @@ import {
 	HelloArgsSchema,
 	HelloResultSchema,
 	JobRowSchema,
+	MsgRowSchema,
 	OPS,
 	ResultSchemas,
 	ScheduleRowSchema,
+	SendResultSchema,
 	WorkerReportSchema,
 } from "../../src/lib/protocol-schema.ts";
 import { looseOf, type Schema } from "../../src/lib/schema.ts";
@@ -35,6 +38,7 @@ const DAEMON_CAPABILITY_DOC: Record<DaemonCapability, string> = {
 	replies: "takes the user's replies for the session (`deliver`, `ack`)",
 	steer: 'honours `mode: "steer"` on a reply',
 	events: "`events`",
+	xsession: "the `xs-*` ops (messages between sessions) and the events `xs-deliver`, `xs-held`, `xs-note`",
 };
 const AGENT_CAPABILITY_DOC: Record<AgentCapability, string> = {
 	report: "sends reports (every session of this protocol)",
@@ -44,6 +48,7 @@ const AGENT_CAPABILITY_DOC: Record<AgentCapability, string> = {
 	context: "fills `context` in its reports",
 	"model-switch": "takes `/model` and `/thinking` replies",
 	transcript: "has a transcript roost can show",
+	xsession: "joins messaging (`xs-join` after each report connection) and takes `xs-*` events",
 };
 
 /** The shapes several ops share: described once, named where they are used. */
@@ -56,6 +61,9 @@ const SHARED = new Map<object, string>([
 	[DaemonStatusSchema, "DaemonStatus"],
 	[ContextInfoS, "ContextInfo"],
 	[ScheduleRowSchema, "ScheduleRow"],
+	[AgentRowSchema, "AgentRow"],
+	[SendResultSchema, "SendResult"],
+	[MsgRowSchema, "MsgRow"],
 ]);
 
 type S = {
@@ -137,6 +145,7 @@ const KINDS: [keyof Policy, string][] = [
 	["person", "Person"],
 	["session", "Session"],
 	["unregistered", "Unregistered agent"],
+	["foreground", "Foreground session"],
 ];
 
 /** "Callers: ..." from a row of the callers table. */

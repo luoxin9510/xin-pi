@@ -73,6 +73,10 @@ The daemon judges each connection once per request (`src/lib/callers.ts`):
 - **Person**: a connection that never said it is an agent (the hub, the command line).
 - **Session**: a connection whose `report` the daemon accepted; it is bound to that job.
 - **Unregistered agent**: a connection that said `hello` or `report` without being known.
+- **Foreground**: a connection that `xs-register`ed (a foreground xpi), or a subagent child's connection that presented a
+  delegation (`xs-child`; it may only `xs-list` and `xs-send`). It is not called `peer`: the daemon's `Conn.peer` is
+  the job a connection reports for. A foreground connection is refused every op but `ping` and the `xs-*` ones (it does
+  not dispatch, list or reply).
 
 Identifying and reading (`hello`, `report`, `ack`, `ping`, `list`, `resolve`, `status`)
 are anyone's. Everything that starts, stops or changes jobs, `subscribe` and `events` are
@@ -117,6 +121,49 @@ daemon restart, and resends the latest report.
   with `/` is not kept while the session is not connected (a command means something
   live only). A reply to a session that has ended starts it again, and the new worker
   picks the reply up.
+
+## Messages between sessions: the `xs-*` ops and events
+
+Spec: `.scratch/xpi-xsession/01-xsession.md` (the daemon's part). The daemon owns every message: it resolves names,
+enforces the limits, applies the inbound policy it knows, keeps queues, held messages, mailboxes, receipts and idle
+notices, and sends *structured* events; it never writes text a model reads (the session side builds the wrapper). The
+hello capability `xsession` says an agent or the daemon speaks it; an older daemon answers `unknown op`.
+
+- **A background session** joins with `xs-join` on its reporting connection, after `report` (the connection already
+  proved the job token; `xs-join` carries none). `Reporter` sends it after every reconnect. Its address is `roost:<job id>`.
+- **A foreground session** sends `xs-register`; its connection is its life (closing it is the session's exit). Its
+  address is `roost:f<7 hex>` from the SHA-256 of its session file path, or random without a file. The first
+  registration of an address returns a `secret`; a claim on an address with a live connection, or on one waiting out the
+  reconnect grace after a daemon restart, must present it, or it is refused (`unauthorized`, "address in use"). Without a
+  session file the daemon checks only that `pid` lives (and `start` when given) and marks the registration unverified;
+  with one, the file's write lock must name `pid` and its recorded process start time (verified). `XsessionClient`
+  (`src/lib/agent-client.ts`) connects, registers, keeps the secret in the process and reconnects with a 0.5 s to 8 s
+  backoff.
+- **A subagent child** presents a delegation (`xs-delegate` by the main session, `xs-child` by the child): it lists and
+  sends under the main session's address, limits and hop chain. A token is valid only while the registration it was
+  issued to stands.
+- **Events** (daemon to session, on the same connection; the session acks what it takes):
+
+| Event | Fields | |
+|---|---|---|
+| `xs-deliver` | `to`, `id`, `seq`, `from {address, name}`, `hops`, `text` | A message for the receiver's context. `seq` counts per receiver across restarts. Acked with `xs-ack {id, outcome: "delivered"}` once it is in the conversation; until then it is `queued` and sent again after a reconnect (drop an id already held, ack it again). |
+| `xs-held` | `to`, `count`, `from`, `preview`, `unverified?` | A message is held for the owner (`count` of them). Nothing enters the model's context. |
+| `xs-note` | `to`, `id` (`n-...`), `kind`, `about`, `peer {address, name}`, `state?`, `text?` | A receipt (`delivered`, `held`, `released`, `denied`, `expired`, `failed`) or an idle notice (`idle`, `ended`, `idle-expired`). `text` is untrusted and at most 500 characters. Acked with `xs-ack {id}`; a background session's notes are kept until acked. |
+
+- **Limits** (the daemon's, per sender address): the same text to the same session within 60 s is `dropped: duplicate`;
+  30 sends a minute (an idle subscription counts) is `dropped: rate`; 20 waiting per receiver is `dropped: full`; 20 held
+  (a new one is `dropped: held_full`, the held ones stay) and 20 in a mailbox (`dropped: mailbox_full`); `hops` over 8 is
+  `dropped: hops`; a message over 16,000 characters is `dropped: too_long`; a message to oneself is `dropped: self`.
+  Held messages expire after `xsession.holdHours` (24), mailbox messages after `xsession.mailboxDays` (7), a queued one a
+  live receiver never takes after 24 h, an idle subscription after 12 h. The `hops` count is set by the sending
+  extension: it holds for cooperative clients, not for a hand-written socket client of the same user.
+- **Persistence**: `<state dir>/xsession.json` (0600, written atomically; a file that does not parse is moved aside as
+  `xsession.json.bad-<time>`). Queued, held and mailbox messages, notes, subscriptions and the hashes of registration
+  secrets survive a daemon restart; a foreground session that does not return within 120 s of the daemon being ready
+  (`ROOST_XS_GRACE_MS` shortens it in tests) counts as exited.
+- `ls --json` (`list`) rows carry `unread` (held messages plus delivered ones the owner has not seen) when there is one.
+- `RoostEvent.kind` gains `message` (`who` the sender, `why` the state: held, delivered, released, dropped, refused,
+  failed, expired).
 
 ## A controller's ops
 
@@ -196,6 +243,7 @@ Daemon (`hello` answers with these, in this order):
 | `replies` | takes the user's replies for the session (`deliver`, `ack`) |
 | `steer` | honours `mode: "steer"` on a reply |
 | `events` | `events` |
+| `xsession` | the `xs-*` ops (messages between sessions) and the events `xs-deliver`, `xs-held`, `xs-note` |
 
 Session (named in its `hello`):
 
@@ -208,6 +256,7 @@ Session (named in its `hello`):
 | `context` | fills `context` in its reports |
 | `model-switch` | takes `/model` and `/thinking` replies |
 | `transcript` | has a transcript roost can show |
+| `xsession` | joins messaging (`xs-join` after each report connection) and takes `xs-*` events |
 
 ### Shared shapes
 
@@ -306,6 +355,7 @@ What a worker reports about itself (full snapshot every time).
 | `task` | `string \| null` | no |  | M48: the task it was started on (one line, at most 200 characters). |
 | `queued` | `number` | no |  | M48: user replies waiting for it. |
 | `schedule` | `string \| null` | no |  | Phase 2: the schedule that started it (absent or null: none). |
+| `unread` | `number` | no |  | xsession: held messages plus delivered ones its owner has not seen (absent: none). |
 
 #### `DaemonStatus`
 
@@ -349,11 +399,59 @@ Phase 2: a schedule, as the hub and `xpi roost schedule list` show it.
 | `lastRunWhy` | `"due" \| "catch-up" \| "now" \| null` | yes |  | Why its last run started: on its slot, a missed slot, or asked. |
 | `lastSkip` | `{ at: number, why: string } \| null` | yes |  | Why its last slot or run-now did not start (the previous run still working, a missing directory, an error). |
 
+#### `AgentRow`
+
+xsession: a session another session can message, as `xs-list` shows it.
+
+| Field | Type | Required | Limit | |
+|---|---|---|---|---|
+| `address` | `string` | yes |  | `roost:<8 hex>`. |
+| `name` | `string` | yes |  | A label, sanitised, at most 80 characters. |
+| `ref` | `string` | yes |  | The last 6 characters of the address's id; `name [ref]` tells two sessions of one name apart. |
+| `type` | `"background" \| "foreground"` | yes |  |  |
+| `status` | `"busy" \| "idle" \| "blocked" \| "ended" \| "reaped" \| "off"` | yes |  | "blocked": waiting for an answer or a dialog (a foreground session also during a `/bg` hand-off); "reaped": a background session the daemon stopped for being idle; "off": a live background session that joined with inbox false or said in its hello it has no xsession (sends to it are refused); one that has not joined yet is listed by its state and takes messages. |
+| `cwd` | `string` | yes |  |  |
+| `summary` | `string \| null` | yes |  | One line, at most 120 characters. |
+| `inbound` | `"accept" \| "hold" \| "refuse"` | yes |  | The receiver's policy for messages from other sessions (tightening order accept < hold < refuse). |
+
+#### `SendResult`
+
+xsession: what a send came to. Nothing sent is a result, not an error.
+
+| Field | Type | Required | Limit | |
+|---|---|---|---|---|
+| `status` | `"queued" \| "held" \| "mailbox" \| "subscribed" \| "refused" \| "dropped" \| "offline" \| "not_found" \| "ambiguous"` | yes |  |  |
+| `id` | `string` | no |  | The message id, `m-<8 hex>`. |
+| `to` | `{ address: string, name: string, ref: string }` | no |  |  |
+| `target` | `"busy" \| "idle" \| "ended" \| "reaped" \| "restarting"` | no |  | The receiver's state when queued or kept ("reaped" is a kind of ended session; "restarting": it crashed and the daemon restarts it by itself, the message waits for that). |
+| `reason` | `string` | no |  | For `dropped`: duplicate, rate, full, hops, held_full, mailbox_full, too_long or self. For `refused`: policy, off or watches_full (a bare subscription while 20 idle notices are pending). With a message that was queued, held or kept and `subscribed: false`: watches_full, or unauthorized for a subagent child (the message went, the subscription did not). |
+| `candidates` | `AgentRow[]` | no |  | For `ambiguous`: the sessions the name matches. |
+| `chars` | `integer` | no |  | For `too_long`: the message's length. |
+| `subscribed` | `boolean` | no |  | An idle notice was asked for together with a message that was queued, held or kept: true when it is pending, false (with reason `watches_full`) when 20 already are. |
+| `expiresAt` | `number` | no |  | When a held, queued or kept message expires (epoch ms). |
+
+#### `MsgRow`
+
+xsession: a message as `/inbox` lists it.
+
+| Field | Type | Required | Limit | |
+|---|---|---|---|---|
+| `id` | `string` | yes |  |  |
+| `at` | `number` | yes |  |  |
+| `direction` | `"in" \| "out"` | yes |  |  |
+| `peer` | `{ address: string, name: string }` | yes |  |  |
+| `state` | `"queued" \| "held" \| "delivered" \| "released" \| "denied" \| "expired" \| "failed" \| "dropped" \| "refused"` | yes |  |  |
+| `reason` | `string` | no |  |  |
+| `preview` | `string` | yes |  | The first line, at most 200 characters. |
+| `chars` | `number` | yes |  |  |
+| `hops` | `number` | yes |  |  |
+| `unverified` | `boolean` | no |  | The sender's identity was not verified by the daemon. |
+
 ### Ops
 
 ### `ping`
 
-Callers: Person, Session, Unregistered agent. Refused: none.
+Callers: Person, Session, Unregistered agent, Foreground session. Refused: none.
 
 Args:
 
@@ -370,7 +468,7 @@ Result:
 
 M31: an agent says which protocol and capabilities it has, before it reports.
 
-Callers: Person, Session, Unregistered agent. Refused: none.
+Callers: Person, Session, Unregistered agent. Refused: Foreground session (`unsupported`).
 
 Args:
 
@@ -382,7 +480,7 @@ Result:
 
 ### `list`
 
-Callers: Person, Session, Unregistered agent. Refused: none.
+Callers: Person, Session, Unregistered agent. Refused: Foreground session (`unsupported`).
 
 Args:
 
@@ -401,7 +499,7 @@ Result:
 
 A session to start.
 
-Callers: Person. Refused: Session (`unsupported`), Unregistered agent (`unsupported`).
+Callers: Person. Refused: Session (`unsupported`), Unregistered agent (`unsupported`), Foreground session (`unsupported`).
 
 Args:
 
@@ -416,7 +514,7 @@ Result:
 
 ### `stop`
 
-Callers: Person. Refused: Session (`unsupported`), Unregistered agent (`unsupported`).
+Callers: Person. Refused: Session (`unsupported`), Unregistered agent (`unsupported`), Foreground session (`unsupported`).
 
 Args:
 
@@ -432,7 +530,7 @@ Result:
 
 ### `rm`
 
-Callers: Person. Refused: Session (`unsupported`), Unregistered agent (`unsupported`).
+Callers: Person. Refused: Session (`unsupported`), Unregistered agent (`unsupported`), Foreground session (`unsupported`).
 
 Args:
 
@@ -448,7 +546,7 @@ Result:
 
 ### `resolve`
 
-Callers: Person, Session, Unregistered agent. Refused: none.
+Callers: Person, Session, Unregistered agent. Refused: Foreground session (`unsupported`).
 
 Args:
 
@@ -464,7 +562,7 @@ Result:
 
 ### `status`
 
-Callers: Person, Session, Unregistered agent. Refused: none.
+Callers: Person, Session, Unregistered agent. Refused: Foreground session (`unsupported`).
 
 Args:
 
@@ -476,7 +574,7 @@ Result:
 
 ### `shutdown`
 
-Callers: Person. Refused: Session (`unsupported`), Unregistered agent (`unsupported`).
+Callers: Person. Refused: Session (`unsupported`), Unregistered agent (`unsupported`), Foreground session (`unsupported`).
 
 Args:
 
@@ -490,7 +588,7 @@ No fields.
 
 ### `subscribe`
 
-Callers: Person. Refused: Session (`unsupported`), Unregistered agent (`unsupported`).
+Callers: Person. Refused: Session (`unsupported`), Unregistered agent (`unsupported`), Foreground session (`unsupported`).
 
 Args:
 
@@ -502,7 +600,7 @@ No fields.
 
 ### `report`
 
-Callers: Person, Session, Unregistered agent. Refused: none.
+Callers: Person, Session, Unregistered agent. Refused: Foreground session (`unsupported`).
 
 Args:
 
@@ -520,7 +618,7 @@ No fields.
 
 M28: a reply to a working session steers into its current work (xpi's Enter) or waits for it to finish (Alt+Enter); absent: waits.
 
-Callers: Person. Refused: Session (`unsupported`), Unregistered agent (`unsupported`).
+Callers: Person. Refused: Session (`unsupported`), Unregistered agent (`unsupported`), Foreground session (`unsupported`).
 
 Args:
 
@@ -546,7 +644,7 @@ Result:
 
 Worker to daemon: the replies up to this seq were handed to the session.
 
-Callers: Person, Session, Unregistered agent. Refused: none.
+Callers: Person, Session, Unregistered agent. Refused: Foreground session (`unsupported`).
 
 Args:
 
@@ -564,7 +662,7 @@ No fields.
 
 Start an ended job again from its session file; `restart` also restarts a live one. `ids` (with `last`) restarts live sessions in order and runs to the end even when the caller's connection is gone.
 
-Callers: Person. Refused: Session (`unsupported`), Unregistered agent (`unsupported`).
+Callers: Person. Refused: Session (`unsupported`), Unregistered agent (`unsupported`), Foreground session (`unsupported`).
 
 Args:
 
@@ -585,7 +683,7 @@ Result:
 
 ### `pin`
 
-Callers: Person. Refused: Session (`unsupported`), Unregistered agent (`unsupported`).
+Callers: Person. Refused: Session (`unsupported`), Unregistered agent (`unsupported`), Foreground session (`unsupported`).
 
 Args:
 
@@ -603,7 +701,7 @@ Result:
 
 ### `rename`
 
-Callers: Person. Refused: Session (`unsupported`), Unregistered agent (`unsupported`).
+Callers: Person. Refused: Session (`unsupported`), Unregistered agent (`unsupported`), Foreground session (`unsupported`).
 
 Args:
 
@@ -623,7 +721,7 @@ Result:
 
 AV-K13: these jobs, in this order (the rest of their group keeps its place).
 
-Callers: Person. Refused: Session (`unsupported`), Unregistered agent (`unsupported`).
+Callers: Person. Refused: Session (`unsupported`), Unregistered agent (`unsupported`), Foreground session (`unsupported`).
 
 Args:
 
@@ -640,7 +738,7 @@ No fields.
 
 M43: the event feed (what happened), with a cursor: `after` the seq last seen.
 
-Callers: Person. Refused: Session (`unsupported`), Unregistered agent (`unsupported`).
+Callers: Person. Refused: Session (`unsupported`), Unregistered agent (`unsupported`), Foreground session (`unsupported`).
 
 Args:
 
@@ -659,7 +757,7 @@ Result:
 
 ### `schedules`
 
-Callers: Person. Refused: Session (`unsupported`), Unregistered agent (`unsupported`).
+Callers: Person. Refused: Session (`unsupported`), Unregistered agent (`unsupported`), Foreground session (`unsupported`).
 
 Args:
 
@@ -677,7 +775,7 @@ Result:
 
 Phase 2: a schedule. `launch` is an xpi dispatch whose sessionFile holds `{{run}}` (each run's own file), built by the caller, environment included.
 
-Callers: Person. Refused: Session (`unsupported`), Unregistered agent (`unsupported`).
+Callers: Person. Refused: Session (`unsupported`), Unregistered agent (`unsupported`), Foreground session (`unsupported`).
 
 Args:
 
@@ -696,7 +794,7 @@ Result:
 
 Phase 2: the launch built again by the editing process; its directory cannot change.
 
-Callers: Person. Refused: Session (`unsupported`), Unregistered agent (`unsupported`).
+Callers: Person. Refused: Session (`unsupported`), Unregistered agent (`unsupported`), Foreground session (`unsupported`).
 
 Args:
 
@@ -713,7 +811,7 @@ Result:
 
 ### `schedule-rm`
 
-Callers: Person. Refused: Session (`unsupported`), Unregistered agent (`unsupported`).
+Callers: Person. Refused: Session (`unsupported`), Unregistered agent (`unsupported`), Foreground session (`unsupported`).
 
 Args:
 
@@ -731,7 +829,7 @@ Result:
 
 Phase 2: pause or resume a schedule.
 
-Callers: Person. Refused: Session (`unsupported`), Unregistered agent (`unsupported`).
+Callers: Person. Refused: Session (`unsupported`), Unregistered agent (`unsupported`), Foreground session (`unsupported`).
 
 Args:
 
@@ -748,7 +846,7 @@ Result:
 
 Phase 2: a run at once, also paused or manual, nextAt unmoved; busy while the previous run works.
 
-Callers: Person. Refused: Session (`unsupported`), Unregistered agent (`unsupported`).
+Callers: Person. Refused: Session (`unsupported`), Unregistered agent (`unsupported`), Foreground session (`unsupported`).
 
 Args:
 
@@ -762,5 +860,218 @@ Result:
 |---|---|---|---|
 | `name` | `string` | yes |  |
 | `id` | `string` | yes |  |
+
+### `xs-register`
+
+xsession: a foreground session registers (its connection becomes a foreground caller). The address is `roost:f<7 hex of the SHA-256 of the session file path>`, or random. The first registration of an address returns a secret; a claim on an address in use needs it.
+
+Callers: Person, Session, Unregistered agent, Foreground session. Refused: none.
+
+Args:
+
+| Field | Type | Required | Limit | |
+|---|---|---|---|---|
+| `session` | `string` | no | <= 4096 chars | The session file; the address follows it. Without one (`--no-session`, `-p` in memory) the daemon checks only `pid`, and `start` when given. |
+| `pid` | `integer` | yes |  | The process. |
+| `start` | `string` | no | <= 100 chars | The process's start time as `ps -o lstart=` prints it (checked against the process when given). |
+| `name` | `string` | yes | 1-80 chars, longer is cut | The session's name, sanitised. |
+| `cwd` | `string` | yes | 1-4096 chars, longer is cut | The session's directory. |
+| `inbound` | `"accept" \| "hold" \| "refuse"` | yes |  | The effective inbound policy of this session. |
+| `inbox` | `boolean` | yes |  | false: sends only (print mode); not listed and takes no deliveries. |
+| `build` | `string` | no | <= 100 chars | The build id of the code it runs. |
+| `address` | `string` | no | <= 40 chars | The address to take again (a session without a file): `roost:f<7 hex>`. |
+| `secret` | `string` | no | <= 128 chars | The registration secret of an earlier registration of this address. |
+
+Result:
+
+| Field | Type | Required | |
+|---|---|---|---|
+| `address` | `string` | yes |  |
+| `name` | `string` | yes |  |
+| `ref` | `string` | yes |  |
+| `verified` | `boolean` | yes | Identity verified by the daemon (the session file's write lock names the pid and its start time). |
+| `secret` | `string` | no | Only when the address was registered fresh: keep it in the process, present it to claim the address again. |
+| `held` | `integer` | yes |  |
+| `queued` | `integer` | yes |  |
+
+### `xs-join`
+
+xsession: a background session joins on its reporting connection (after `report`); carries no token.
+
+Callers: Session. Refused: Person (`unauthorized`), Unregistered agent (`unauthorized`), Foreground session (`unauthorized`).
+
+Args:
+
+| Field | Type | Required | Limit | |
+|---|---|---|---|---|
+| `inbound` | `"accept" \| "hold" \| "refuse"` | yes |  | The effective inbound policy. |
+| `inbox` | `boolean` | yes |  | false: the session takes no messages. |
+
+Result:
+
+| Field | Type | Required | |
+|---|---|---|---|
+| `address` | `string` | yes |  |
+| `name` | `string` | yes |  |
+| `ref` | `string` | yes |  |
+| `verified` | `boolean` | yes |  |
+| `held` | `integer` | yes |  |
+| `queued` | `integer` | yes |  |
+
+### `xs-update`
+
+xsession: what changed in the caller's own registration.
+
+Callers: Session, Foreground session. Refused: Person (`unauthorized`), Unregistered agent (`unauthorized`).
+
+Args:
+
+| Field | Type | Required | Limit | |
+|---|---|---|---|---|
+| `name` | `string` | no | 1-80 chars, longer is cut | A foreground session's new name. |
+| `cwd` | `string` | no | 1-4096 chars, longer is cut |  |
+| `inbound` | `"accept" \| "hold" \| "refuse"` | no |  |  |
+| `status` | `"busy" \| "idle" \| "blocked"` | no |  | A foreground session's state; a background session's comes from its reports. |
+
+Result:
+
+No fields.
+
+### `xs-list`
+
+Callers: Session, Foreground session. Refused: Person (`unauthorized`), Unregistered agent (`unauthorized`).
+
+Args:
+
+| Field | Type | Required | Limit | |
+|---|---|---|---|---|
+| `cursor` | `string` | no | <= 20 chars | The `next` of a previous result. |
+
+Result:
+
+| Field | Type | Required | |
+|---|---|---|---|
+| `self` | `AgentRow` | yes | xsession: a session another session can message, as `xs-list` shows it. |
+| `sessions` | `AgentRow[]` | yes |  |
+| `next` | `string` | no |  |
+
+### `xs-send`
+
+xsession: a message to another session, or an idle subscription.
+
+Callers: Session, Foreground session. Refused: Person (`unauthorized`), Unregistered agent (`unauthorized`).
+
+Args:
+
+| Field | Type | Required | Limit | |
+|---|---|---|---|---|
+| `to` | `string` | yes | 1-300 chars (trimmed), longer is cut | A name, `name [ref]` or `roost:<8 hex>`; exact, case-sensitive. |
+| `message` | `string` | no | 1-16000 chars (trimmed), longer is refused (`too_long`) | Trimmed; longer than 16,000 characters is `dropped: too_long`. Required unless `notify_when_idle`. |
+| `summary` | `string` | no | <= 200 chars, longer is cut | One line for the receiver's list. |
+| `notify_when_idle` | `boolean` | no |  | One notice when the target next goes idle or ends. |
+| `hops` | `integer` | yes |  | The chain length this message carries, set by the sending extension (chain + 1). |
+
+Result:
+
+`SendResult` (see shared shapes).
+
+### `xs-ack`
+
+xsession: the receiver took a message into its context (`delivered`), holds it, turned it down; or got a note.
+
+Callers: Session, Foreground session. Refused: Person (`unauthorized`), Unregistered agent (`unauthorized`).
+
+Args:
+
+| Field | Type | Required | Limit | |
+|---|---|---|---|---|
+| `id` | `string` | yes | >= 1 chars | A message id (`m-...`) or a note id (`n-...`). |
+| `outcome` | `"delivered" \| "held" \| "refused" \| "failed"` | no |  | For a message; absent for a note. |
+| `reason` | `string` | no | <= 500 chars |  |
+
+Result:
+
+No fields.
+
+### `xs-inbox`
+
+xsession: the caller's held, dropped and sent messages.
+
+Callers: Session, Foreground session. Refused: Person (`unauthorized`), Unregistered agent (`unauthorized`).
+
+Args:
+
+| Field | Type | Required | Limit | |
+|---|---|---|---|---|
+| `show` | `string` | no | <= 40 chars | A message id: its body comes back in `text` when it is still held or kept. |
+| `seen` | `boolean` | no |  | The owner saw the delivered messages: the unread count restarts. |
+
+Result:
+
+| Field | Type | Required | |
+|---|---|---|---|
+| `held` | `MsgRow[]` | yes |  |
+| `dropped` | `MsgRow[]` | yes |  |
+| `sent` | `MsgRow[]` | yes |  |
+| `unread` | `integer` | yes | Held messages plus delivered ones the owner has not seen. |
+| `text` | `string` | no |  |
+
+### `xs-release`
+
+xsession: the owner releases or refuses held messages.
+
+Callers: Session, Foreground session. Refused: Person (`unauthorized`), Unregistered agent (`unauthorized`).
+
+Args:
+
+| Field | Type | Required | Limit | |
+|---|---|---|---|---|
+| `id` | `string` | yes | >= 1 chars | A held message id, or "all". |
+| `action` | `"release" \| "refuse"` | yes |  |  |
+
+Result:
+
+| Field | Type | Required | |
+|---|---|---|---|
+| `released` | `integer` | yes |  |
+| `refused` | `integer` | yes |  |
+| `remaining` | `integer` | no | Held messages not released because 20 already wait for the receiver; they stay held. |
+
+### `xs-delegate`
+
+xsession: a token for a subagent child, bound to the caller's registration.
+
+Callers: Session, Foreground session. Refused: Person (`unauthorized`), Unregistered agent (`unauthorized`).
+
+Args:
+
+| Field | Type | Required | Limit | |
+|---|---|---|---|---|
+| `hops` | `integer` | yes |  | The main session's chain now. |
+
+Result:
+
+| Field | Type | Required | |
+|---|---|---|---|
+| `token` | `string` | yes |  |
+
+### `xs-child`
+
+xsession: a subagent child's connection speaks for its main session (xs-list and xs-send only).
+
+Callers: Person, Session, Unregistered agent, Foreground session. Refused: none.
+
+Args:
+
+| Field | Type | Required | Limit | |
+|---|---|---|---|---|
+| `token` | `string` | yes | >= 1 chars |  |
+
+Result:
+
+| Field | Type | Required | |
+|---|---|---|---|
+| `address` | `string` | yes |  |
+| `name` | `string` | yes |  |
 
 <!-- op-reference:end -->

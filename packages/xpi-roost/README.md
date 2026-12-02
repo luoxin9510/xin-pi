@@ -2,7 +2,8 @@
 
 Background sessions for xpi: a daemon that runs xpi sessions (and plain shell commands) in PTYs, a host process per
 session that holds its PTY and a headless mirror of its screen, and the library both use. Ported from pi-roost: phase 1
-of `.scratch/xpi-roost/01-roost-core.md`, and phase 2's schedules and login service (`02-schedules.md`). Private: it
+of `.scratch/xpi-roost/01-roost-core.md`, phase 2's schedules and login service (`02-schedules.md`), and the daemon's part of
+xsession (messages between sessions and the daemon's own notifications, `.scratch/xpi-xsession/01-xsession.md`). Private: it
 ships inside the `xpi-coding-agent` bundle, never on its own.
 
 It has the core, the `xpi roost` commands (schedules and `daemon install` included) and the hub. The session side,
@@ -17,6 +18,11 @@ It has the core, the `xpi roost` commands (schedules and `daemon install` includ
 - `src/cli.ts`: `runRoostCli(argv, options)`, the `xpi roost` commands (user docs: coding-agent's `docs/cli.md`).
 - `src/lib/schedule.ts`, `src/lib/schedules.ts`: schedules (phase 2): the time rules and slots, and the daemon's store,
   tick and ops. A run's launch comes from the caller (`scheduleLaunch`), built when the schedule is made or edited.
+- `src/lib/xsession.ts`, `xsession-store.ts`, `xsession-watch.ts`, `sink.ts`, `notify.ts`: xsession. The engine behind the
+  `xs-*` ops (registration and address claims, limits, held messages, mailboxes, receipts, delegations; no sockets and no
+  processes), its file `xsession.json`, the idle notices, the daemon's event sink and the `roost.notifyCommand` notifier.
+  The clients are `Reporter` (a worker joins with `xs-join`) and `XsessionClient` (a foreground session registers) in
+  `lib/agent-client.ts`; the session side (the tools, the wrapper, `/inbox`) is `builtin:xsession`, a later PR.
 - `src/lib/service.ts`: the login service (`xpi roost daemon install|uninstall`): a launchd agent or a systemd user
   unit that starts the daemon once per login.
 - `src/index.ts`: what xpi imports (the client, the CLI, the settings merge, the detach-key scanner, and for the session
@@ -35,7 +41,7 @@ It has the core, the `xpi roost` commands (schedules and `daemon install` includ
   schemas (`npm run docs:protocol`).
 - `docs/port-inventory.md`: every pi-roost file and where it went, and the renamed environment variables.
 - `docs/porting.md`: how it works and how to rebuild it in another host agent, step by step, phase 2's schedules and
-  login service, and what was left out of pi-roost and by which decision.
+  login service, phase 3's xsession, and what was left out of pi-roost and by which decision.
 
 It imports nothing of xpi. The caller gives the agent directory and the paths of the two entry files:
 
@@ -61,7 +67,7 @@ Unbundled runs resolve `xpi-roost/daemon` and `xpi-roost/host`, so build this pa
 
 ## Where a roost is
 
-- State: `<agent dir>/xpi-roost/` (jobs, roster, the event feed, the schedules, the daemon's log).
+- State: `<agent dir>/xpi-roost/` (jobs, roster, the event feed, the schedules, `xsession.json`, the daemon's log).
 - Sockets and the daemon's lock: `$XDG_RUNTIME_DIR/xpi-roost-<key>`, or `/tmp/xpi-roost-<uid>/<key>`, where `<key>` is
   a hash of the agent directory. A temporary agent directory therefore gets a daemon of its own.
 - `ROOST_HOME` and `ROOST_RUNTIME_DIR` override both, unless `ROOST_AGENT_DIR` names another agent directory than the
@@ -71,7 +77,8 @@ Unbundled runs resolve `xpi-roost/daemon` and `xpi-roost/host`, so build this pa
   daemon also locks the state directory, so one agent directory never has two daemons (a client that works out another
   runtime directory is told where the running one is).
 - Settings: the `"roost"` section of `<agent dir>/settings.json`, read by the daemon itself (`reapIdleMinutes`,
-  `cleanupDays`, the environment keys, ...). `roost.json` is not read.
+  `cleanupDays`, the environment keys, the `notify*` keys of the notifier, ...) and the `"xsession"` block
+  (`inbound`, `holdHours`, `mailboxDays`). `roost.json` is not read.
 
 macOS and Linux only.
 

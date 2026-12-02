@@ -12,7 +12,8 @@ import { constants as osConstants } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { deferDurability, durable, readJson, setSyncErrorHandler, writeJsonAtomic } from "../lib/atomic.ts";
 import { allow, callerOf } from "../lib/callers.ts";
-import { loadUserConfig } from "../lib/config.ts";
+import { systemClock } from "../lib/clock.ts";
+import { loadUserConfig, userSettingsReader } from "../lib/config.ts";
 import { clipText, EventLog, type RoostEvent, stateMatters } from "../lib/events.ts";
 import { hostControl } from "../lib/hostclient.ts";
 import { JOB_ENV_NAMES, roostEnv } from "../lib/identity.ts";
@@ -21,9 +22,11 @@ import {
 	acquireDaemonLock,
 	acquireStateLock,
 	readWriterLock,
+	readWriterLockAsync,
 	releaseDaemonLock,
 	releaseStateLock,
 } from "../lib/locks.ts";
+import { createNotifier } from "../lib/notify.ts";
 import { OpError, str, taskText } from "../lib/op.ts";
 import { followedParent, pidAlive } from "../lib/orphans.ts";
 import {
@@ -35,6 +38,7 @@ import {
 	roostHome,
 	rosterPath,
 	runtimeDir,
+	xsessionPath,
 } from "../lib/paths.ts";
 import { isAlive, parentPid, processStartTokenAsync, sameProcess } from "../lib/proc.ts";
 import {
@@ -46,7 +50,6 @@ import {
 	encodeLine,
 	type HelloResult,
 	type JobRow,
-	type JobStateName,
 	LineReader,
 	PROTOCOL_VERSION,
 	type WakeInfo,
@@ -55,6 +58,7 @@ import {
 import { argsProblem } from "../lib/protocol-schema.ts";
 import { CARRY_ON, CONTINUE, marksRuns } from "../lib/resume.ts";
 import { createSchedules, type ScheduleRun } from "../lib/schedules.ts";
+import { createSink, type SeenState } from "../lib/sink.ts";
 import {
 	clearExit,
 	clearWorker,
@@ -74,6 +78,8 @@ import {
 } from "../lib/store.ts";
 import { usageFrom } from "../lib/usage.ts";
 import { ROOST_BUILD, ROOST_VERSION } from "../lib/version.ts";
+import { createXsession, type Who, type Wire, type Xsession } from "../lib/xsession.ts";
+import { openXsStore } from "../lib/xsession-store.ts";
 
 /** How long a stop waits for a host to go before it is killed (ROOST_STOP_WAIT_MS: tests shorten it). */
 const WAIT_MS = Number(roostEnv("STOP_WAIT_MS")) || 6000;
@@ -124,6 +130,8 @@ const startedAt = Date.now();
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 /** Decision 9: the daemon reads the "roost" section of `<agent dir>/settings.json` itself. */
 const settings = () => loadUserConfig(envAgentDir());
+/** The user's settings read again when the file changes (the notifier and xsession; decision 22). */
+const userSettings = userSettingsReader(envAgentDir());
 
 // Whether node-pty loads here (its native part): status says so, and nothing is started without it.
 let ptyError: string | null = null;
@@ -169,6 +177,12 @@ interface Conn {
 	subscribed: boolean;
 	/** The job whose report this connection sent (a Session, lib/callers.ts). */
 	peer?: { id: string };
+	/** xsession: the address of the foreground session registered on this connection (`xs-register`). */
+	fg?: { address: string };
+	/** xsession: a subagent child's connection, speaking for its main session's address with its delegation token. */
+	child?: { address: string; token: string };
+	/** xsession: the engine's handle on this connection. */
+	wire?: Wire;
 	/** M31: what the agent on this connection said in its hello. */
 	hello?: { name: string; version: string | null; build?: string; capabilities: string[] };
 	/** M47: an agent's connection (it said hello or reported): never the hub's, even before its peer is set. */
@@ -193,14 +207,23 @@ function record(e: Omit<RoostEvent, "seq" | "at">): void {
 }
 
 /** The state each job was last seen in: a change into one that matters is recorded. */
-const lastSeen = new Map<string, { state: JobStateName; waitingFor: JobRow["waitingFor"]; question: string | null }>();
+const lastSeen = new Map<string, SeenState>();
+
+/** xsession decision 22: what happens to sessions and messages, for the idle notices and the notifier. */
+const sink = createSink((err) => log("error", "event sink listener failed", { error: String(err) }));
+/** xsession: the engine behind the xs-* ops (created below, once the jobs are loaded). */
+let xs: Xsession | undefined;
 
 /** A job's row went out: a state change that matters is an event. */
 function noteState(job: JobRow): void {
 	// spec 03: the old process ending for a restart is not news (the host's exit shows as stopped meanwhile)
-	if (job.restarting) return;
+	if (job.restarting) {
+		sink.emit({ kind: "state", row: job, prev: lastSeen.get(job.id) });
+		return;
+	}
 	const prev = lastSeen.get(job.id);
-	lastSeen.set(job.id, { state: job.state, waitingFor: job.waitingFor, question: job.question });
+	lastSeen.set(job.id, { state: job.state, waitingFor: job.waitingFor, question: job.question, status: job.status });
+	sink.emit({ kind: "state", row: job, prev });
 	if (!prev) return;
 	// what a blocked session waits for changing (a question, then a dialog) matters; a row
 	// going quiet (no worker: waitingFor null) or being restored is not a change
@@ -323,6 +346,7 @@ function rowOf(id: string): JobRow | undefined {
 		task: rowTask(rec),
 		queued: pendingReplies(id).length,
 		schedule: rec.schedule ?? null,
+		...(xs && xs.unreadOf(id) > 0 ? { unread: xs.unreadOf(id) } : {}),
 	};
 }
 
@@ -353,6 +377,28 @@ function send(conn: Conn, value: unknown): void {
 	conn.sock.write(encodeLine(value));
 }
 
+/** xsession: the engine's handle on a connection (events go out on it; it is closed by destroying the socket). */
+function wireOf(conn: Conn): Wire {
+	conn.wire ??= {
+		send: (event) => send(conn, event),
+		alive: () => !conn.sock.destroyed,
+		close: () => conn.sock.destroy(),
+	};
+	return conn.wire;
+}
+
+/** xsession: who an xs-* op's connection is (the caller's kind is judged in lib/callers.ts). */
+function whoOf(conn: Conn): Who {
+	const wire = wireOf(conn);
+	if (conn.peer) return { kind: "background", id: conn.peer.id, wire };
+	if (conn.fg) return { kind: "foreground", address: conn.fg.address, wire };
+	if (conn.child) return { kind: "child", token: conn.child.token, wire };
+	throw new OpError("unauthorized", "register first");
+}
+
+/** The ops a subagent child's connection may use: it lists and sends for its main session. */
+const CHILD_OPS = new Set(["ping", "xs-list", "xs-send"]);
+
 function push(event: Event): void {
 	for (const c of conns) if (c.subscribed) send(c, event);
 }
@@ -380,6 +426,8 @@ async function removeRecord(id: string): Promise<{ id: string }> {
 	}
 	const name = rowOf(id)?.name ?? recs.get(id)?.name ?? id;
 	record({ kind: "removed", id, name });
+	sink.emit({ kind: "removed", id, name });
+	xs?.removed(id, name);
 	lastSeen.delete(id);
 	recs.delete(id);
 	shellPids.delete(id);
@@ -776,6 +824,7 @@ function loadJobs(): void {
 				state: st.state,
 				waitingFor: st.endedAt === undefined ? ((st.waitingFor as JobRow["waitingFor"]) ?? null) : null,
 				question: typeof st.question === "string" && st.question ? st.question : null,
+				status: null,
 			});
 	}
 	const saved = readJson<Record<string, HostRef>>(rosterPath()) ?? {};
@@ -993,7 +1042,7 @@ async function dispatch(
 	}
 	log("info", "dispatch", { id, name, cwd: rec.cwd, origin, ...(extra.schedule ? { schedule: extra.schedule } : {}) });
 	// M43: the feed starts the job as working; a schedule's run is recorded by the schedule
-	lastSeen.set(id, { state: "working", waitingFor: null, question: null });
+	lastSeen.set(id, { state: "working", waitingFor: null, question: null, status: null });
 	if (!extra.schedule)
 		record({
 			kind: "dispatch",
@@ -1663,6 +1712,8 @@ async function shutdown(keepWorkers: boolean): Promise<void> {
 	clearInterval(shellWatcher);
 	clearInterval(reaper);
 	schedules.stop();
+	notifier.stop();
+	xs?.stop();
 	if (!keepWorkers) {
 		const ids = [...roster.keys()];
 		await Promise.all(ids.map((id) => terminateHost(id)));
@@ -1691,6 +1742,8 @@ async function handle(conn: Conn, op: string, args: any): Promise<unknown> {
 	// M63: who may do it, by the caller's kind (lib/callers.ts); the op checks what needs state
 	const refused = allow(callerOf(conn), op);
 	if (refused) throw new OpError(refused.code, refused.message);
+	// a subagent child's connection speaks for its main session and does nothing else
+	if (conn.child && !CHILD_OPS.has(op)) throw new OpError("unauthorized", "a subagent child only lists and sends");
 	// an agent's first words mark its connection as an agent's, even when they are refused
 	if (op === "hello" || op === "report") conn.agentSide = true;
 	// M76: the arguments' shape, by the op's schema (lib/protocol-schema.ts); what needs state is the op's
@@ -1802,6 +1855,53 @@ async function handle(conn: Conn, op: string, args: any): Promise<unknown> {
 			return {};
 		case "events":
 			return eventLog.since({ after: args?.after, limit: args?.limit, id: args?.id });
+		case "xs-register": {
+			if (conn.peer || conn.child) throw new OpError("bad_request", "this connection is a session's already");
+			// who registers is checked without blocking the daemon; the claim then runs on the state as it is
+			const verified = await xsession().verify(args);
+			if (conn.peer || conn.child) throw new OpError("bad_request", "this connection is a session's already");
+			// it closed while it was checked: nothing may be stored under a connection that is gone
+			if (conn.sock.destroyed) throw new OpError("bad_request", "connection closed");
+			const r = xsession().register(wireOf(conn), args, verified);
+			conn.fg = { address: r.address };
+			return r;
+		}
+		case "xs-join":
+			return xsession().join(conn.peer!.id, wireOf(conn), args);
+		case "xs-child": {
+			if (conn.peer || conn.fg || conn.child)
+				throw new OpError("bad_request", "this connection is a session's already");
+			const r = xsession().child(wireOf(conn), args);
+			conn.child = { address: r.address, token: args.token };
+			return r;
+		}
+		case "xs-update":
+			xsession().update(whoOf(conn), args);
+			return {};
+		case "xs-list":
+			return xsession().list(whoOf(conn), args);
+		case "xs-send": {
+			const r = xsession().send(whoOf(conn), args);
+			// the receiver's row shows its unread count
+			if (r.to && !r.to.address.startsWith("roost:f")) pushJob(r.to.address.slice("roost:".length));
+			return r;
+		}
+		case "xs-ack":
+			xsession().ack(whoOf(conn), args);
+			if (conn.peer) pushJob(conn.peer.id);
+			return {};
+		case "xs-inbox": {
+			const r = xsession().inbox(whoOf(conn), args);
+			if (conn.peer && args.seen) pushJob(conn.peer.id);
+			return r;
+		}
+		case "xs-release": {
+			const r = xsession().release(whoOf(conn), args);
+			if (conn.peer) pushJob(conn.peer.id);
+			return r;
+		}
+		case "xs-delegate":
+			return xsession().delegate(whoOf(conn), args);
 		default:
 			throw new OpError("bad_request", `unknown op: ${op}`);
 	}
@@ -1858,6 +1958,34 @@ async function onLine(conn: Conn, line: string): Promise<void> {
 
 loadJobs();
 
+const xsession = (): Xsession => xs!;
+xs = createXsession({
+	clock: systemClock,
+	store: openXsStore({ path: xsessionPath(), clock: systemClock, log }),
+	sink,
+	settings: () => userSettings().xsession,
+	jobs: () => list(undefined),
+	job: (id) => rowOf(id),
+	known: (id) => recs.has(id),
+	live: (id) => roster.has(id),
+	proc: { alive: isAlive, start: processStartTokenAsync, writerLock: readWriterLockAsync },
+	touch: (address) => {
+		if (!address.startsWith("roost:f")) pushJob(address.slice("roost:".length));
+	},
+	record,
+	log,
+	graceMs: Number(roostEnv("XS_GRACE_MS")) || undefined,
+	tickMs: Number(roostEnv("XS_TICK_MS")) || undefined,
+});
+const notifier = createNotifier({
+	sink,
+	clock: systemClock,
+	settings: () => userSettings().roost,
+	row: (id) => rowOf(id),
+	restartScheduled: (id) => resumeTimers.has(id) || typeof readState(id)?.resumeAt === "number",
+	log,
+});
+
 try {
 	unlinkSync(daemonSocketPath());
 } catch {}
@@ -1885,6 +2013,8 @@ server = createServer((sock) => {
 	sock.on("error", () => {});
 	sock.on("close", () => {
 		conns.delete(conn);
+		// xsession: a foreground session left, a background session's connection went, a child's delegation ends
+		if (conn.wire) xs?.closed(conn.wire);
 		// M49: what it sent and was not started yet is not run for a client that is gone
 		conn.backlog = [];
 		conn.head = 0;
@@ -1905,6 +2035,8 @@ await new Promise<void>((res) => {
 try {
 	chmodSync(daemonSocketPath(), 0o600);
 } catch {}
+// xsession: the daemon is ready; what the file remembers is reconciled with the jobs, and the reconnect grace starts now
+xs.start();
 
 const watcher = setInterval(checkHosts, 1000);
 const shellWatcher = setInterval(shellTick, 2000);

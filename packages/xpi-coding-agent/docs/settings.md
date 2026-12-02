@@ -301,7 +301,7 @@ OpenAI and Kimi search take their credentials from xpi's model registry (your lo
 
 The `roost` block configures background sessions (`xpi --bg`, the hub, `/bg`, `xpi roost`, schedules; see
 [Background Sessions](roost.md)). The daemon of an agent directory reads `reapIdleMinutes` and `cleanupDays` from
-`<agent dir>/settings.json` itself, each time it uses them, so they come from your settings only. `xpi --bg`, `/bg` and
+`<agent dir>/settings.json` itself, each time it uses them, so they come from your settings only (it reads the three `notify*` keys again when the file changes). `xpi --bg`, `/bg` and
 the hub read the block of the directory they run in: a trusted project's `.pi/settings.json` adds to yours key by key, but never the environment keys (marked
 "user only"): a cloned repository must not choose which of your environment reaches its sessions. A `roost.json` file
 is not read. Keys of the wrong type are ignored.
@@ -322,6 +322,9 @@ is not read. Keys of the wrong type are ignored.
 | `roost.fullscreen` | boolean | `true` | `/agents` covers the whole terminal; `false` shows the hub in place of the editor. `xpi roost hub` always covers it. |
 | `roost.rowDetails` | boolean | `true` | Each row of the hub shows its model and context use. |
 | `roost.notify` | `"auto" \| "osc9" \| "osc777" \| "bell" \| "off"` | `"auto"` | How the hub makes the terminal notify. |
+| `roost.notifyCommand` | string | none | User only. A command the daemon runs (`/bin/sh -c`) when a session needs you, finishes, fails or holds a message for you, with the hub closed. The event comes in `ROOST_NOTIFY_*` environment variables, never in the command text. See [Notify me](roost.md#notify-me). |
+| `roost.notifyOn` | `("needs_input" \| "done" \| "failed" \| "held")[]` | all four | User only. Which events `notifyCommand` runs for. |
+| `roost.notifySettleSeconds` | number | `10` | User only. Seconds a question must still wait before `notifyCommand` runs (0 to 300); finished and failed wait 2. |
 
 The environment and dispatch keys apply to each session `xpi --bg`, `/bg`, `/bg-fork` and the hub start. What the hub
 changes (a preset, the grouping) is written to your own `settings.json`, never to a project's.

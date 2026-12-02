@@ -132,5 +132,55 @@ exports[`M63: who may do what > each op, for each kind of caller 1`] = `
     "person": "bad_request: unknown op: task",
     "unregistered": "bad_request: unknown op: task",
   },
+  "xs-ack": {
+    "job": "ok",
+    "person": "unauthorized: messages are for sessions: a background session that joined, or a foreground xpi that registered",
+    "unregistered": "unauthorized: messages are for sessions: a background session that joined, or a foreground xpi that registered",
+  },
+  "xs-child": {
+    "job": "bad_request: this connection is a session's already",
+    "person": "unauthorized: the delegation is not valid",
+    "unregistered": "unauthorized: the delegation is not valid",
+  },
+  "xs-delegate": {
+    "job": "ok",
+    "person": "unauthorized: messages are for sessions: a background session that joined, or a foreground xpi that registered",
+    "unregistered": "unauthorized: messages are for sessions: a background session that joined, or a foreground xpi that registered",
+  },
+  "xs-inbox": {
+    "job": "ok",
+    "person": "unauthorized: messages are for sessions: a background session that joined, or a foreground xpi that registered",
+    "unregistered": "unauthorized: messages are for sessions: a background session that joined, or a foreground xpi that registered",
+  },
+  "xs-join": {
+    "job": "ok",
+    "person": "unauthorized: messages are for sessions: a background session that joined, or a foreground xpi that registered",
+    "unregistered": "unauthorized: messages are for sessions: a background session that joined, or a foreground xpi that registered",
+  },
+  "xs-list": {
+    "job": "ok",
+    "person": "unauthorized: messages are for sessions: a background session that joined, or a foreground xpi that registered",
+    "unregistered": "unauthorized: messages are for sessions: a background session that joined, or a foreground xpi that registered",
+  },
+  "xs-register": {
+    "job": "bad_request: this connection is a session's already",
+    "person": "unauthorized: no such process",
+    "unregistered": "unauthorized: no such process",
+  },
+  "xs-release": {
+    "job": "ok",
+    "person": "unauthorized: messages are for sessions: a background session that joined, or a foreground xpi that registered",
+    "unregistered": "unauthorized: messages are for sessions: a background session that joined, or a foreground xpi that registered",
+  },
+  "xs-send": {
+    "job": "ok",
+    "person": "unauthorized: messages are for sessions: a background session that joined, or a foreground xpi that registered",
+    "unregistered": "unauthorized: messages are for sessions: a background session that joined, or a foreground xpi that registered",
+  },
+  "xs-update": {
+    "job": "ok",
+    "person": "unauthorized: messages are for sessions: a background session that joined, or a foreground xpi that registered",
+    "unregistered": "unauthorized: messages are for sessions: a background session that joined, or a foreground xpi that registered",
+  },
 }
 `;
