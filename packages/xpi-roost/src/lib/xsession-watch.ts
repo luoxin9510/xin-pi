@@ -2,6 +2,7 @@
 // when the target next goes from busy to idle, or ends, or after 12 hours (`idle-expired`). A subscription that comes with
 // a message is armed when that message is delivered (so the stale idle report before the turn it starts cannot fire it);
 // a bare one is armed at once. At most 20 per subscriber. The watches read what happens from the daemon's event sink.
+import { randomUUID } from "node:crypto";
 import type { Clock } from "./clock.ts";
 import { type AgentStatus, type JobRow, XS_LIMITS } from "./protocol.ts";
 import type { SeenState, Sink } from "./sink.ts";
@@ -91,7 +92,7 @@ export function createWatches(d: WatchDeps): Watches {
 		subscribe(owner, target, armedBy) {
 			const now = d.clock.now();
 			const w: WatchRec = {
-				id: `w-${Math.random().toString(16).slice(2, 10)}`,
+				id: `w-${randomUUID()}`,
 				owner,
 				target,
 				createdAt: now,

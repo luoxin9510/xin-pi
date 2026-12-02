@@ -83,6 +83,8 @@ export interface Harness {
 	known: Set<string>;
 	pids: Map<number, string>;
 	locks: Map<string, number>;
+	/** Addresses the engine said a row may have changed for (the hub's unread count). */
+	touched: string[];
 	records: Omit<RoostEvent, "seq" | "at">[];
 	sinkEvents: SinkEvent[];
 	sink: ReturnType<typeof createSink>;
@@ -104,6 +106,8 @@ export interface Harness {
 			verified?: boolean;
 		},
 	): FgSession;
+	/** Registers with the identity already checked (verification has its own tests: it is asynchronous); a session file counts as verified. */
+	reg(wire: Wire, a: OpArgs["xs-register"]): ReturnType<Xsession["register"]>;
 	/** The daemon restarts: the engine is stopped and built again on the same file; connections are gone. */
 	restart(opts?: { keepClock?: boolean }): void;
 	/** Moves the clock and runs the sweep. */
@@ -156,6 +160,7 @@ export function harness(over: { graceMs?: number } = {}): Harness {
 					return pid !== undefined && pids.has(pid) ? { pid } : undefined;
 				},
 			},
+			touch: (a) => h.touched.push(a),
 			record: (e) => records.push(e),
 			log: (_l, m) => logs.push(m),
 			graceMs: over.graceMs,
@@ -183,6 +188,7 @@ export function harness(over: { graceMs?: number } = {}): Harness {
 		pids,
 		locks,
 		records,
+		touched: [],
 		sinkEvents,
 		sink,
 		logs,
@@ -221,7 +227,7 @@ export function harness(over: { graceMs?: number } = {}): Harness {
 				...(o.address ? { address: o.address } : {}),
 				...(o.secret ? { secret: o.secret } : {}),
 			};
-			const r = xs.register(w.wire, register);
+			const r = xs.register(w.wire, register, session !== undefined && o.verified !== false);
 			return Object.assign(w, {
 				who: { kind: "foreground", address: r.address, wire: w.wire } as Who,
 				address: r.address,
@@ -230,6 +236,7 @@ export function harness(over: { graceMs?: number } = {}): Harness {
 				register,
 			});
 		},
+		reg: (wire, a) => xs.register(wire, a, a.session !== undefined),
 		restart(o = {}) {
 			xs.stop();
 			void o;

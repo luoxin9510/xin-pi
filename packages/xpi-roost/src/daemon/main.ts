@@ -22,6 +22,7 @@ import {
 	acquireDaemonLock,
 	acquireStateLock,
 	readWriterLock,
+	readWriterLockAsync,
 	releaseDaemonLock,
 	releaseStateLock,
 } from "../lib/locks.ts";
@@ -39,7 +40,7 @@ import {
 	runtimeDir,
 	xsessionPath,
 } from "../lib/paths.ts";
-import { isAlive, parentPid, processStartToken, processStartTokenAsync, sameProcess } from "../lib/proc.ts";
+import { isAlive, parentPid, processStartTokenAsync, sameProcess } from "../lib/proc.ts";
 import {
 	contextFrom,
 	DAEMON_CAPABILITIES,
@@ -1856,7 +1857,10 @@ async function handle(conn: Conn, op: string, args: any): Promise<unknown> {
 			return eventLog.since({ after: args?.after, limit: args?.limit, id: args?.id });
 		case "xs-register": {
 			if (conn.peer || conn.child) throw new OpError("bad_request", "this connection is a session's already");
-			const r = xsession().register(wireOf(conn), args);
+			// who registers is checked without blocking the daemon; the claim then runs on the state as it is
+			const verified = await xsession().verify(args);
+			if (conn.peer || conn.child) throw new OpError("bad_request", "this connection is a session's already");
+			const r = xsession().register(wireOf(conn), args, verified);
 			conn.fg = { address: r.address };
 			return r;
 		}
@@ -1962,7 +1966,10 @@ xs = createXsession({
 	job: (id) => rowOf(id),
 	known: (id) => recs.has(id),
 	live: (id) => roster.has(id),
-	proc: { alive: isAlive, start: processStartToken, writerLock: readWriterLock },
+	proc: { alive: isAlive, start: processStartTokenAsync, writerLock: readWriterLockAsync },
+	touch: (address) => {
+		if (!address.startsWith("roost:f")) pushJob(address.slice("roost:".length));
+	},
 	record,
 	log,
 	graceMs: Number(roostEnv("XS_GRACE_MS")) || undefined,

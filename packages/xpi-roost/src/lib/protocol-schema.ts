@@ -309,7 +309,7 @@ export const AgentRowSchema = obj(
 		type: oneOf(["background", "foreground"]),
 		status: oneOf(
 			AGENT_STATUSES,
-			'"blocked": waiting for an answer or a dialog (a foreground session also during a `/bg` hand-off); "reaped": a background session the daemon stopped for being idle; "off": a live background session that did not join (sends to it are refused).',
+			'"blocked": waiting for an answer or a dialog (a foreground session also during a `/bg` hand-off); "reaped": a background session the daemon stopped for being idle; "off": a live background session that joined with inbox false or said in its hello it has no xsession (sends to it are refused); one that has not joined yet is listed by its state and takes messages.',
 		),
 		cwd: str(),
 		summary: nullable(str(), "One line, at most 120 characters."),
@@ -349,19 +349,21 @@ export const SendResultSchema = obj(
 		to: opt(obj({ address: str(), name: str(), ref: str() })),
 		target: opt(
 			oneOf(
-				["busy", "idle", "ended", "reaped"],
-				'The receiver\'s state when queued or kept ("reaped" is a kind of ended session).',
+				["busy", "idle", "ended", "reaped", "restarting"],
+				'The receiver\'s state when queued or kept ("reaped" is a kind of ended session; "restarting": it crashed and the daemon restarts it by itself, the message waits for that).',
 			),
 		),
 		reason: opt(
 			str(
-				"For `dropped`: duplicate, rate, full, hops, held_full, mailbox_full, too_long or self. For `refused`: policy, off or watches_full (20 idle notices already pending).",
+				"For `dropped`: duplicate, rate, full, hops, held_full, mailbox_full, too_long or self. For `refused`: policy, off or watches_full (a bare subscription while 20 idle notices are pending). With a message that was queued, held or kept and `subscribed: false`: watches_full (the message went, the subscription did not).",
 			),
 		),
 		candidates: opt(arr(AgentRowSchema, "For `ambiguous`: the sessions the name matches.")),
 		chars: opt(int("For `too_long`: the message's length.")),
 		subscribed: opt(
-			bool("An idle notice was asked for and is pending (with a message that was queued, held or kept)."),
+			bool(
+				"An idle notice was asked for together with a message that was queued, held or kept: true when it is pending, false (with reason `watches_full`) when 20 already are.",
+			),
 		),
 		expiresAt: opt(num("When a held, queued or kept message expires (epoch ms).")),
 	},
@@ -813,7 +815,11 @@ export const ResultSchemas = {
 		unread: int("Held messages plus delivered ones the owner has not seen."),
 		text: opt(str()),
 	}),
-	"xs-release": obj({ released: int(), refused: int() }),
+	"xs-release": obj({
+		released: int(),
+		refused: int(),
+		remaining: opt(int("Held messages not released because 20 already wait for the receiver; they stay held.")),
+	}),
 	"xs-delegate": obj({ token: str() }),
 	"xs-child": obj({ address: str(), name: str() }),
 };

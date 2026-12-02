@@ -419,7 +419,7 @@ describe("background sessions: join, mailbox, off, inbound of an ended job", () 
 	it("refuses a live background session that did not join (off), and queues for one that did", () => {
 		h = harness();
 		const a = h.fg("alpha");
-		h.addJob("11111111", "worker");
+		h.addJob("11111111", "worker", { row: { capabilities: ["report"] } });
 		expect(h.xs.send(a.who, send("worker", "x"))).toMatchObject({ status: "refused", reason: "off" });
 		expect(h.xs.list(a.who, {}).sessions[0]).toMatchObject({ name: "worker", status: "off", type: "background" });
 		const w = h.joinJob("11111111");
@@ -427,7 +427,7 @@ describe("background sessions: join, mailbox, off, inbound of an ended job", () 
 		expect(h.xs.send(a.who, send("worker", "y"))).toMatchObject({ status: "queued", target: "idle" });
 		expect(w.of("xs-deliver")).toHaveLength(1);
 		// a bare subscription to an off session is refused too
-		h.addJob("22222222", "off two");
+		h.addJob("22222222", "off two", { row: { capabilities: ["report"] } });
 		expect(h.xs.send(a.who, { to: "off two", notify_when_idle: true, hops: 1 })).toMatchObject({
 			status: "refused",
 			reason: "off",
@@ -650,29 +650,27 @@ describe("the event feed", () => {
 });
 
 describe("registering and claiming an address", () => {
-	it("verifies a session file by its write lock (pid and start time), an unfiled session by a live pid and its start time", () => {
+	it("verifies a session file by its write lock (pid and start time), an unfiled session by a live pid and its start time", async () => {
 		h = harness();
 		const ok = h.fg("alpha");
 		expect(h.xs.list(ok.who, {}).self).toMatchObject({ name: "alpha", type: "foreground", status: "idle" });
-		const { wire } = fakeWireOf();
 		const base = { cwd: "/w", inbound: "accept", inbox: true, name: "x" } as const;
 		// no lock at all
-		expect(() => h.xs.register(wire, { ...base, session: "/nolock.jsonl", pid: 1 })).toThrow(/write lock/);
+		await expect(h.xs.verify({ ...base, session: "/nolock.jsonl", pid: 1 })).rejects.toThrow(/write lock/);
 		// a lock held by another process (a reused pid, a stale lock)
 		h.pids.set(11, "t11");
 		h.pids.set(12, "t12");
 		h.locks.set("/other.jsonl", 12);
-		expect(() => h.xs.register(wire, { ...base, session: "/other.jsonl", pid: 11 })).toThrow(/write lock/);
+		await expect(h.xs.verify({ ...base, session: "/other.jsonl", pid: 11 })).rejects.toThrow(/write lock/);
 		// the lock names a process that is gone (its start time no longer matches: the check returns nothing)
 		h.locks.set("/dead.jsonl", 13);
-		expect(() => h.xs.register(wire, { ...base, session: "/dead.jsonl", pid: 13 })).toThrow(/write lock/);
+		await expect(h.xs.verify({ ...base, session: "/dead.jsonl", pid: 13 })).rejects.toThrow(/write lock/);
 		// no file: pid alive, start time as given
-		expect(() => h.xs.register(wire, { ...base, pid: 99 })).toThrow(/no such process/);
-		expect(() => h.xs.register(wire, { ...base, pid: 11, start: "other" })).toThrow(/start time/);
-		const anon = h.xs.register(wire, { ...base, pid: 11, start: "t11" });
-		expect(anon.verified).toBe(false);
-		expect(anon.address).toMatch(/^roost:f[0-9a-f]{7}$/);
-		expect(h.xs.register(fakeWireOf().wire, { ...base, pid: 12 }).verified).toBe(false);
+		await expect(h.xs.verify({ ...base, pid: 99 })).rejects.toThrow(/no such process/);
+		await expect(h.xs.verify({ ...base, pid: 11, start: "other" })).rejects.toThrow(/start time/);
+		expect(await h.xs.verify({ ...base, pid: 11, start: "t11" })).toBe(false);
+		expect(await h.xs.verify({ ...base, pid: 12 })).toBe(false);
+		expect(await h.xs.verify({ ...base, session: "/other.jsonl", pid: 12 })).toBe(true);
 	});
 
 	it("takes the address of a session file, and refuses an address that is not its own", () => {
@@ -682,10 +680,10 @@ describe("registering and claiming an address", () => {
 		h.locks.set("/s/two.jsonl", 7001);
 		h.pids.set(7001, "t");
 		expect(() =>
-			h.xs.register(fakeWireOf().wire, { ...a.register, session: "/s/two.jsonl", pid: 7001, address: a.address }),
+			h.reg(fakeWireOf().wire, { ...a.register, session: "/s/two.jsonl", pid: 7001, address: a.address }),
 		).toThrow(/not the one of that session file/);
 		expect(() =>
-			h.xs.register(fakeWireOf().wire, {
+			h.reg(fakeWireOf().wire, {
 				...a.register,
 				session: undefined,
 				start: "t",
@@ -695,7 +693,7 @@ describe("registering and claiming an address", () => {
 		).toThrow(/roost:f/);
 	});
 
-	it("returns a secret for a fresh address, keeps only its hash, and refuses a second claim without it", () => {
+	it("returns a secret for a fresh address, keeps only its hash, and refuses a second claim without it", async () => {
 		h = harness();
 		const a = h.fg("alpha", { session: "/s/one.jsonl" });
 		expect(a.secret).toMatch(/^[0-9a-f]{64}$/);
@@ -707,13 +705,13 @@ describe("registering and claiming an address", () => {
 		const other = fakeWireOf();
 		// the same address claimed by a process that passes its own checks (an unfiled one), without the secret or with a wrong one
 		const claim = { ...a.register, session: undefined, pid: 7002, start: "t", address: a.address };
-		expect(() => h.xs.register(other.wire, claim)).toThrow(/address in use/);
-		expect(() => h.xs.register(other.wire, { ...claim, secret: "0".repeat(64) })).toThrow(/address in use/);
-		// and one that holds the session file's lock must be the process it names
-		expect(() => h.xs.register(other.wire, { ...a.register, pid: 7002 })).toThrow(/write lock/);
+		expect(() => h.reg(other.wire, claim)).toThrow(/address in use/);
+		expect(() => h.reg(other.wire, { ...claim, secret: "0".repeat(64) })).toThrow(/address in use/);
+		// and one that holds the session file's lock must be the process it names (checked by verify)
+		await expect(h.xs.verify({ ...a.register, pid: 7002 })).rejects.toThrow(/write lock/);
 		// the one with the secret (a reload: the same process on a new connection) takes it, the old connection is closed
 		const again = fakeWireOf();
-		const r = h.xs.register(again.wire, { ...a.register, secret: a.secret });
+		const r = h.reg(again.wire, { ...a.register, secret: a.secret });
 		expect(r.address).toBe(a.address);
 		expect(r.secret).toBeUndefined();
 		expect(a.dead).toBe(true);
@@ -735,7 +733,7 @@ describe("registering and claiming an address", () => {
 	it("the same connection registering its own address again keeps its secret", () => {
 		h = harness();
 		const a = h.fg("alpha", { session: "/s/one.jsonl" });
-		const r = h.xs.register(a.wire, { ...a.register, name: "renamed" });
+		const r = h.reg(a.wire, { ...a.register, name: "renamed" });
 		expect(r).toMatchObject({ address: a.address, name: "renamed" });
 		expect(r.secret).toBeUndefined();
 		expect(h.store.state.registrations[a.address]).toBe(createHash("sha256").update(a.secret!).digest("hex"));
@@ -749,10 +747,10 @@ describe("registering and claiming an address", () => {
 		h.restart();
 		// the engine remembers a name, so a send during the grace is queued, not lost
 		const probe = fakeWireOf();
-		expect(() => h.xs.register(probe.wire, { ...a.register })).toThrow(/address in use/);
-		expect(() => h.xs.register(probe.wire, { ...a.register, secret: "1".repeat(64) })).toThrow(/address in use/);
+		expect(() => h.reg(probe.wire, { ...a.register })).toThrow(/address in use/);
+		expect(() => h.reg(probe.wire, { ...a.register, secret: "1".repeat(64) })).toThrow(/address in use/);
 		const back = fakeWireOf();
-		const r = h.xs.register(back.wire, { ...a.register, secret: a.secret });
+		const r = h.reg(back.wire, { ...a.register, secret: a.secret });
 		expect(r).toMatchObject({ address: a.address, queued: 1 });
 		expect(r.secret).toBeUndefined();
 		expect(back.of("xs-deliver")).toHaveLength(1);
@@ -782,7 +780,7 @@ describe("registering and claiming an address", () => {
 		const b = h.fg("beta");
 		h.pids.set(7005, "t");
 		h.locks.set("/s/two.jsonl", 7005);
-		const r = h.xs.register(a.wire, { ...a.register, session: "/s/two.jsonl", pid: 7005 });
+		const r = h.reg(a.wire, { ...a.register, session: "/s/two.jsonl", pid: 7005 });
 		expect(r.address).toBe(foregroundAddress("/s/two.jsonl"));
 		expect(r.address).not.toBe(a.address);
 		expect(h.xs.send(b.who, send(a.address, "to the old one"))).toMatchObject({ status: "offline" });
@@ -840,7 +838,7 @@ describe("delegation: a subagent child speaks for its main session", () => {
 		// replaced registration (a reload with the secret): old tokens die, new ones are issued to children started after
 		const t2 = h.xs.delegate(main.who, { hops: 0 }).token;
 		const again = fakeWireOf();
-		h.xs.register(again.wire, { ...main.register, secret: main.secret });
+		h.reg(again.wire, { ...main.register, secret: main.secret });
 		expect(() => h.xs.child(fakeWireOf().wire, { token: t2 })).toThrow(/not valid/);
 		const mainAgain = { kind: "foreground", address: main.address, wire: again.wire } as const;
 		const t3 = h.xs.delegate(mainAgain, { hops: 0 }).token;
@@ -879,5 +877,140 @@ describe("delegation: a subagent child speaks for its main session", () => {
 		w.kill();
 		h.xs.closed(w.wire);
 		expect(() => h.xs.send({ kind: "child", token, wire: kid.wire }, send("receiver", "x"))).toThrow();
+	});
+});
+
+describe("review fixes", () => {
+	it("previews and held lines carry no control characters (an ESC or OSC from a peer cannot reach a terminal)", () => {
+		h = harness();
+		const a = h.fg("alpha");
+		const b = h.fg("beta", { inbound: "hold" });
+		const r = h.xs.send(a.who, send("beta", "\x1b]0;pwned\x07\x1b[31mred\x9b1m\x00 tail\nsecond"));
+		const prev = h.store.message(r.id!)!.preview;
+		expect(prev).not.toMatch(/[\x00-\x1f\x7f-\x9f]/);
+		expect(prev).toContain("red");
+		expect(b.of("xs-held")[0]!.preview).toBe(prev);
+		expect(h.xs.inbox(b.who, {}).held[0]!.preview).toBe(prev);
+		// a first line that is only controls is skipped
+		const r2 = h.xs.send(a.who, send("beta", "\x1b\x07\nreal line"));
+		expect(h.store.message(r2.id!)!.preview).toBe("real line");
+		expect(h.records.at(-1)!.text).toBe("real line");
+	});
+
+	it("a running job that has not joined yet is queued for, unless it said it has no xsession", () => {
+		h = harness();
+		const a = h.fg("alpha");
+		h.addJob("11111111", "fresh");
+		h.addJob("22222222", "known", { row: { capabilities: ["report", "xsession"] } });
+		h.addJob("33333333", "optout", { row: { capabilities: ["report"] } });
+		h.addJob("44444444", "rejoining");
+		h.store.state.inbound["44444444"] = "accept";
+		for (const n of ["fresh", "known", "rejoining"])
+			expect(h.xs.send(a.who, send(n, "hi")), n).toMatchObject({ status: "queued" });
+		expect(h.xs.send(a.who, send("optout", "hi"))).toMatchObject({ status: "refused", reason: "off" });
+		// it joins and gets what waited
+		const w = h.joinJob("11111111");
+		expect(w.of("xs-deliver")).toHaveLength(1);
+	});
+
+	it("a restarting (crashed) job is a mailbox with target restarting", () => {
+		h = harness();
+		const a = h.fg("alpha");
+		h.addJob("55555555", "crashy", { live: false, row: { state: "working" } });
+		expect(h.xs.send(a.who, send("crashy", "x"))).toMatchObject({ status: "mailbox", target: "restarting" });
+	});
+
+	it("a message with notify_when_idle is still sent when 20 subscriptions are pending, and says subscribed false", () => {
+		h = harness();
+		const a = h.fg("alpha");
+		const ts = Array.from({ length: 21 }, (_, i) => h.fg(`t${i}`));
+		for (let i = 0; i < 20; i++) h.xs.send(a.who, { to: ts[i]!.name, notify_when_idle: true, hops: 1 });
+		h.advance(61_000);
+		const r = h.xs.send(a.who, send("t20", "hello", { notify_when_idle: true }));
+		expect(r).toMatchObject({ status: "queued", subscribed: false, reason: "watches_full" });
+		expect(ts[20]!.of("xs-deliver")).toHaveLength(1);
+		expect(h.xs.send(a.who, { to: "t20", notify_when_idle: true, hops: 1 })).toMatchObject({
+			status: "refused",
+			reason: "watches_full",
+		});
+	});
+
+	it("a bare subscription to an ended or reaped session gets `ended` at once, and holds no subscription", () => {
+		h = harness();
+		const a = h.fg("alpha");
+		h.addJob("66666666", "done", { live: false, row: { summary: "finished it" } });
+		const r = h.xs.send(a.who, { to: "done", notify_when_idle: true, hops: 1 });
+		expect(r).toMatchObject({ status: "subscribed", target: "ended" });
+		expect(a.of("xs-note")).toMatchObject([{ kind: "ended", text: "finished it" }]);
+		expect(h.store.state.watches).toEqual([]);
+	});
+
+	it("a delegated child cannot ask for an idle notice", () => {
+		h = harness();
+		const main = h.fg("main");
+		h.fg("rx");
+		const token = h.xs.delegate(main.who, { hops: 0 }).token;
+		const kid = fakeWireOf();
+		h.xs.child(kid.wire, { token });
+		expect(() =>
+			h.xs.send({ kind: "child", token, wire: kid.wire }, { to: "rx", notify_when_idle: true, hops: 1 }),
+		).toThrow(/cannot ask for idle/);
+	});
+
+	it("prunes seqs when an address is given up or a record removed; caps xs-update cwd", () => {
+		h = harness();
+		const a = h.fg("alpha");
+		const b = h.fg("beta");
+		h.xs.send(a.who, send("beta", "x"));
+		expect(h.store.state.seqs[b.address]).toBe(1);
+		h.xs.update(b.who, { cwd: "/".padEnd(9000, "x") });
+		expect(h.xs.list(a.who, {}).sessions[0]!.cwd).toHaveLength(4096);
+		h.xs.closed(b.wire);
+		expect(h.store.state.seqs[b.address]).toBeUndefined();
+		h.addJob("77777777", "gone", { live: false });
+		h.xs.send(a.who, send("gone", "y"));
+		h.store.state.seqs["roost:77777777"] = 3;
+		h.known.delete("77777777");
+		h.xs.removed("77777777", "gone");
+		expect(h.store.state.seqs["roost:77777777"]).toBeUndefined();
+	});
+
+	it("release all keeps the rest held when 20 already wait, and reports them", () => {
+		h = harness();
+		const senders = [h.fg("s1"), h.fg("s2"), h.fg("s3")];
+		const b = h.fg("beta", { inbound: "hold" });
+		for (let i = 0; i < 20; i++) h.xs.send(senders[i % 3]!.who, send("beta", `h${i}`));
+		const first = h.xs.release(b.who, { id: "all", action: "release" });
+		expect(first).toEqual({ released: 20, refused: 0 });
+		h.xs.update(b.who, { inbound: "hold" });
+		for (let i = 0; i < 3; i++) h.xs.send(senders[i]!.who, send("beta", `late${i}`));
+		// 20 wait (queued, not acked): the 3 new ones stay held
+		const second = h.xs.release(b.who, { id: "all", action: "release" });
+		expect(second).toEqual({ released: 0, refused: 0, remaining: 3 });
+		expect(h.xs.inbox(b.who, {}).held).toHaveLength(3);
+		h.xs.ack(b.who, { id: b.of("xs-deliver")[0]!.id, outcome: "delivered" });
+		expect(h.xs.release(b.who, { id: "all", action: "release" })).toEqual({ released: 1, refused: 0, remaining: 2 });
+	});
+
+	it("tells the daemon a row may have changed when a held message expires", () => {
+		h = harness();
+		const touched: string[] = [];
+		h.touched = touched;
+		const a = h.fg("alpha");
+		h.addJob("88888888", "bg", { live: false });
+		h.store.state.inbound["88888888"] = "hold";
+		h.xs.send(a.who, send("bg", "hold me"));
+		h.tick(25 * 3600_000);
+		expect(touched).toContain("roost:88888888");
+	});
+
+	it("a grace entry whose address registered meanwhile is not given up", () => {
+		h = harness({ graceMs: 1000 });
+		const a = h.fg("alpha", { session: "/s/g.jsonl" });
+		h.restart();
+		const back = fakeWireOf();
+		h.reg(back.wire, { ...a.register, secret: a.secret });
+		h.tick(5000);
+		expect(h.xs.foregroundOn(back.wire)).toBe(a.address);
 	});
 });

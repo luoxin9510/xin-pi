@@ -136,10 +136,12 @@ export interface XsDeps {
 	live(id: string): boolean;
 	proc: {
 		alive(pid: number): boolean;
-		start(pid: number): string | undefined;
+		start(pid: number): string | undefined | Promise<string | undefined>;
 		/** The holder of a session file's write lock, when it is a live process with the recorded start time. */
-		writerLock(file: string): { pid: number } | undefined;
+		writerLock(file: string): { pid: number } | undefined | Promise<{ pid: number } | undefined>;
 	};
+	/** A background job's row may have changed (its unread count): the daemon pushes it to the hub. */
+	touch?(address: string): void;
 	/** The event feed. */
 	record(e: Omit<RoostEvent, "seq" | "at">): void;
 	log(level: "info" | "warn" | "error", msg: string, extra?: Record<string, unknown>): void;
@@ -216,7 +218,9 @@ export interface Xsession {
 	/** Reconcile what the file says with the jobs, arm the clock. */
 	start(): void;
 	stop(): void;
-	register(wire: Wire, a: OpArgs["xs-register"]): OpResults["xs-register"];
+	/** Who registers is checked first (`verify`, without blocking); the claim then runs on the state as it is. */
+	verify(a: OpArgs["xs-register"]): Promise<boolean>;
+	register(wire: Wire, a: OpArgs["xs-register"], verified: boolean): OpResults["xs-register"];
 	join(id: string, wire: Wire, a: OpArgs["xs-join"]): OpResults["xs-join"];
 	update(who: Who, a: OpArgs["xs-update"]): void;
 	list(who: Who, a: OpArgs["xs-list"]): OpResults["xs-list"];
@@ -263,10 +267,21 @@ export function createXsession(d: XsDeps): Xsession {
 
 	const bgName = (row: JobRow | undefined, id: string) => sanitizeName(row?.name ?? id);
 
+	/**
+	 * A running job takes no messages when it joined with inbox false, or when it said in its hello that it has no xsession
+	 * (`--no-xsession`, an older xpi). One that has not joined yet (just started, or the daemon just restarted) is not off:
+	 * it joins in a moment, and what is sent meanwhile is queued for it.
+	 */
+	function isOff(row: JobRow | undefined, id: string): boolean {
+		const j = joinedJobs.get(id);
+		if (j) return !j.inbox;
+		if (st.inbound[id] !== undefined) return false;
+		return row?.capabilities !== undefined && !row.capabilities.includes("xsession");
+	}
+
 	function bgStatus(row: JobRow): AgentStatus {
 		if (d.live(row.id)) {
-			const j = joinedJobs.get(row.id);
-			if (!j || !j.inbox) return "off";
+			if (isOff(row, row.id)) return "off";
 			return liveStatusOf(row.state, row.status);
 		}
 		return row.reaped ? "reaped" : "ended";
@@ -590,9 +605,10 @@ export function createXsession(d: XsDeps): Xsession {
 
 	// -- registering ------------------------------------------------------------------------------
 
-	function verify(a: OpArgs["xs-register"]): boolean {
+	/** Checks who registers (processes are asked without blocking the daemon); true when the identity is verified. */
+	async function verify(a: OpArgs["xs-register"]): Promise<boolean> {
 		if (a.session) {
-			const lock = d.proc.writerLock(a.session);
+			const lock = await d.proc.writerLock(a.session);
 			if (!lock || lock.pid !== a.pid)
 				throw new OpError(
 					"unauthorized",
@@ -601,7 +617,7 @@ export function createXsession(d: XsDeps): Xsession {
 			return true;
 		}
 		if (!d.proc.alive(a.pid)) throw new OpError("unauthorized", "no such process");
-		if (a.start !== undefined && d.proc.start(a.pid) !== a.start)
+		if (a.start !== undefined && (await d.proc.start(a.pid)) !== a.start)
 			throw new OpError("unauthorized", "the process's start time is not the one given");
 		return false;
 	}
@@ -613,7 +629,7 @@ export function createXsession(d: XsDeps): Xsession {
 		return a.length === b.length && timingSafeEqual(a, b);
 	};
 
-	function register(wire: Wire, a: OpArgs["xs-register"]): OpResults["xs-register"] {
+	function register(wire: Wire, a: OpArgs["xs-register"], verified: boolean): OpResults["xs-register"] {
 		let address: string;
 		if (a.session) {
 			address = foregroundAddress(a.session);
@@ -625,7 +641,6 @@ export function createXsession(d: XsDeps): Xsession {
 			address = a.address;
 		} else address = `roost:f${rand(4).slice(0, 7)}`;
 
-		const verified = verify(a);
 		const existing = regs.get(address);
 		const wait = graced.get(address);
 		const own = regByWire.get(wire);
@@ -689,6 +704,7 @@ export function createXsession(d: XsDeps): Xsession {
 		d.sink.emit({ kind: "gone", address });
 		delete st.registrations[address];
 		delete st.foreground[address];
+		delete st.seqs[address];
 		if (tombstone) {
 			st.tombstones = st.tombstones.filter((t) => t.address !== address);
 			st.tombstones.push({ address, name, at: now(), expiresAt: now() + XS_LIMITS.tombstoneMs });
@@ -749,7 +765,7 @@ export function createXsession(d: XsDeps): Xsession {
 		}
 		const r = regs.get(p.address)!;
 		if (a.name !== undefined) r.name = sanitizeName(a.name);
-		if (a.cwd !== undefined) r.cwd = a.cwd;
+		if (a.cwd !== undefined) r.cwd = a.cwd.slice(0, 4096);
 		if (a.inbound !== undefined) r.inbound = a.inbound;
 		st.foreground[r.address] = { name: r.name, cwd: r.cwd, inbound: r.inbound, inbox: r.inbox };
 		save(false);
@@ -866,14 +882,20 @@ export function createXsession(d: XsDeps): Xsession {
 			turnedAway(s, f, text, hops, "dropped", "hops");
 			return { status: "dropped", reason: "hops", to };
 		}
-		if (a.notify_when_idle && watches.count(s.address) >= XS_LIMITS.watchesMax)
-			return { status: "refused", reason: "watches_full", to };
+		if (who.kind === "child" && a.notify_when_idle)
+			throw new OpError(
+				"unauthorized",
+				"a subagent child cannot ask for idle notices: replies go to the main session",
+			);
+		// 20 idle notices pending: a bare subscription is refused; a message that came with one is still sent, without it
+		const watchesFull = a.notify_when_idle === true && watches.count(s.address) >= XS_LIMITS.watchesMax;
+		if (watchesFull && text === undefined) return { status: "refused", reason: "watches_full", to };
 		if (!limiter.take(s.address)) {
 			if (text !== undefined) turnedAway(s, f, text, hops, "dropped", "rate");
 			return { status: "dropped", reason: "rate", to };
 		}
 
-		const offJob = f.kind === "background" && d.live(f.id!) && !(joinedJobs.get(f.id!)?.inbox ?? false);
+		const offJob = f.kind === "background" && d.live(f.id!) && isOff(d.job(f.id!), f.id!);
 		let result: SendResult | undefined;
 		let mid: string | undefined;
 		if (text !== undefined) {
@@ -888,17 +910,36 @@ export function createXsession(d: XsDeps): Xsession {
 			mid = out.id;
 		} else if (offJob) return { status: "refused", reason: "off", to };
 
+		if (watchesFull) return { ...result!, subscribed: false, reason: "watches_full" };
 		if (a.notify_when_idle) {
+			const target = targetOf(f);
+			// a bare subscription to a session that has ended (or was reaped) is answered at once: it has nothing to wait for
+			if (!result && f.kind === "background" && (target === "ended" || target === "reaped")) {
+				const row = d.job(f.id!);
+				note(s.address, "ended", f.address, f, {
+					text: row
+						? (oneLine(
+								row.state === "blocked" && row.question ? row.question : row.summary,
+								XS_LIMITS.noteTextMax,
+							) ?? undefined)
+						: undefined,
+				});
+				return { status: "subscribed", to, target };
+			}
 			watches.subscribe(s.address, { address: f.address, name: f.name }, mid);
-			result = result ? { ...result, subscribed: true } : { status: "subscribed", to, target: targetOf(f) };
+			result = result ? { ...result, subscribed: true } : { status: "subscribed", to, target };
 		}
 		return result!;
 	}
 
-	function targetOf(f: Found): "busy" | "idle" | "ended" | "reaped" {
+	function targetOf(f: Found): "busy" | "idle" | "ended" | "reaped" | "restarting" {
 		if (f.kind === "background") {
 			const row = d.job(f.id!);
-			if (!d.live(f.id!)) return row?.reaped ? "reaped" : "ended";
+			if (!d.live(f.id!)) {
+				// a crash the daemon will restart by itself keeps the state "working": the message waits for the restart
+				if (row && !row.reaped && row.state === "working") return "restarting";
+				return row?.reaped ? "reaped" : "ended";
+			}
 			return row && liveStatusOf(row.state, row.status) === "idle" ? "idle" : "busy";
 		}
 		const status = f.reg?.status ?? "idle";
@@ -1109,8 +1150,14 @@ export function createXsession(d: XsDeps): Xsession {
 		if (a.id !== "all" && picked.length === 0) throw new OpError("not_found", `no held message: ${a.id}`);
 		let released = 0;
 		let refused = 0;
+		let remaining = 0;
 		for (const m of picked) {
 			if (a.action === "release") {
+				// at most 20 wait for one receiver: the rest stay held (and are reported)
+				if (queuedCount(p.address) >= XS_LIMITS.waitingMax) {
+					remaining++;
+					continue;
+				}
 				m.state = "queued";
 				m.released = true;
 				m.seq = d.store.nextSeq(p.address);
@@ -1122,8 +1169,8 @@ export function createXsession(d: XsDeps): Xsession {
 			}
 		}
 		if (picked.length > 0) save(true);
-		if (a.action === "release") for (const m of picked) pushDeliver(m);
-		return { released, refused };
+		if (a.action === "release") for (const m of picked) if (m.state === "queued") pushDeliver(m);
+		return { released, refused, ...(remaining > 0 ? { remaining } : {}) };
 	}
 
 	// -- delegations (a subagent child speaks for its main session) ---------------------------------
@@ -1168,6 +1215,7 @@ export function createXsession(d: XsDeps): Xsession {
 		const address = jobAddress(id);
 		failAll(address, "its record was removed");
 		delete st.inbound[id];
+		delete st.seqs[address];
 		joinedJobs.delete(id);
 		st.notes = st.notes.filter((n) => n.to !== address);
 		watches.dropOwner(address);
@@ -1194,11 +1242,14 @@ export function createXsession(d: XsDeps): Xsession {
 		for (const m of st.messages)
 			if ((m.state === "queued" || m.state === "held") && m.expiresAt !== undefined && m.expiresAt <= t) {
 				endWithNote(m, "expired", "expired");
+				d.touch?.(m.to.address);
 				any = true;
 			}
 		for (const g of [...graced.values()])
 			if (g.until <= t) {
-				goneAddress(g.address, g.name, true);
+				// it came back meanwhile (a registration replaces its grace entry): nothing to give up
+				if (regs.has(g.address)) graced.delete(g.address);
+				else goneAddress(g.address, g.name, true);
 				any = true;
 			}
 		const tombs = st.tombstones.length;
@@ -1288,6 +1339,7 @@ export function createXsession(d: XsDeps): Xsession {
 	return {
 		start,
 		stop,
+		verify,
 		register,
 		join,
 		update,

@@ -672,12 +672,26 @@ describe("background sessions", () => {
 		await waitFor(async () => (await row(client, w.id))?.unread === undefined);
 	});
 
-	it("a live background session that did not join is off: refused", async () => {
+	it("a running session that has not joined yet is queued for; one that said in its hello it has no xsession is off", async () => {
 		const { client } = await startDaemon();
 		const a = await fg("alpha");
+		const fresh = await client.request("dispatch", sleeper("fresh"));
+		await waitFor(async () => (await row(client, fresh.id))?.pid);
+		expect(await send(a, "fresh", "x")).toMatchObject({ status: "queued" });
+		// an agent that said hello without the xsession capability (--no-xsession, an older xpi)
 		const { id } = await client.request("dispatch", sleeper("quiet"));
 		await waitFor(async () => (await row(client, id))?.pid);
-		expect((await a.client.request("xs-list", {})).sessions[0]).toMatchObject({ name: "quiet", status: "off" });
+		const reporter = new Reporter({ id, token: readState(id)?.jobToken as string, socket: sock() }, () => {}, 20, {
+			protocol: 1,
+			agent: { name: "t" },
+			capabilities: ["report"],
+		});
+		others.push({ close: () => void reporter.close() });
+		reporter.update(report(), true);
+		await waitFor(async () => (await row(client, id))?.capabilities?.includes("report"));
+		expect((await a.client.request("xs-list", {})).sessions.find((r) => r.name === "quiet")).toMatchObject({
+			status: "off",
+		});
 		expect(await send(a, "quiet", "x")).toMatchObject({ status: "refused", reason: "off" });
 	});
 

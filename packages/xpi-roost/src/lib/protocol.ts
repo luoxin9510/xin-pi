@@ -257,7 +257,11 @@ export function parseTo(to: string): Target {
 
 /** The first non-empty line of a text, whitespace folded, cut at `max`. */
 export function firstLine(text: string, max: number): string {
-	const line = (text.split("\n").find((l) => l.trim()) ?? "").replace(/\s+/g, " ").trim();
+	// C0, DEL and C1 controls (an ESC or an OSC from a peer must not reach a terminal) become spaces
+	const line = (text.split("\n").find((l) => l.replace(/[\x00-\x1f\x7f-\x9f]+/g, " ").trim()) ?? "")
+		.replace(/[\x00-\x1f\x7f-\x9f]+/g, " ")
+		.replace(/\s+/g, " ")
+		.trim();
 	return line.length <= max ? line : `${line.slice(0, max - 1)}…`;
 }
 

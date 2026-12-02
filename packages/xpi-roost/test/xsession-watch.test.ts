@@ -165,20 +165,26 @@ describe("idle notices", () => {
 		expect(h.store.state.watches).toEqual([]);
 	});
 
-	it("allows 20 subscriptions per session, then refuses the request (a message with it is not sent)", () => {
+	it("allows 20 subscriptions per session, then a bare request is refused and a message is sent without it", () => {
 		h = harness();
 		const a = h.fg("alpha");
 		const others = Array.from({ length: 21 }, (_, i) => h.fg(`t${i}`));
 		const c = h.fg("other sender");
 		for (let i = 0; i < 20; i++)
 			expect(h.xs.send(a.who, { to: others[i]!.name, notify_when_idle: true, hops: 1 }).status).toBe("subscribed");
-		// the 21st: refused; the message that came with it is not queued
+		// the 21st: the message goes, the subscription does not
 		h.advance(61_000);
 		expect(h.xs.send(a.who, send("t20", "hello", { notify_when_idle: true }))).toMatchObject({
+			status: "queued",
+			subscribed: false,
+			reason: "watches_full",
+		});
+		expect(others[20]!.of("xs-deliver")).toHaveLength(1);
+		expect(h.xs.send(a.who, { to: "t20", notify_when_idle: true, hops: 1 })).toMatchObject({
 			status: "refused",
 			reason: "watches_full",
 		});
-		expect(others[20]!.of("xs-deliver")).toEqual([]);
+		h.advance(61_000);
 		// a plain message still goes, and another session has its own 20
 		expect(h.xs.send(a.who, send("t20", "plain")).status).toBe("queued");
 		expect(h.xs.send(c.who, { to: "t20", notify_when_idle: true, hops: 1 }).status).toBe("subscribed");
