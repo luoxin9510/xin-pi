@@ -424,7 +424,7 @@ xsession: what a send came to. Nothing sent is a result, not an error.
 | `id` | `string` | no |  | The message id, `m-<8 hex>`. |
 | `to` | `{ address: string, name: string, ref: string }` | no |  |  |
 | `target` | `"busy" \| "idle" \| "ended" \| "reaped" \| "restarting"` | no |  | The receiver's state when queued or kept ("reaped" is a kind of ended session; "restarting": it crashed and the daemon restarts it by itself, the message waits for that). |
-| `reason` | `string` | no |  | For `dropped`: duplicate, rate, full, hops, held_full, mailbox_full, too_long or self. For `refused`: policy, off or watches_full (a bare subscription while 20 idle notices are pending). With a message that was queued, held or kept and `subscribed: false`: watches_full (the message went, the subscription did not). |
+| `reason` | `string` | no |  | For `dropped`: duplicate, rate, full, hops, held_full, mailbox_full, too_long or self. For `refused`: policy, off or watches_full (a bare subscription while 20 idle notices are pending). With a message that was queued, held or kept and `subscribed: false`: watches_full, or unauthorized for a subagent child (the message went, the subscription did not). |
 | `candidates` | `AgentRow[]` | no |  | For `ambiguous`: the sessions the name matches. |
 | `chars` | `integer` | no |  | For `too_long`: the message's length. |
 | `subscribed` | `boolean` | no |  | An idle notice was asked for together with a message that was queued, held or kept: true when it is pending, false (with reason `watches_full`) when 20 already are. |

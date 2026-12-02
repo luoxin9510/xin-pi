@@ -275,8 +275,9 @@ export function createXsession(d: XsDeps): Xsession {
 	function isOff(row: JobRow | undefined, id: string): boolean {
 		const j = joinedJobs.get(id);
 		if (j) return !j.inbox;
-		if (st.inbound[id] !== undefined) return false;
-		return row?.capabilities !== undefined && !row.capabilities.includes("xsession");
+		// what its hello says now wins over what it joined with once
+		if (row?.capabilities !== undefined) return !row.capabilities.includes("xsession");
+		return false;
 	}
 
 	function bgStatus(row: JobRow): AgentStatus {
@@ -736,6 +737,8 @@ export function createXsession(d: XsDeps): Xsession {
 			st.inbound[id] = a.inbound;
 			save(true);
 		}
+		// it takes no messages: what was queued for it before it said so fails now, not after a day
+		if (!a.inbox) failAll(address, "it turned it down");
 		openMailbox(address);
 		flush(address);
 		return {
@@ -882,7 +885,10 @@ export function createXsession(d: XsDeps): Xsession {
 			turnedAway(s, f, text, hops, "dropped", "hops");
 			return { status: "dropped", reason: "hops", to };
 		}
-		if (who.kind === "child" && a.notify_when_idle)
+		// a subagent child cannot ask for idle notices (replies go to the main session): a bare request is refused, a message
+		// that came with one is still sent, without it
+		const childWatch = who.kind === "child" && a.notify_when_idle === true;
+		if (childWatch && text === undefined)
 			throw new OpError(
 				"unauthorized",
 				"a subagent child cannot ask for idle notices: replies go to the main session",
@@ -910,6 +916,7 @@ export function createXsession(d: XsDeps): Xsession {
 			mid = out.id;
 		} else if (offJob) return { status: "refused", reason: "off", to };
 
+		if (childWatch) return { ...result!, subscribed: false, reason: "unauthorized" };
 		if (watchesFull) return { ...result!, subscribed: false, reason: "watches_full" };
 		if (a.notify_when_idle) {
 			const target = targetOf(f);
@@ -936,9 +943,10 @@ export function createXsession(d: XsDeps): Xsession {
 		if (f.kind === "background") {
 			const row = d.job(f.id!);
 			if (!d.live(f.id!)) {
-				// a crash the daemon will restart by itself keeps the state "working": the message waits for the restart
-				if (row && !row.reaped && row.state === "working") return "restarting";
-				return row?.reaped ? "reaped" : "ended";
+				if (row?.reaped) return "reaped";
+				if (!row || rowEnded(row)) return "ended";
+				// not ended: a restart onto a new build or after a crash (the message waits for it), or a wait that wakes it
+				return row.waitingFor === "wake" ? "idle" : "restarting";
 			}
 			return row && liveStatusOf(row.state, row.status) === "idle" ? "idle" : "busy";
 		}

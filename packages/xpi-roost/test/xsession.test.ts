@@ -1013,4 +1013,43 @@ describe("review fixes", () => {
 		h.tick(5000);
 		expect(h.xs.foregroundOn(back.wire)).toBe(a.address);
 	});
+
+	it("a build restart or a wake wait is not an ended session; a delegated child's message goes without a subscription", () => {
+		h = harness();
+		const a = h.fg("alpha");
+		h.addJob("99999999", "rebuilding", { live: false, row: { state: "done", restarting: true } });
+		h.addJob("aaaaaaaa", "waker", { live: false, row: { state: "working", waitingFor: "wake", status: "waiting" } });
+		expect(h.xs.send(a.who, send("rebuilding", "x"))).toMatchObject({ status: "mailbox", target: "restarting" });
+		expect(h.xs.send(a.who, send("waker", "x"))).toMatchObject({ status: "mailbox", target: "idle" });
+		// a bare subscription to a restarting one waits (no instant ended notice)
+		h.xs.send(a.who, { to: "rebuilding", notify_when_idle: true, hops: 1 });
+		expect(a.of("xs-note")).toEqual([]);
+		const main = h.fg("main");
+		h.fg("rx");
+		const token = h.xs.delegate(main.who, { hops: 0 }).token;
+		const kid = fakeWireOf();
+		h.xs.child(kid.wire, { token });
+		expect(
+			h.xs.send({ kind: "child", token, wire: kid.wire }, send("rx", "hi", { notify_when_idle: true })),
+		).toMatchObject({
+			status: "queued",
+			subscribed: false,
+			reason: "unauthorized",
+		});
+	});
+
+	it("a hello without xsession wins over an earlier join's inbound; a join with inbox false fails what was queued", () => {
+		h = harness();
+		const a = h.fg("alpha");
+		h.addJob("bbbbbbbb", "was joined", { row: { capabilities: ["report"] } });
+		h.store.state.inbound.bbbbbbbb = "accept";
+		expect(h.xs.send(a.who, send("was joined", "x"))).toMatchObject({ status: "refused", reason: "off" });
+		h.addJob("cccccccc", "late opt-out");
+		const r = h.xs.send(a.who, send("late opt-out", "queued before"));
+		expect(r.status).toBe("queued");
+		const w = fakeWireOf();
+		h.xs.join("cccccccc", w.wire, { inbound: "accept", inbox: false });
+		expect(h.store.message(r.id!)).toMatchObject({ state: "failed", reason: "it turned it down" });
+		expect(a.of("xs-note").map((n) => n.kind)).toEqual(["failed"]);
+	});
 });

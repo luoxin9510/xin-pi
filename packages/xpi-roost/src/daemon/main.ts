@@ -1860,6 +1860,8 @@ async function handle(conn: Conn, op: string, args: any): Promise<unknown> {
 			// who registers is checked without blocking the daemon; the claim then runs on the state as it is
 			const verified = await xsession().verify(args);
 			if (conn.peer || conn.child) throw new OpError("bad_request", "this connection is a session's already");
+			// it closed while it was checked: nothing may be stored under a connection that is gone
+			if (conn.sock.destroyed) throw new OpError("bad_request", "connection closed");
 			const r = xsession().register(wireOf(conn), args, verified);
 			conn.fg = { address: r.address };
 			return r;

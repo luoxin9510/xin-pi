@@ -361,6 +361,22 @@ describe("hello and the callers", () => {
 });
 
 describe("registering a foreground session", () => {
+	it("a connection that closes while its registration is being checked leaves no registration", async () => {
+		await startDaemon();
+		const other = await fg("alpha");
+		const session = join(work, "closing.jsonl");
+		acquireWriterLock(session);
+		locked.push(session);
+		const c = await connect();
+		// the request goes out and the socket closes at once: the daemon is still checking when it closes
+		const pending = c.request("xs-register", registration("closing", { session })).catch(() => undefined);
+		c.close();
+		await pending;
+		await pause(400);
+		expect((await other.client.request("xs-list", {})).sessions.map((r) => r.name)).toEqual([]);
+		expect(await send(other, "closing", "x")).toMatchObject({ status: "not_found" });
+	});
+
 	it("verifies by the write lock: pid and start time; refuses a wrong pid, a lock with another start time, a reused (dead) pid", async () => {
 		await startDaemon();
 		const ok = await fg("alpha");

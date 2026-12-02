@@ -355,7 +355,7 @@ export const SendResultSchema = obj(
 		),
 		reason: opt(
 			str(
-				"For `dropped`: duplicate, rate, full, hops, held_full, mailbox_full, too_long or self. For `refused`: policy, off or watches_full (a bare subscription while 20 idle notices are pending). With a message that was queued, held or kept and `subscribed: false`: watches_full (the message went, the subscription did not).",
+				"For `dropped`: duplicate, rate, full, hops, held_full, mailbox_full, too_long or self. For `refused`: policy, off or watches_full (a bare subscription while 20 idle notices are pending). With a message that was queued, held or kept and `subscribed: false`: watches_full, or unauthorized for a subagent child (the message went, the subscription did not).",
 			),
 		),
 		candidates: opt(arr(AgentRowSchema, "For `ambiguous`: the sessions the name matches.")),
