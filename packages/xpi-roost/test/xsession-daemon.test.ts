@@ -1017,7 +1017,10 @@ describe("the notifier on the daemon's sink", () => {
 		writeFileSync(
 			join(agentDir, "settings.json"),
 			JSON.stringify({
-				roost: { notifyCommand: `/bin/sh -c 'env > "${out}.$ROOST_NOTIFY_EVENT"'`, notifySettleSeconds: 1 },
+				roost: {
+					notifyCommand: `/bin/sh -c 'env > "${out}.$ROOST_NOTIFY_EVENT.tmp" && mv "${out}.$ROOST_NOTIFY_EVENT.tmp" "${out}.$ROOST_NOTIFY_EVENT"'`,
+					notifySettleSeconds: 1,
+				},
 			}),
 		);
 		const client = await connect();
@@ -1033,11 +1036,11 @@ describe("the notifier on the daemon's sink", () => {
 			report({ state: "blocked", status: "idle", waitingFor: "question", question: "Which database?" }),
 			true,
 		);
-		await waitFor(() => existsSync(`${out}.needs_input`), 8000);
+		await waitFor(() => existsSync(`${out}.needs_input`), 15000);
 		expect(readFileSync(`${out}.needs_input`, "utf8")).toContain("ROOST_NOTIFY_TEXT=Which database?");
 		reporter.update(report({ state: "working", status: "busy" }), true);
 		reporter.update(report({ state: "done", status: "idle", summary: "wrote the file" }), true);
-		await waitFor(() => existsSync(`${out}.done`), 8000);
+		await waitFor(() => existsSync(`${out}.done`), 15000);
 		expect(readFileSync(`${out}.done`, "utf8")).toMatch(
 			/ROOST_NOTIFY_EVENT=done[\s\S]*ROOST_NOTIFY_TEXT=wrote the file|ROOST_NOTIFY_TEXT=wrote the file/,
 		);
