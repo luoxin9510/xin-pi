@@ -332,7 +332,9 @@ the command that fetches (models.dev, OpenRouter, Vercel AI Gateway, NVIDIA, Rad
 shards; the output is pretty-printed and stable, so an unchanged upstream gives no diff. `refresh-model-data.yml` runs
 it every Monday (and on demand, from `main` only) and, when something changed, force-updates the single branch
 `bot/refresh-model-data`, opens or updates one PR, and starts `ci.yml` on that branch with `workflow_dispatch` (a push
-made with `GITHUB_TOKEN` starts no workflow). The PR is never merged automatically: it needs the normal independent
+made with `GITHUB_TOKEN` starts no workflow). The checks of that run sit on the PR's head commit but GitHub does not list
+them in the PR's checks, so the workflow comments the run's link on the PR (or see `gh run list --repo
+luoxin9510/xin-pi --workflow ci.yml --branch bot/refresh-model-data`). The PR is never merged automatically: it needs the normal independent
 review, and a red CI on it means upstream retired or changed a model that the code still uses. Fixing it by committing
 to `bot/refresh-model-data` is safe: when the open PR's branch has any commit whose author or committer is not
 `github-actions[bot]` (an amend counts), the workflow does not force-push; it comments once on the PR that a newer
