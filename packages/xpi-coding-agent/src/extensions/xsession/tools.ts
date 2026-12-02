@@ -43,7 +43,7 @@ export const sessionsOnlyParameters = Type.Object({
 /** In a subagent child: no idle notices (replies go to the main session). */
 export const childParameters = Type.Object({
 	to: sessionsOnlyParameters.properties.to,
-	message: sessionParameters.message,
+	message: Type.Optional(Type.String({ description: "What to tell it. It has its own context, nothing of yours." })),
 	summary: sessionParameters.summary,
 });
 export type SessionsOnlyInput = Static<typeof sessionsOnlyParameters>;

@@ -98,12 +98,15 @@ export class ReplyQueue {
 				return;
 			}
 			if (running) {
+				// xsession: the owner's reply (the chain restarts; the text is marked so `input` does not escape it)
+				slot().xsession?.ownerInput(next.text);
 				// M28: as xpi's Enter (steer) or Alt+Enter (follow-up) while it works
 				void this.pi.sendUserMessage(next.text, {
 					deliverAs: next.mode === "steer" ? "steer" : "followUp",
 					expandPromptTemplates: true,
 				});
 			} else if (ctx.isIdle()) {
+				slot().xsession?.ownerInput(next.text);
 				void this.pi.sendUserMessage(next.text, { expandPromptTemplates: true });
 				this.awaitingStart = Date.now();
 			} else {
@@ -322,11 +325,37 @@ export function registerWorker(pi: ExtensionAPI, opts: WorkerOptions = {}): bool
 				)
 			: undefined;
 		// M31: xpi says what it can do, as any agent does
-		reporter = new Reporter(job, (item) => replies.add(item), opts.reportIntervalMs, {
-			protocol: PROTOCOL_VERSION,
-			agent: { name: "xpi", version: VERSION, ...(ROOST_BUILD ? { build: ROOST_BUILD } : {}) },
-			capabilities: ["report", "replies", "steer", "usage", "context", "model-switch", "transcript"],
-		});
+		// xsession (its session_start runs first): it joins after each reconnect and takes the xs-* events; the
+		// capability is said only when it is on, so the daemon marks a session without it `off`
+		const xs = slot().workerEvents;
+		const rep = new Reporter(
+			job,
+			(item) => replies.add(item),
+			opts.reportIntervalMs,
+			{
+				protocol: PROTOCOL_VERSION,
+				agent: { name: "xpi", version: VERSION, ...(ROOST_BUILD ? { build: ROOST_BUILD } : {}) },
+				capabilities: [
+					"report",
+					"replies",
+					"steer",
+					"usage",
+					"context",
+					"model-switch",
+					"transcript",
+					...(xs ? ["xsession"] : []),
+				],
+			},
+			xs
+				? { join: () => xs.join(), onEvent: (e) => xs.onEvent(e), onUnsupported: (m) => xs.onUnsupported(m) }
+				: undefined,
+		);
+		reporter = rep;
+		slot().worker = {
+			request: (op, args) => rep.xsRequest(op, args),
+			joined: () => reporter === rep && rep.joined,
+			socket: job.socket,
+		};
 		// M61: the session's slash commands, for the hub's peek menu (never breaks the worker)
 		try {
 			writeCommands(job.id, pi.getCommands());

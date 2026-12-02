@@ -41,6 +41,7 @@ export {
 	type ArgsOf,
 	type ContextInfo,
 	type DispatchArgs,
+	type Event as DaemonEvent,
 	foregroundAddress,
 	INBOUND_ORDER,
 	type InboundMode,
