@@ -280,6 +280,14 @@ describe("xpi --bg (this process only hands the task to the daemon)", () => {
 			await new Promise((r) => setTimeout(r, 50));
 			expect(existsSync(lock)).toBe(false);
 			expect(state.connects).toBe(before);
+			// after `--` the word is a message, not the flag: an ordinary start
+			process.argv = [...argv, "--", "--bg", "x"];
+			try {
+				await runner.emit({ type: "session_start", reason: "startup" });
+			} finally {
+				process.argv = argv;
+			}
+			expect(existsSync(lock)).toBe(true);
 		} finally {
 			rmSync(work, { recursive: true, force: true });
 		}

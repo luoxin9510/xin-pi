@@ -49,7 +49,11 @@ export interface XsessionDeps {
 const WORKER_WAIT_MS = 3000;
 
 /** `--bg <task>` or `--bg=<task>` on the command line (not `--bg-name`). */
-const handsOverToDaemon = (args: string[]): boolean => args.some((a) => a === "--bg" || a.startsWith("--bg="));
+const handsOverToDaemon = (args: string[]): boolean => {
+	// after `--` everything is a message (`xpi -- --bg` asks the model about "--bg")
+	const end = args.indexOf("--");
+	return (end === -1 ? args : args.slice(0, end)).some((a) => a === "--bg" || a.startsWith("--bg="));
+};
 /** After a failed late registration attempt, turn boundaries do not try again for this long. */
 const LATE_RETRY_COOLDOWN_MS = 30_000;
 
@@ -162,7 +166,10 @@ export default function xsession(pi: ExtensionAPI, deps: XsessionDeps = {}): voi
 		if ((boundary && Date.now() - lateFailedAt < LATE_RETRY_COOLDOWN_MS) || !fg.socketExists()) return;
 		// the file's lock may have been held by another process at session_start: look again (the daemon refuses without it)
 		try {
-			if (ctxNow && !lockSessionFile(ctxNow)) return;
+			if (ctxNow && !lockSessionFile(ctxNow)) {
+				lateFailedAt = Date.now(); // another process holds the file: the same cooldown as a refused registration
+				return;
+			}
 		} catch {
 			return; // a stale context after a session switch
 		}
@@ -343,7 +350,8 @@ export default function xsession(pi: ExtensionAPI, deps: XsessionDeps = {}): voi
 	pi.on("session_start", async (event, ctx) => {
 		// `xpi --bg <task>`: this process only hands the task to the daemon and exits (roost's `session_start` does it, and
 		// takes no write lock: the daemon starts the session file itself). It must neither lock the file nor register. The
-		// flag belongs to the roost extension, which `getFlag` does not let this one read: the command line is checked.
+		// flag belongs to the roost extension, which `getFlag` does not let this one read: the command line is checked
+		// (assumed to be the xpi CLI's; an SDK host that embeds xpi has its own argv and no --bg).
 		if (!child && event.reason === "startup" && handsOverToDaemon(process.argv.slice(2))) return;
 		ctxNow = ctx;
 		const printLike = ctx.mode === "print" || ctx.mode === "json";
