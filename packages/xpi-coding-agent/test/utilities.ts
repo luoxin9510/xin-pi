@@ -8,7 +8,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Agent } from "xpi-agent-core";
 import type { OAuthCredentials } from "xpi-ai";
-import { getModel, streamSimple } from "xpi-ai/compat";
+import { streamSimple } from "xpi-ai/compat";
 import { builtinProviders } from "xpi-ai/providers/all";
 import { AgentSession } from "../src/core/agent-session.ts";
 import { AuthStorage } from "../src/core/auth-storage.ts";
@@ -24,6 +24,7 @@ import type { ResourceLoader } from "../src/core/resource-loader.ts";
 import { SessionManager } from "../src/core/session-manager.ts";
 import { SettingsManager } from "../src/core/settings-manager.ts";
 import { createCodingTools } from "../src/index.ts";
+import { anthropicTestModel } from "./anthropic-test-model.ts";
 
 /**
  * API key for authenticated tests. Tests using this should be wrapped in
@@ -254,7 +255,7 @@ export async function createTestSession(options: TestSessionOptions = {}): Promi
 	const tempDir = join(tmpdir(), `pi-test-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 	mkdirSync(tempDir, { recursive: true });
 
-	const model = getModel("anthropic", "claude-sonnet-4-5")!;
+	const model = anthropicTestModel();
 	const agent = new Agent({
 		getApiKey: () => API_KEY,
 		initialState: {

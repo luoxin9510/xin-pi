@@ -28,6 +28,7 @@ import { ExtensionRunner } from "../src/core/extensions/runner.ts";
 import type { ExtensionFactory } from "../src/core/extensions/types.ts";
 import { type SessionEntry, SessionManager, type UsageEntry } from "../src/core/session-manager.ts";
 import type { CacheWarmingMode } from "../src/core/settings-manager.ts";
+import { anthropicTestModel } from "./anthropic-test-model.ts";
 import { createInMemoryModelRegistry } from "./model-runtime-test-utils.ts";
 
 const adaptiveModel: Model<Api> = {
@@ -35,7 +36,7 @@ const adaptiveModel: Model<Api> = {
 	promptCache: { short: 300, long: 3600 },
 };
 const budgetModel: Model<Api> = {
-	...getBuiltinModel("anthropic", "claude-sonnet-4-5"),
+	...anthropicTestModel(),
 	promptCache: { short: 300, long: 3600 },
 };
 const openaiModel: Model<Api> = {

@@ -12,7 +12,6 @@ import {
 	getSystemMessageText,
 	type TranscriptContext,
 } from "xpi-ai";
-import { getModel } from "xpi-ai/compat";
 import { createAgentSession } from "../src/core/sdk.ts";
 import { SessionManager } from "../src/core/session-manager.ts";
 import { SettingsManager } from "../src/core/settings-manager.ts";
@@ -22,6 +21,7 @@ import {
 	diffSystemPromptSections,
 } from "../src/core/system-prompt.ts";
 import type { ExtensionFactory } from "../src/index.ts";
+import { anthropicTestModel } from "./anthropic-test-model.ts";
 import { createHarness } from "./suite/harness.ts";
 import { createTestResourceLoader } from "./utilities.ts";
 
@@ -126,7 +126,7 @@ describe("system prompt updates", () => {
 			const created = await createAgentSession({
 				cwd: tempDir,
 				agentDir: join(tempDir, "agent"),
-				model: getModel("anthropic", "claude-sonnet-4-5")!,
+				model: anthropicTestModel(),
 				settingsManager: SettingsManager.inMemory(),
 				sessionManager,
 				noTools: "all",
