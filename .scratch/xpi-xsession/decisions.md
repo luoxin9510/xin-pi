@@ -69,3 +69,16 @@ Research `../xpi-roost/research/04-vs-claude-hosting.md` compared xpi-roost host
     xpi-roost spec.
 
 Grill complete: 22 decisions. Next: the spec (`01-xsession.md`) as its own PR.
+
+## Grill 2: the spec's open points (2026-12-02)
+
+After three independent reviews of the spec (`01-xsession.md` at 7f34ce880), the owner settled its 31 open points.
+
+23. **Technical and security points** (open points 1–3, 8, 10–20, 24–28, 30, 31) accepted as proposed, including the
+    rename of decision 22's `notify.command` to `roost.notifyCommand` (`roost.notify` is already a string setting).
+24. **Default numbers** (open points 4, 6, 7, 9, 21–23) accepted: held 24 h, 20 per session, a new one refused at the cap;
+    mailbox 7 days, 20 per session; foreground tombstone 1 h; 16,000 characters; queued 24 h; ended sessions listed 48 h,
+    pages of 50; `/inbox` history 50 / 24 h; notice text 500 characters. All but the tombstone and page size are settings.
+25. **Reaped sessions are not woken** (open point 5): the message waits in the mailbox until the owner's reply starts it.
+26. **Children of an agent with no `tools` allowlist may send** (open point 29), under the main session's address, limits
+    and hop chain.

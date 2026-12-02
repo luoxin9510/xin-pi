@@ -1167,71 +1167,7 @@ session's transcript; the other hosting improvements of `research/04`.
 
 ## Open points for review
 
-All the **Proposed, for review** choices, numbered, each with the alternative where there is one. A point the owner
-approves is removed from this list when the spec is approved.
-
-1. **Late registration of a foreground session**: also on the first owner input when the socket file now exists (checked
-   with a `stat`, no connect attempt otherwise). Alternative: only at start and at the first tool call.
-2. **Unverified senders are held** whatever `inbound` says, shown as `unverified` in the held line; `-p --no-session` senders
-   are unverified and so held (in `docs/cli.md`). Alternative: treat them as verified.
-3. **Unknown `inbound` value is `hold`** (Claude's rule), with one warning logged at session start.
-4. **Hold lifetime 24 h** (`xsession.holdHours`), 20 held per session, and a new message **refused** (`held_full`) at the cap.
-   Claude's is 5 minutes and 100. Alternative: drop the oldest.
-5. **A message does not start an ended or reaped background session** (pi-roost did); reaped sessions are shown separately
-   in `ListAgents` and the `mailbox` text ("reaped; it starts on its owner's reply"). Say if a reaped session should be woken.
-6. **Mailbox 7 days, 20 per session** (`xsession.mailboxDays`).
-7. **Foreground tombstone 1 hour**, so `offline` rather than `not_found` for a name that just left.
-8. **Daemon-restart reconnect**: connect-or-start with backoff, and a 120 s grace counted from the daemon's ready.
-9. **Message length 16,000 characters.**
-10. **Idle notice rule**: one arming rule (a message arms at its `delivered` ack; a bare subscription fires on the next
-    busy-to-idle change), idle notices pushed like messages while receipts are `nextTurn`, each subscription counting against
-    30 a minute, no hop, and a fresh request each time.
-11. **Hop chain and owner input**: the sender's extension sets `hops` (`chain + 1`, not in the tool schema); owner input is an
-    explicit signal (foreground `interactive`/`rpc` sources; the worker's `ReplyQueue` tells xsession through the slot);
-    `xsession-owner` marker entries; the chain rebuilt at `session_start` from history. Alternative: the daemon infers the
-    chain from what it delivered to the sender recently.
-12. **Seen rule for the hub's unread count**: `/inbox`, owner input (`interactive` or `rpc`, in background sessions too), a hub
-    or CLI reply (`ReplyQueue.ownerInput()`), a settings reply (`/name`, `/compact`, `/thinking`, `/model`: seen, not owner
-    input), or attaching.
-13. **Subagent delegation by token**: bound to the main session's registration, re-issued on re-registration, revoked when the
-    child exits, deleted from the child's `process.env` at start, tools following the agent's allowlist, "unavailable" when
-    the main session is not registered. Alternative: children get no tools and the main session relays.
-14. **Setting names**: `roost.notifyCommand`, `notifyOn` (default includes `held`), `notifySettleSeconds` 10, instead of the
-    decision's `notify.command`, because `roost.notify` is already a string; user only. And `xsession.printInbox`,
-    `holdHours`, `mailboxDays`.
-15. **The tag and attribute names** (`xsession-message`, `from`, `name`, `hops`; `xsession-notice`), the exact trust paragraph
-    (adapted: xpi has no approval prompts), and the escape scope: `context_with_system` (request time) for every `toolResult`, non-xsession
-    `custom`, `compactionSummary`, `branchSummary` and `bashExecution` message, plus `tool_result` for stored tool output
-    and `input` for extension-sourced user messages; pattern `<\s*/?\s*xsession-` case-insensitive and full-width `＜`.
-    Alternative: a core change so that `message_end` runs for every stored message and the rewrite happens before storing
-    (the stored bytes are then escaped too); not proposed, because it touches `agent-session.ts`.
-16. **The unknown-name error** of `SendMessage` listing both subagents and sessions.
-17. **`failed` notifications skip a session the daemon will restart** and fire when the restart budget runs out; a 2 s settle
-    for `done` and `failed`.
-18. **The `foreground` caller kind** in `callers.ts` (not `peer`) and the person's having no `xs-*` ops (so `xpi roost ...` from
-    a model's bash cannot send or release); `xs-join` allowed for `session` callers with no token.
-19. **Address claims**: a pid start-time check against the lock, and a registration secret (hash only in `xsession.json`,
-    kept in a `Symbol.for` slot) that a second claim on a live address or a re-claim after a restart must present; the
-    checks hold for cooperative clients only.
-20. **A steer lost to an abort** is held until the owner's next prompt and delivered then with `nextTurn`; it never starts a
-    turn. Deliveries wait for compaction to end.
-21. **Queued-message lifetime 24 h** for a live receiver that never takes it.
-22. **Ended and reaped sessions listed 48 h**, and `ListAgents` pages of 50.
-23. **`/inbox` history 50 entries / 24 h** and **notice text cap 500 characters**.
-24. **Extra notice kinds** `held`, `denied`, `failed` and `idle-expired` (decisions 9 and 10 do not name them).
-25. **`notifyCommand` limits** (4 at a time, 15 s timeout, 60 s repeat) and the daemon re-reading the `notify*` settings at
-    each event.
-26. **Tool ownership**: the subagent extension keeps `SendMessage`, xsession registers it only under `-builtin:subagent` and in
-    a non-teammate child, `ListAgents` is xsession's; both slot directions; the `outputSchema` union discriminated by `via`.
-27. **Foreground busy/idle** through `xs-update {status}` (`busy`, `idle`, `blocked` for a dialog or a `/bg` hand-off).
-28. **Last effective `inbound` of an ended background session** kept by the daemon from `xs-join`, falling back to the user
-    setting.
-29. **Children of an agent with no `tools` allowlist may send to other sessions** (an absent allowlist means all tools), as in
-    Claude, counted against the main session's limits and hop chain. Alternative: only a definition whose allowlist names
-    `SendMessage` gets the tools.
-30. **Extension-sourced user messages are escaped** by an `input` handler, unless the `ReplyQueue` marked that exact text as the
-    owner's (`slot.ownerInput(text)`: a multiset of marks, one consumed per message, each lapsing after 10 s; commands are
-    not marked). Alternative: escape nothing at `input` and accept
-    that an extension's `sendUserMessage` can carry a forged tag (an extension is code of the same user).
-31. **`ReplyQueue` settings replies** (`/name`, `/compact`, `/thinking`, `/model`) count as seen through a second slot call,
-    `ownerSeen()`, and do not reset the hop chain.
+All 31 open points were settled by the owner on 2026-12-02 (`decisions.md`, Grill 2, decisions 23–26): every
+point as proposed, including the `roost.notifyCommand` rename, the default numbers, no waking of reaped sessions, and
+children of a definition without a `tools` allowlist being allowed to send. Text marked **Proposed, for review** above
+is therefore settled as written.
