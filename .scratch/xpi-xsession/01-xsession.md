@@ -743,8 +743,14 @@ no single hook sees every path (see [Facts](#facts-this-builds-on)):
    compaction and branch summarisation store. It is a **deterministic rewrite of the same stored message, so the request
    carries the same bytes every time** (cache-safe: see the cache rules; nothing stored changes, and `/resume`, fork and
    compaction replay the same stored bytes and the same rewrite). It runs in the second phase, after every `context`
-   handler, so a `context` handler of another extension cannot put an unescaped match back; it keeps the leading system
-   message and everything it does not rewrite unchanged. The one thing it cannot do is change what is stored: the
+   handler, so a `context` handler of another extension cannot put an unescaped match back. `context_with_system`
+   handlers run in registration order, so a **later** one could; **`builtin:xsession` must be registered before the
+   relay built-in** in `extensions/index.ts`, because the relay's handler (`extensions/relay/index.ts:144-148`), for a relay
+   model, replaces the message list with `relayHost.quoteLead(convertToLlm(event.messages))`, a quote in which the
+   `toolResult`, `custom` and summary roles are gone and which an xsession handler running after it could no longer
+   recognise. Registered first, the quote is made from already escaped text. (The two are separate built-ins, so this is a
+   one-line ordering in the list; the same rule holds for any later extension that rewrites the list.) It keeps the leading
+   system message and everything it does not rewrite unchanged. The one thing it cannot do is change what is stored: the
    session file, an HTML export and the compaction's own input hold the original text (the summariser may copy a tag into
    a summary; the stored summary then holds it and this layer escapes it at each request).
 2. **`tool_result`**: in text content of a tool result the matched `<` or `＜` becomes `&lt;`, and the result is returned with
@@ -753,10 +759,15 @@ no single hook sees every path (see [Facts](#facts-this-builds-on)):
    the net under it.
 3. **`input`, for user messages from extensions.** A user message whose input source is `extension` (`sendUserMessage`) is
    not the owner's words, so the handler returns `transform` with the escaped text, **unless** the `ReplyQueue` marked it
-   as owner input: `slot.ownerInput(text)` records that exact text once, and the `input` handler of an `extension`
-   source that finds the same text consumes the mark and leaves the text alone (a mark never consumed lapses after 10
-   s; if an earlier input handler changed the text the mark does not match, and the text is escaped, which fails
-   closed). `interactive` and `rpc` inputs are the owner's and are not rewritten. This changes the stored user message, so
+   as owner input. The marks are a **multiset of pending marks keyed by exact text**: each `slot.ownerInput(text)` adds one
+   mark, each `input` of an `extension` source with that text consumes one and leaves the text alone, and each mark lapses
+   10 s after it was added. `ReplyQueue.pump` (`worker.ts:97-106`) calls `sendUserMessage` several times in one
+   synchronous loop, so two identical replies need two marks, and two different ones each keep their own. If an earlier
+   input handler changed the text the mark does not match and the text is escaped, which fails closed. **`ReplyQueue`
+   marks only text that will reach the `input` event as a prompt**: not `/continue` and not text starting with `/` (built-in
+   and extension commands run before `input`, `agent-session.ts:2714-2727`, and would leave a mark that lapses only after
+   10 s); a `/skill:` or template reply from the owner is therefore not marked and is escaped if it contains a tag, which
+   fails closed. `interactive` and `rpc` inputs are the owner's and are not rewritten. This changes the stored user message, so
    it is stored escaped and replayed the same.
 4. **At the source, for xsession's own messages**: a peer's body and a notice's `text` are escaped by `wrap.ts` when the
    message is built, and the `xsession-*` custom messages are left alone by layer 1 (their only tag is their own).
@@ -982,9 +993,14 @@ coding agent; never a test runner started from a test, and the leftover-process 
   `triggerTurn`, a deferred one flushed after a streaming turn, the subagent `note` host's message, the stream-interrupt
   note, a run recovery's `toolResult`), a **compaction summary and a branch summary** that contain a tag, and a
   `bashExecution` output; a `context` handler of another extension that adds a match is still escaped; `sendUserMessage`
-  from an extension is escaped, and the `ReplyQueue`'s owner reply with the same text is not; with the test of record: no
-  message other than owner prompts, assistant messages and `wrap.ts`'s own `xsession-*` messages contains a match; a
-  second pass changes nothing; the request bytes are identical across two requests; an `xsession-*` message is left alone), name and address validation, no timestamp in
+  from an extension is escaped, and the `ReplyQueue`'s owner reply with the same text is not; **two identical and two
+  different owner replies queued in the same turn** (one synchronous loop of `pump`) each consume their own mark, and a
+  third identical extension message with no mark is escaped; a reply that is a command (`/continue`, an extension
+  command) leaves no mark; with the test of record: no
+  message other than owner prompts, assistant messages and `wrap.ts`'s own `xsession-*` messages contains a match (one
+  more exception: skill and template expansion, which runs after `input` on the owner's own files, so a tag in a skill
+  or template body is the owner's text); with a **relay model** the request holds no unescaped match (the ordering rule
+  above); a second pass changes nothing; the request bytes are identical across two requests; an `xsession-*` message is left alone), name and address validation, no timestamp in
   any output.
 - `xsession-tools.test.ts`: the schemas, every row of the result table, `ListAgents` text with and without clashes and pages,
   subagent-wins-a-clash, `SendMessage` to a subagent unchanged, teams unchanged.
@@ -1124,7 +1140,7 @@ In the same PRs (AGENTS.md "Docs and READMEs are always up to date"), named in e
 3. **Session side** (after 2): the two tools and their ownership, the wrapper and trust text, the escape (`context_with_system`,
    `tool_result`, `input`; no core change), push delivery (compaction and abort handling), inbound setting, `/inbox`, idle notices, the hop
    chain and the owner-input signal, the subagent delegation, docs and the porting guide, the real-model acceptance suite.
-   - `packages/xpi-coding-agent/src/extensions/xsession/`: `index.ts`, `settings.ts`, `register.ts` (foreground and print),
+   - `packages/xpi-coding-agent/src/extensions/xsession/`: `index.ts` (registered before relay in `extensions/index.ts`), `settings.ts`, `register.ts` (foreground and print),
      `worker-join.ts`, `tools.ts` (`ListAgents`, `SendMessage` merge), `resolver.ts` (the slot), `wrap.ts`, `escape.ts`,
      `deliver.ts`, `chain.ts` (hops, owner input, the rebuild at `session_start`), `inbox.ts` (`/inbox`), `render.ts`, `child.ts`.
    - Touch points: `extensions/subagent/send-message-tool.ts` (session branch, `outputSchema` union),
@@ -1214,7 +1230,8 @@ approves is removed from this list when the spec is approved.
     Claude, counted against the main session's limits and hop chain. Alternative: only a definition whose allowlist names
     `SendMessage` gets the tools.
 30. **Extension-sourced user messages are escaped** by an `input` handler, unless the `ReplyQueue` marked that exact text as the
-    owner's (`slot.ownerInput(text)`, consumed once, lapsing after 10 s). Alternative: escape nothing at `input` and accept
+    owner's (`slot.ownerInput(text)`: a multiset of marks, one consumed per message, each lapsing after 10 s; commands are
+    not marked). Alternative: escape nothing at `input` and accept
     that an extension's `sendUserMessage` can carry a forged tag (an extension is code of the same user).
 31. **`ReplyQueue` settings replies** (`/name`, `/compact`, `/thinking`, `/model`) count as seen through a second slot call,
     `ownerSeen()`, and do not reset the hop chain.
