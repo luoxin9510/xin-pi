@@ -104,7 +104,7 @@ describe.skipIf(!process.env.ANTHROPIC_API_KEY)("Anthropic thinking disable E2E"
 });
 
 describe.skipIf(!process.env.GEMINI_API_KEY)("Google thinking disable E2E", () => {
-	it("disables thinking for Gemini 3.5", { retry: 2, timeout: 30000 }, async () => {
+	it("disables thinking for Gemini 2.5", { retry: 2, timeout: 30000 }, async () => {
 		await expectThinkingDisabledE2E(getModel("google", "gemini-2.5-flash"));
 	});
 

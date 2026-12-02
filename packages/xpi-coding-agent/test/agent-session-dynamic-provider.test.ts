@@ -15,7 +15,7 @@ import { SettingsManager } from "../src/core/settings-manager.ts";
 // The override applies to models resolved through the registry, so the test needs a catalog
 // model; any Anthropic entry serves, which keeps it independent of upstream retiring ids.
 function anthropicTestModel() {
-	const [model] = getBuiltinModels("anthropic");
+	const model = getBuiltinModels("anthropic").find((candidate) => candidate.api === "anthropic-messages");
 	if (!model) throw new Error("The generated catalog has no Anthropic models");
 	return model;
 }
