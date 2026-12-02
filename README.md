@@ -76,7 +76,7 @@ Or run it from source:
 
 ```bash
 npm install
-npm run build        # refreshes model data, then builds all packages
+npm run build        # builds all packages from the committed model data (no network)
 ```
 
 Run the built command from the checkout:
@@ -134,8 +134,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidelines and [AGENTS.m
 
 ```bash
 npm install --ignore-scripts  # Install all dependencies without running lifecycle scripts
-npm run build         # Refresh model data, then build all packages
-npm run build:offline # Rebuild using existing model data without network access
+npm run build         # Build all packages from the committed model data (no network)
+npm run refresh:model-data # Fetch upstream catalogs and regenerate the committed model data (needs network)
 npm run check         # Lint, format, and type check
 ./test.sh            # Run tests (skips LLM-dependent tests without API keys)
 ./xpi-test.sh         # Run xpi from sources (can be run from any directory)
@@ -149,8 +149,8 @@ Build every public package into one coherent local artifact set:
 npm run pack:packages -- --out .artifacts/pi-packages
 ```
 
-This refreshes model data before building `pi-ai`. To avoid network access when
-model data is already hydrated, pass `--offline-model-data`.
+This builds from the committed model data and does not use the network. Run
+`npm run refresh:model-data` first to update that data.
 
 Then configure an external project to consume one package and resolve all of
 its Pi dependencies from the same artifact set. npm is the default:

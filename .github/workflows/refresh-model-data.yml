@@ -1,0 +1,88 @@
+name: Refresh model data
+
+# The model catalog snapshot (packages/xpi-ai/src/providers/data) is committed, so builds and CI never fetch it. This
+# workflow re-fetches it weekly and opens a pull request when upstream changed. The PR is never merged automatically:
+# it needs the normal independent review, and a red CI on it means upstream retired or changed a model that the code
+# still uses.
+
+on:
+  schedule:
+    - cron: '23 6 * * 1'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: refresh-model-data
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # contents: push the bot branch; pull-requests: open the PR; actions: start CI on the branch (pushes made with
+    # GITHUB_TOKEN do not trigger workflows, so CI is started with workflow_dispatch).
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BRANCH: bot/refresh-model-data
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Refresh model data
+        run: npm run refresh:model-data
+
+      - name: Open or update the pull request
+        run: |
+          set -euo pipefail
+          if [ -z "$(git status --porcelain)" ]; then
+            echo "Model data is unchanged."
+            exit 0
+          fi
+
+          git add -A packages/xpi-ai/src
+          {
+            echo "Changed files:"
+            echo
+            git diff --cached --name-status | sed 's/^/    /'
+            echo
+            node scripts/summarize-model-data-diff.mjs
+          } > "${RUNNER_TEMP}/summary.md"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH"
+          git commit -m "chore: refresh model data snapshot"
+          git push --force origin "refs/heads/${BRANCH}:refs/heads/${BRANCH}"
+
+          {
+            echo "Weekly refresh of the committed model catalog snapshot (\`npm run refresh:model-data\`)."
+            echo
+            echo "This PR is not merged automatically. It needs the normal independent review. If CI is red, upstream"
+            echo "retired or changed a model that the code or tests still use: fix that here before merging."
+            echo
+            cat "${RUNNER_TEMP}/summary.md"
+          } > "${RUNNER_TEMP}/body.md"
+
+          if [ -z "$(gh pr list --head "$BRANCH" --state open --json number --jq '.[].number')" ]; then
+            gh pr create --head "$BRANCH" --base main \
+              --title "chore: refresh model data snapshot" \
+              --body-file "${RUNNER_TEMP}/body.md"
+          else
+            gh pr edit "$BRANCH" --body-file "${RUNNER_TEMP}/body.md"
+          fi
+
+          gh workflow run ci.yml --ref "$BRANCH"

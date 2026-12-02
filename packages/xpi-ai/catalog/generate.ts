@@ -141,7 +141,16 @@ async function generateModels(generatorOptions: GeneratorOptions): Promise<void>
 		modelDataStructure[providerId] = structure;
 	}
 
-	const generatedAt = new Date().toISOString();
+	// Committed data must be reviewable and stable: the files are always pretty-printed, and the manifest keeps
+	// the previous generation timestamp when nothing else in it changed, so unchanged upstream gives zero diff.
+	const prettyJson = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
+	const manifestPath = join(packageRoot, "src/providers/data", MODEL_DATA_MANIFEST_FILE);
+	let previousManifest: Record<string, unknown> | undefined;
+	try {
+		previousManifest = JSON.parse(readFileSync(manifestPath, "utf8")) as Record<string, unknown>;
+	} catch {
+		previousManifest = undefined;
+	}
 
 	if (!generatorOptions.jsonOnly) {
 		// Stage and validate all provider values before replacing the current generated data.
@@ -156,14 +165,22 @@ async function generateModels(generatorOptions: GeneratorOptions): Promise<void>
 			const fileContents: Record<string, string> = {};
 			for (const providerId of generatedDataProviderIds) {
 				const filename = `${providerId}.json`;
-				const content = serializeJson(generatedDataProviders[providerId]);
+				const content = prettyJson(generatedDataProviders[providerId]);
 				fileContents[filename] = content;
 				writeFileSync(join(stagedDataDir, filename), content);
 			}
-			writeJson(
-				join(stagedDataDir, MODEL_DATA_MANIFEST_FILE),
-				createModelDataManifest(modelDataStructure, fileContents, generatedAt),
-			);
+			const freshManifest = createModelDataManifest(modelDataStructure, fileContents, new Date().toISOString());
+			const unchanged =
+				previousManifest !== undefined &&
+				typeof previousManifest.generatedAt === "string" &&
+				previousManifest.schemaVersion === freshManifest.schemaVersion &&
+				previousManifest.structureHash === freshManifest.structureHash &&
+				JSON.stringify(previousManifest.files) === JSON.stringify(freshManifest.files);
+			const manifest =
+				unchanged && previousManifest
+					? { ...freshManifest, generatedAt: previousManifest.generatedAt as string }
+					: freshManifest;
+			writeFileSync(join(stagedDataDir, MODEL_DATA_MANIFEST_FILE), prettyJson(manifest));
 			validateModelDataDirectory(modelDataStructure, stagedDataDir);
 
 			if (!generatorOptions.dataOnly) {

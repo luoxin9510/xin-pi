@@ -57,7 +57,7 @@ export function hydrateModelCatalog(
 		}
 		const grouped = groupProviderModelData(provider, entries);
 		structure[provider] = grouped.structure;
-		files[`${provider}.json`] = `${JSON.stringify(grouped.groups)}\n`;
+		files[`${provider}.json`] = `${JSON.stringify(grouped.groups, null, 2)}\n`;
 	}
 
 	// Public catalogs have no generation timestamp. Use a fixed stamp so hydration
@@ -69,7 +69,7 @@ export function hydrateModelCatalog(
 	try {
 		mkdirSync(stagedData);
 		for (const [name, content] of Object.entries(files)) writeFileSync(join(stagedData, name), content);
-		writeFileSync(join(stagedData, MODEL_DATA_MANIFEST_FILE), `${JSON.stringify(manifest)}\n`);
+		writeFileSync(join(stagedData, MODEL_DATA_MANIFEST_FILE), `${JSON.stringify(manifest, null, 2)}\n`);
 		validateModelDataDirectory(structure, stagedData);
 		if (options.validateOnly) return;
 		const dataDir = join(providersDir, "data");
