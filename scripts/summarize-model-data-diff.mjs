@@ -26,10 +26,13 @@ function modelKeys(json) {
 	return keys;
 }
 
-const providers = readdirSync(dataDir)
-	.filter((entry) => entry.endsWith(".json"))
-	.map((entry) => entry.slice(0, -".json".length))
-	.sort();
+const providerFiles = (names) =>
+	names.filter((entry) => entry.endsWith(".json") && entry !== ".manifest.json").map((entry) => entry.slice(0, -".json".length));
+const before_names = (git(["ls-tree", "--name-only", "HEAD", `${dataDir}/`]) ?? "")
+	.split("\n")
+	.filter(Boolean)
+	.map((path) => path.slice(dataDir.length + 1));
+const providers = [...new Set([...providerFiles(readdirSync(dataDir)), ...providerFiles(before_names)])].sort();
 const lines = [];
 let changedProviders = 0;
 for (const provider of providers) {
@@ -38,6 +41,14 @@ for (const provider of providers) {
 	const after = existsSync(afterPath) ? readFileSync(afterPath, "utf8") : undefined;
 	if (before === after) continue;
 	changedProviders++;
+	if (before === undefined) {
+		lines.push(`- \`${provider}\`: new provider (${modelKeys(after).size} models)`);
+		continue;
+	}
+	if (after === undefined) {
+		lines.push(`- \`${provider}\`: provider removed (${modelKeys(before).size} models)`);
+		continue;
+	}
 	const beforeKeys = modelKeys(before);
 	const afterKeys = modelKeys(after);
 	const added = [...afterKeys].filter((key) => !beforeKeys.has(key)).sort();

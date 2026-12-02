@@ -30,8 +30,19 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       BRANCH: bot/refresh-model-data
     steps:
+      - name: Refuse a non-default ref
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Run this workflow from main (got ${GITHUB_REF}): the PR is based on main."
+            exit 1
+          fi
+
+      # No credentials stay in git config: the write token is passed only to the commands that talk to GitHub.
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
@@ -53,7 +64,31 @@ jobs:
             exit 0
           fi
 
+          authgit() {
+            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')" "$@"
+          }
+
           git add -A packages/xpi-ai/src
+
+          open_pr="$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')"
+          if authgit fetch --quiet origin "+refs/heads/${BRANCH}:refs/remotes/origin/${BRANCH}" 2>/dev/null; then
+            # The branch may carry a human fix (for example updated test fixtures). Never overwrite it.
+            if [ -n "$open_pr" ] && git log --format='%an' "origin/main..origin/${BRANCH}" | grep -qvx 'github-actions\[bot\]'; then
+              if git diff --cached --quiet "origin/${BRANCH}" -- packages/xpi-ai/src; then
+                echo "PR #${open_pr} has human commits and already holds the fresh data."
+              else
+                echo "::notice::PR #${open_pr} has commits that are not from the bot, so it was not overwritten; a newer refresh is waiting."
+                gh pr comment "$open_pr" --body "A newer model data refresh is available, but this branch has commits that are not from the bot, so it was not overwritten. Merge this PR first (the next weekly run will open a new one), or rerun the refresh by hand."
+              fi
+              exit 0
+            fi
+            # The open PR already has this exact data: no new commit and no new CI run.
+            if [ -n "$open_pr" ] && git diff --cached --quiet "origin/${BRANCH}" -- packages/xpi-ai/src; then
+              echo "PR #${open_pr} already holds the fresh data."
+              exit 0
+            fi
+          fi
+
           {
             echo "Changed files:"
             echo
@@ -66,23 +101,24 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -B "$BRANCH"
           git commit -m "chore: refresh model data snapshot"
-          git push --force origin "refs/heads/${BRANCH}:refs/heads/${BRANCH}"
+          authgit push --force origin "refs/heads/${BRANCH}:refs/heads/${BRANCH}"
 
           {
             echo "Weekly refresh of the committed model catalog snapshot (\`npm run refresh:model-data\`)."
             echo
             echo "This PR is not merged automatically. It needs the normal independent review. If CI is red, upstream"
-            echo "retired or changed a model that the code or tests still use: fix that here before merging."
+            echo "retired or changed a model that the code or tests still use: fix that on this branch (the bot will not"
+            echo "overwrite commits that are not its own) before merging."
             echo
             cat "${RUNNER_TEMP}/summary.md"
           } > "${RUNNER_TEMP}/body.md"
 
-          if [ -z "$(gh pr list --head "$BRANCH" --state open --json number --jq '.[].number')" ]; then
+          if [ -z "$open_pr" ]; then
             gh pr create --head "$BRANCH" --base main \
               --title "chore: refresh model data snapshot" \
               --body-file "${RUNNER_TEMP}/body.md"
           else
-            gh pr edit "$BRANCH" --body-file "${RUNNER_TEMP}/body.md"
+            gh pr edit "$open_pr" --body-file "${RUNNER_TEMP}/body.md"
           fi
 
           gh workflow run ci.yml --ref "$BRANCH"

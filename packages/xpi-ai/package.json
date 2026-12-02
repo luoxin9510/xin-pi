@@ -66,7 +66,6 @@
 	"scripts": {
 		"clean": "node ../../scripts/package-files.mjs clean dist",
 		"generate-models": "node catalog/generate.ts --strict",
-		"hydrate-model-data": "node catalog/generate.ts --strict --data-only",
 		"refresh-model-data": "npm run generate-models",
 		"generate-model-catalog": "node catalog/generate.ts --strict --json-only --json-output ../../.artifacts/model-catalog",
 		"check:model-data": "node scripts/check-model-data.ts",
