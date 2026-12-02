@@ -76,9 +76,9 @@ const addressOf = (w: World, receiver: string, senderName: string): string | und
 		.find((f) => f?.name === senderName)?.address;
 
 /**
- * Waits until `alpha` holds `n` messages from other sessions and is idle again. By what the session holds, not by a count
- * of `agent_settled` events: a run a message starts is not one the driver sent a prompt for. On a timeout the error says
- * what the session did (its last events and stderr), so a missing event can be told from a missing message.
+ * Waits until `alpha` holds `n` messages from other sessions, then until a run settled after `settledBefore` (the count
+ * taken before the message was sent) and `alpha` is idle again: the run the message started has ended. On a timeout the
+ * error says what the session did (its last events and stderr), so a missing event can be told from a missing message.
  */
 async function ran(w: World, alpha: RpcSession, n: number, settledBefore: number): Promise<void> {
 	try {
