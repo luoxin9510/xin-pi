@@ -3,7 +3,7 @@
 Status: draft, written 2026-12-02 from the 22 decisions of `decisions.md` (Grill 1 and the hosting comparison), revised the
 same day after two independent reviews. Not built.
 
-Approval: awaiting the owner's approval. Nothing below is built before it. Where a decision leaves a detail open, the
+Approval: approved by the owner on 2026-12-02 after three independent reviews and Grill 2 (decisions 23–26). Where a decision leaves a detail open, the
 spec proposes one and marks it **Proposed, for review**; they are collected in [Open points for review](#open-points-for-review).
 "Decision N" is the numbering of `.scratch/xpi-xsession/decisions.md`; "roost decision N" is spec 01 of
 `.scratch/xpi-roost/`.

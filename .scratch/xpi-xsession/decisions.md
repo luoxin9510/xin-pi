@@ -82,3 +82,5 @@ After three independent reviews of the spec (`01-xsession.md` at 7f34ce880), the
 25. **Reaped sessions are not woken** (open point 5): the message waits in the mailbox until the owner's reply starts it.
 26. **Children of an agent with no `tools` allowlist may send** (open point 29), under the main session's address, limits
     and hop chain.
+
+Approval: the owner approved the spec on 2026-12-02 ("批准，开始实现").
