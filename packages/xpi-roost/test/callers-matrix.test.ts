@@ -100,6 +100,17 @@ const OPS: [string, Record<string, unknown>][] = [
 	["schedule-rm", { name: "nope" }],
 	["schedule-pause", { name: "nope", paused: true }],
 	["schedule-run", { name: "nope" }],
+	// xsession: messaging is for sessions; a pid that does not live makes the Person's xs-register harmless
+	["xs-register", { pid: 2147483646, name: "x", cwd: "/", inbound: "accept", inbox: true }],
+	["xs-join", { inbound: "accept", inbox: true }],
+	["xs-update", {}],
+	["xs-list", {}],
+	["xs-send", { to: "nope", message: "x", hops: 1 }],
+	["xs-ack", { id: "m-00000000" }],
+	["xs-inbox", {}],
+	["xs-release", { id: "all", action: "release" }],
+	["xs-delegate", { hops: 0 }],
+	["xs-child", { token: "nope" }],
 	["peers", {}],
 	["task", { action: "list" }],
 	// last: an agent's word makes a connection an agent's
