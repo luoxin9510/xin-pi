@@ -326,6 +326,21 @@ npm is not published by either step or by CI. The owner publishes by hand (2FA),
 `npm run xpi:pack && npm publish ./dist-pack/xpi-coding-agent-<version>.tgz --access public`. So npm can be behind the latest GitHub Release. Publishing the package folder directly is refused by its
 `prepublishOnly` (`scripts/refuse-folder-publish.mjs`): that folder is not the package npm users get.
 
+The model catalog data (`packages/xpi-ai/src/providers/data/`) is a committed snapshot: builds, CI and the release
+build use it and never fetch it, so an upstream change cannot break an unrelated PR. `npm run refresh:model-data` is
+the command that fetches (models.dev, OpenRouter, Vercel AI Gateway, NVIDIA, Radius) and rewrites the data and the TS
+shards; the output is pretty-printed and stable, so an unchanged upstream gives no diff. `refresh-model-data.yml` runs
+it every Monday (and on demand, from `main` only) and, when something changed, force-updates the single branch
+`bot/refresh-model-data`, opens or updates one PR, and starts `ci.yml` on that branch with `workflow_dispatch` (a push
+made with `GITHUB_TOKEN` starts no workflow). The PR is never merged automatically: it needs the normal independent
+review, and a red CI on it means upstream retired or changed a model that the code still uses. Fixing it by committing
+to `bot/refresh-model-data` is safe: when the open PR's branch has any commit whose author or committer is not
+`github-actions[bot]` (an amend counts), the workflow does not force-push; it comments once on the PR that a newer
+refresh is waiting. "Update branch" (merging `main` into the branch) counts as a human commit too and stops refreshes
+for that PR, which is intended. The workflow also skips the push, and so a new CI run, when the open PR already holds
+the same data. The repository setting "Allow GitHub Actions to create and approve pull requests" must be on for the PR
+step.
+
 The other workflows are `ci.yml` and `npm-audit.yml` (scheduled audit). `ci.yml` runs, in parallel on every PR and
 push to `main`: `build-check` (build and `npm run check`), `test` (four parallel jobs: `coding-agent-node` runs
 `test:subagent` and `test:upstream`, `coding-agent-vitest` runs `vitest --run`, together what `npm run test` of the
@@ -341,7 +356,7 @@ lifecycle step allowed in CI, also run by `check:package-install` in its consume
 `coding-agent-node` / `coding-agent-vitest` split must stay in step with the `test` script in
 `packages/xpi-coding-agent/package.json` (`test:subagent`, `test:upstream`, `vitest --run`; JSON allows no comment
 there): change one, change the other.
-`bun-binary` follows the release path for `linux-x64` only (model data, source archive, `scripts/build-binaries.sh` from
+`bun-binary` follows the release path for `linux-x64` only (source archive, `scripts/build-binaries.sh` from
 the extracted archive, then `--help`, `--version` and `scripts/smoke-test-codemode-binary.mjs`), so a change that
 breaks `bun build --compile` fails the PR instead of the release. Keep it in step with the `build` and `smoke-test`
 jobs of `release.yml`.

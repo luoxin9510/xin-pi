@@ -71,9 +71,6 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Hydrate release model data
-        run: npm run hydrate:model-data
-
       - name: Create source archive
         run: |
           set -euo pipefail

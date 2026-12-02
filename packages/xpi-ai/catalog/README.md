@@ -1,8 +1,8 @@
 # Model catalog
 
-`node catalog/generate.ts` (`npm run generate-models`) fetches upstream catalogs and writes the built-in model catalog:
+`node catalog/generate.ts` (`npm run generate-models` here, `npm run refresh:model-data` from the repository root) fetches upstream catalogs and writes the built-in model catalog. It is the only step that uses the network: `npm run build` validates and compiles the committed output (`check:model-data`, then `tsc`). Commit the result; a weekly workflow (`refresh-model-data.yml`) opens a PR with the refreshed snapshot, which is not auto-merged.
 
-- `src/providers/data/<provider>.json`: model values, grouped by API (gitignored)
+- `src/providers/data/<provider>.json`: model values, grouped by API, pretty-printed (committed; `.manifest.json` keeps its `generatedAt` unless the content changes)
 - `src/providers/<provider>.models.ts` and `src/models.generated.ts`: typed wrappers (committed)
 - with `--json-output <dir>`: the public catalog JSON served by pi.dev
 

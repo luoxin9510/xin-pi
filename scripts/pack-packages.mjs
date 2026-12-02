@@ -12,7 +12,7 @@ Builds every public package and writes one coherent local artifact set.
 Options:
   --out <dir>            Output directory; .artifacts/ is ignored by Git
   --force                Replace an existing output directory
-  --offline-model-data   Build with already-hydrated model data
+  --offline-model-data   Build with the committed model data (the default; kept for compatibility)
   --skip-build           Pack existing build output without rebuilding
   --help                 Show this help
 `);

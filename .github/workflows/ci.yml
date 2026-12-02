@@ -7,6 +7,8 @@ on:
     tags: ['v*.*.*']
   pull_request:
     branches: [main]
+  # The weekly model data refresh workflow starts CI on its bot branch with this (a push by GITHUB_TOKEN triggers nothing).
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -139,7 +141,7 @@ jobs:
 
   # The release workflow builds the standalone Bun binaries only on a tag, so a change that breaks `bun build --compile`
   # would reach main green (v1.20.0 failed that way). This job runs the same path for linux-x64 on every PR and push to
-  # main: model data, source archive, build from the extracted archive, then the release smoke checks. Keep it in step
+  # main: source archive, build from the extracted archive, then the release smoke checks. Keep it in step
   # with the `build` and `smoke-test` jobs in release.yml.
   bun-binary:
     runs-on: ubuntu-latest
@@ -163,10 +165,8 @@ jobs:
           node-version: 22
           cache: npm
 
-      # Same as the release workflow: no npm ci here, the build script installs inside the extracted archive.
-      - name: Hydrate release model data
-        run: npm run hydrate:model-data
-
+      # Same as the release workflow: no npm ci here, the build script installs inside the extracted archive. The model
+      # data is the committed snapshot, so nothing is fetched.
       - name: Create source archive
         run: |
           set -euo pipefail

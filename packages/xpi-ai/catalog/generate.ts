@@ -17,7 +17,6 @@ import {
 	groupProviderModelData,
 	MODEL_DATA_MANIFEST_FILE,
 	type ModelDataStructure,
-	readModelDataProviderIds,
 	validateGeneratedModelData,
 	validateModelDataDirectory,
 } from "../scripts/model-data.ts";
@@ -42,7 +41,6 @@ const packageRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 interface GeneratorOptions {
 	strict: boolean;
-	dataOnly: boolean;
 	jsonOnly: boolean;
 	jsonOutputDir: string | undefined;
 	pretty: boolean;
@@ -50,7 +48,6 @@ interface GeneratorOptions {
 
 function readGeneratorOptions(args: string[]): GeneratorOptions {
 	let strict = false;
-	let dataOnly = false;
 	let jsonOnly = false;
 	let jsonOutputDir: string | undefined;
 	let pretty = false;
@@ -59,10 +56,6 @@ function readGeneratorOptions(args: string[]): GeneratorOptions {
 		const arg = args[index];
 		if (arg === "--strict") {
 			strict = true;
-			continue;
-		}
-		if (arg === "--data-only") {
-			dataOnly = true;
 			continue;
 		}
 		if (arg === "--json-only") {
@@ -83,9 +76,7 @@ function readGeneratorOptions(args: string[]): GeneratorOptions {
 	}
 
 	if (jsonOnly && !jsonOutputDir) throw new Error("--json-only requires --json-output");
-	if (dataOnly && (jsonOnly || jsonOutputDir))
-		throw new Error("--data-only cannot be combined with JSON catalog output");
-	return { strict, dataOnly, jsonOnly, jsonOutputDir, pretty };
+	return { strict, jsonOnly, jsonOutputDir, pretty };
 }
 
 /** Key models by id, keeping the first entry per id, sorted by id. */
@@ -124,15 +115,8 @@ async function generateModels(generatorOptions: GeneratorOptions): Promise<void>
 	const serializeJson = (value: unknown) =>
 		`${JSON.stringify(value, null, generatorOptions.pretty ? 2 : undefined)}\n`;
 	const writeJson = (path: string, value: unknown) => writeFileSync(path, serializeJson(value));
-	const generatedDataProviderIds = generatorOptions.dataOnly
-		? readModelDataProviderIds(packageRoot)
-		: sortedProviderIds;
-	const missingProviderIds = generatedDataProviderIds.filter((providerId) => !jsonAllProviders[providerId]);
-	if (missingProviderIds.length > 0) {
-		throw new Error(`Cannot hydrate missing providers: ${missingProviderIds.join(", ")}`);
-	}
-
-	// Only the ignored internal data is grouped by API for type derivation.
+	const generatedDataProviderIds = sortedProviderIds;
+	// Only the internal data is grouped by API for type derivation.
 	const generatedDataProviders: Record<string, Record<string, Record<string, CatalogEntry>>> = {};
 	const modelDataStructure: ModelDataStructure = {};
 	for (const providerId of generatedDataProviderIds) {
@@ -141,7 +125,16 @@ async function generateModels(generatorOptions: GeneratorOptions): Promise<void>
 		modelDataStructure[providerId] = structure;
 	}
 
-	const generatedAt = new Date().toISOString();
+	// Committed data must be reviewable and stable: the files are always pretty-printed, and the manifest keeps
+	// the previous generation timestamp when nothing else in it changed, so unchanged upstream gives zero diff.
+	const prettyJson = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
+	const manifestPath = join(packageRoot, "src/providers/data", MODEL_DATA_MANIFEST_FILE);
+	let previousManifest: Record<string, unknown> | undefined;
+	try {
+		previousManifest = JSON.parse(readFileSync(manifestPath, "utf8")) as Record<string, unknown>;
+	} catch {
+		previousManifest = undefined;
+	}
 
 	if (!generatorOptions.jsonOnly) {
 		// Stage and validate all provider values before replacing the current generated data.
@@ -156,17 +149,25 @@ async function generateModels(generatorOptions: GeneratorOptions): Promise<void>
 			const fileContents: Record<string, string> = {};
 			for (const providerId of generatedDataProviderIds) {
 				const filename = `${providerId}.json`;
-				const content = serializeJson(generatedDataProviders[providerId]);
+				const content = prettyJson(generatedDataProviders[providerId]);
 				fileContents[filename] = content;
 				writeFileSync(join(stagedDataDir, filename), content);
 			}
-			writeJson(
-				join(stagedDataDir, MODEL_DATA_MANIFEST_FILE),
-				createModelDataManifest(modelDataStructure, fileContents, generatedAt),
-			);
+			const freshManifest = createModelDataManifest(modelDataStructure, fileContents, new Date().toISOString());
+			const unchanged =
+				previousManifest !== undefined &&
+				typeof previousManifest.generatedAt === "string" &&
+				previousManifest.schemaVersion === freshManifest.schemaVersion &&
+				previousManifest.structureHash === freshManifest.structureHash &&
+				JSON.stringify(previousManifest.files) === JSON.stringify(freshManifest.files);
+			const manifest =
+				unchanged && previousManifest
+					? { ...freshManifest, generatedAt: previousManifest.generatedAt as string }
+					: freshManifest;
+			writeFileSync(join(stagedDataDir, MODEL_DATA_MANIFEST_FILE), prettyJson(manifest));
 			validateModelDataDirectory(modelDataStructure, stagedDataDir);
 
-			if (!generatorOptions.dataOnly) {
+			{
 				const previousShardContents = new Map(
 					readdirSync(providersDir)
 						.filter((entry) => entry.endsWith(".models.ts"))
@@ -257,11 +258,7 @@ async function generateModels(generatorOptions: GeneratorOptions): Promise<void>
 				throw error;
 			}
 			restoreGeneratedCatalog = undefined;
-			console.log(
-				generatorOptions.dataOnly
-					? "Hydrated JSON model values under src/providers/data/"
-					: "Generated JSON model values under src/providers/data/",
-			);
+			console.log("Generated JSON model values under src/providers/data/");
 		} catch (error) {
 			restoreGeneratedCatalog?.();
 			throw error;

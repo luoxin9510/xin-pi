@@ -66,13 +66,13 @@
 	"scripts": {
 		"clean": "node ../../scripts/package-files.mjs clean dist",
 		"generate-models": "node catalog/generate.ts --strict",
-		"hydrate-model-data": "node catalog/generate.ts --strict --data-only",
+		"refresh-model-data": "npm run generate-models",
 		"generate-model-catalog": "node catalog/generate.ts --strict --json-only --json-output ../../.artifacts/model-catalog",
 		"check:model-data": "node scripts/check-model-data.ts",
-		"build": "npm run generate-models && npm run build:offline",
+		"build": "npm run build:offline",
 		"build:offline": "npm run check:model-data && tsc -p tsconfig.build.json && node ../../scripts/package-files.mjs clean dist/providers/data && node ../../scripts/package-files.mjs copy src/providers/data dist/providers",
 		"test": "vitest --run",
-		"prepublishOnly": "npm run clean && npm run build"
+		"prepublishOnly": "npm run clean && npm run build:offline"
 	},
 	"dependencies": {
 		"@anthropic-ai/sdk": "0.129.0",
