@@ -365,10 +365,32 @@ await tools.Agent({ name: "reviewer", description: "review the diff", prompt: "R
 await tools.SendMessage({ to: "reviewer", message: "Also check the migration file." });
 ```
 
-`summary` is accepted and unused. A steer main sends is not noted back to main (the note exists for what the user said
+`summary` is accepted and unused for a subagent. A steer main sends is not noted back to main (the note exists for what the user said
 on the agent's screen). `SendMessage` carries no `schema`: use `Agent` with `resume` for a structured answer. Children
-get neither `Agent` nor `SendMessage`, except teammates of an [agent team](#agent-teams), which get `SendMessage` only. With an in-memory parent session
+get no `Agent`; they get `SendMessage` only as a teammate of an [agent team](#agent-teams) (team-only), or, with
+[messages between sessions](#to-other-sessions) on, the sessions-only `SendMessage` and `ListAgents`. With an in-memory parent session
 (`--no-session`) names and steers work while the process lives, and nothing can be continued, as with `resume`.
+
+### To other sessions
+
+With the built-in `xsession` extension on (the default), `SendMessage` also reaches the other xpi sessions of this user
+on this machine ([Messages between sessions](roost.md#messages-between-sessions)). `to` is resolved in this order: this
+session's subagents and teammates by name or id (as above, unchanged), then another session by name, `name [ref]` or
+`roost:<id>`. The tool gains `notify_when_idle` (one notice when another session next goes idle or ends; for a subagent
+it is refused, because a subagent's end already reaches you) and `summary` is passed on (cut at 200 characters). The
+result for a session carries `via: "xsession"` in `structuredContent`, so the output schema is a union of the existing
+result and the session result. An unknown name throws, listing this session's agents and the other sessions' names.
+`ListAgents` (new) lists this session's 20 newest subagents and teammates in one section and the other sessions in
+another, with `[ref]` when two rows share a name. With `-builtin:subagent`, `xsession` registers its own sessions-only
+`SendMessage`; with xsession off, the tool is what this page describes above.
+
+A subagent (not a teammate) may message other sessions, under the main session's address, limits and hop chain; replies
+go to the main session. The main session issues the child a delegation (`XPI_XSESSION_SOCKET`, `XPI_XSESSION_DELEGATE`
+in its environment); the child reads both into memory and deletes them from its environment at start. Whether the model
+sees the two tools follows the agent definition's `tools` allowlist, and a definition without one means all tools, so
+children of the default definitions may send. When the main session was not registered at the child's start the tools
+stay and answer `cross-session messaging is unavailable: the main session is not registered`. A teammate keeps its
+team-only `SendMessage` and has no `ListAgents`.
 
 ## Agent teams
 

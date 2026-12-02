@@ -82,6 +82,8 @@ Linux with the npm installation of xpi.
 | `/bg-fork [prompt]` | Copy this conversation into a new background session; this one carries on |
 | `/restart [all]` | Restart this session onto the installed build of xpi; `all` also restarts the daemon and every other running session (`xpi roost restart`). In a foreground session it prints how to do it by hand. Registered in every session |
 
+| `/inbox [show <id> \| release <id\|all> \| refuse <id\|all>]` | Messages from other sessions: the held, dropped and last sent ones with their states; show a held message, release it into the conversation or refuse it. From the built-in `xsession` extension (see [Messages between sessions](roost.md#messages-between-sessions)); absent with `-builtin:xsession` |
+
 `/bg`, `/background` and `/bg-fork` are not there in a session the daemon runs (it is in the background already).
 
 ## Upstream

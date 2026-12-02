@@ -50,6 +50,9 @@ graph TD
   graph --> codemode
   wait --> codemode
   adapter --> roost
+  xsession[unit: xsession]
+  xsession --> adapter
+  xsession --> subagents
   codemode -. options .- o9[templates]
   subagents -. options .- o1[Agent tool, names and SendMessage, background, panel and screens, workflows, fork]
   roost -. options .- o2[schedules, login service, hub]
@@ -58,6 +61,7 @@ graph TD
   web -. options .- o7[search providers, Jina Reader fallback, allow list, custom providers]
   wait -. options .- o8[wait, at, check, /continue]
   adapter -. options .- o3[--bg, /bg, /agents, hub wiring, scheduleLaunch]
+  xsession -. options .- o10[settings, /inbox, notifyCommand]
 ```
 
 | Pick | Port these units | Host must have | Turn off what you do not want |
@@ -74,6 +78,7 @@ graph TD
 | [memory](#memory) | memory, protect | `pi.registerTool` with `exposure`, `effect`, `namespace` and `outputSchema`, `ctx.complete` (`core/side-call.ts`: a side model call with its own session id and `cacheRetention: "none"`; without it the duplicate check is word overlap only, and in a session that took in outside content a `told` save is refused), `pi.getGlobalSettings()`, `pi.registerFlag`, `before_agent_start` with a `message` and `systemPromptOptions.contextFiles`, `session_start`, `session_compact` and `session_before_compact` (with `preparation` mutable), `input` with `pasted`, `tool_call`, `pi.sendMessage` with `deliverAs`, `pi.appendEntry`, `registerMessageRenderer`, `ctx.sessionManager.getBranch()`, `ctx.ui.confirm`/`select`/`editor`, `git` on the `PATH`; the [pasted spans](#pasted-spans) core change for evidence outside the typed text; a host with a frozen-appended-message mechanism like codemode's | `memory.enabled: false`, `-builtin:memory`, `--no-memory`; the evidence rule degrades to "pasted counts as typed" without pasted spans |
 | [pasted spans](#pasted-spans) | core change (editor, session, runner) | `xpi-tui`'s editor or an editor of your own that can record ranges, the `input` event, a first message built from stdin and files | nothing to turn off: spans are absent when nothing was pasted |
 | [web](#web) | web (`xpi-web`) | tool registration with `effect`, `outputSchema` and `structuredContent`, `pi.appendEntry` with `session_start` and `session_tree`, a settings reader that gives the user's and the project's files apart, undici as the HTTP client, optionally a model registry for OpenAI and Kimi search, and for GitHub URLs `git` and `gh` on the `PATH` | `-builtin:web`; Jina Reader by `web.fetch.jinaReader`; each provider by leaving its key out; GitHub URLs by not having `git` and `gh` (the page is fetched) |
+| [xsession](#xsession) | xsession, roost, roost adapter, subagents (for `SendMessage`) | unix sockets, a custom message added at the end of the conversation as a steer, as a new turn and for the next turn, `tool_result`, `input` and request-time (`context`, `context_with_system`) hooks that can rewrite text, a way for the worker's reply queue to tell the extension that the owner replied | `-builtin:xsession`, `--no-xsession`, `xsession.enabled: false`; leave `notifyCommand` unset |
 | [roost session side](#roost-session-side), [hub](#roost-hub) | roost, roost adapter | extension events, flags and commands; a TUI library like `xpi-tui` for the hub | `/agents` and the hub, by removing their registrations |
 
 A pick never needs a unit outside its row: the import graphs of `extensions/relay/index.ts` (with the `xpi-relay` package),
@@ -607,7 +612,7 @@ command line (`src/cli.ts`) and their library (`src/lib/`), plus the hub (`src/h
   in `daemon/main.ts`, rebuilt in `loadJobs`); see [A session that waits](roost.md#a-session-that-waits). The daemon also
   has an event sink (`lib/sink.ts`) and a notifier (`lib/notify.ts`: `roost.notifyCommand`, see [Notify me](roost.md#notify-me))
   and the daemon's part of cross-session messaging (`lib/xsession*.ts`, the `xs-*` ops: xsession, the guide's
-  "Phase 3"), whose session side is a later unit.
+  "Phase 3"), whose session side is the [xsession](#xsession) unit.
 - **Depends on**: no other unit, and nothing of the host agent. Host capabilities: node-pty, unix sockets, detached
   child processes, and a CLI that can start a session from an argv with a session file (`buildLaunch`,
   `lib/dispatch.ts`).
@@ -708,6 +713,37 @@ command line (`src/cli.ts`) and their library (`src/lib/`), plus the hub (`src/h
   in coding-agent.
 - **Linux / macOS**: as roost core.
 - **Guide**: [Porting roost](../../xpi-roost/docs/porting.md), step 6.
+
+### xsession
+
+- **Gives**: `ListAgents` and `SendMessage` between this user's xpi sessions on one machine, the inbound setting and
+  `/inbox`, receipts and idle notices, and the daemon's `notifyCommand`.
+- **Depends on**: the roost unit (daemon, `xpi-roost` client), the roost adapter's worker role (it carries `xs-join`),
+  and the subagent unit's `SendMessage` (the tool it extends, through the process-wide slot `Symbol.for("xpi.xsession")`).
+  Host capabilities: unix sockets, a way to add a custom message at the end of the conversation as a steer, as a new
+  turn, and for the next turn, and a `tool_result` hook, an `input` hook and a request-time hook that sees every message
+  of the conversation (the `context` event) and can rewrite text, and a way for the worker's reply queue to tell the
+  extension that the owner replied.
+- **Files**: `xpi-roost/src/lib/xsession*.ts`, `sink.ts`, `notify.ts`, the `xs-*` ops of `daemon/main.ts`, `callers.ts`;
+  `coding-agent/src/extensions/xsession/` (`index.ts`, `settings.ts`, `register.ts`, `tools.ts`, `slot.ts`, `wrap.ts`,
+  `escape.ts`, `deliver.ts`, `chain.ts`, `inbox.ts`, `render.ts`, `child.ts`, `link.ts`, `preview.ts`); the touch points
+  in `subagent/send-message-tool.ts` (the session branch and the union output schema), `subagent/index.ts` (publishes
+  agents and the resolver in the slot), `subagent/runner.ts` (the child's delegation), `roost/worker.ts` (join, the
+  `xsession` capability and the owner-input signal in `ReplyQueue`), `roost/foreground.ts` (the `/bg` hand-off blocks
+  deliveries), `roost/commands.ts` (`/inbox`), the hub row (`xpi-roost/src/hub/agent-view.ts`, `✉ N`), and
+  `core/settings-schema.ts`, `settings-defaults.ts`. It must be registered before the relay built-in in
+  `extensions/index.ts`.
+- **Wiring / turn off**: `-builtin:xsession`, `--no-xsession` or `xsession.enabled: false` removes the tools, the
+  registration and the escape handlers (`context_with_system`, `tool_result` and `input`); the daemon's ops stay and are
+  idle. Drop `notifyCommand` by leaving it unset.
+- **Rewrite**: the tag names, `roost:` addresses, the settings block name, the trust paragraph (it names xpi, `AGENTS.md`
+  and protect), `SendMessage`/`ListAgents` if the host has other tool names. To add an MCP facade, wrap the ops
+  `xs-list`, `xs-send`, `xs-inbox`, `xs-release` in tools; nothing else needs to change.
+- **Verify**: `npm run test:roost` (the daemon tests), the coding-agent files `test/xsession-*.test.ts` and
+  `test/suite/xsession-*.test.ts` one at a time with vitest, and by hand the real-model script under
+  `test/xsession-eval/` (never run in CI).
+- **Linux**: sockets as roost core; nothing else. **macOS**: nothing else.
+- **Guide**: [Porting roost](../../xpi-roost/docs/porting.md), "Phase 3: xsession".
 
 ## Adding a component
 

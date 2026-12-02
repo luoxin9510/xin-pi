@@ -72,6 +72,7 @@ root `tsc`, biome and check scripts cover it unchanged.
 | `lib/version.ts` | `src/lib/version.ts` | ported (reads this package's version) |
 | `lib/view-model.ts` | `src/lib/view-model.ts` | split: the "ready" group, task/profile rows and the subagent tree cut; the title says xpi agents |
 | `lib/watches.ts` | `src/lib/xsession-watch.ts` | xsession (PR 2): the idle subscription (12 h, 20 a session) as one notice at the next busy-to-idle change or when the target ends, armed by the message that came with it; read from the daemon's event sink (`src/lib/sink.ts`) |
+| (session side of `comms`, `watches`) | `packages/xpi-coding-agent/src/extensions/xsession/` | xsession (PR 3): `ListAgents` and the session branch of `SendMessage`, the wrapper and trust text, the escape, push delivery, the hop chain, `/inbox`, foreground and worker registration, subagent delegation; pi-roost's `roost_send`, `roost_peers` and `roost_watch` tool names are not kept |
 | (new) | `src/lib/sink.ts`, `src/lib/notify.ts` | xsession decision 22: the daemon's event sink and its command notifier (`roost.notifyCommand`) |
 | `lib/worker-state.ts` | `src/lib/worker-state.ts` | ported |
 | `lib/workspace-env.ts` | `src/lib/workspace-env.ts` | ported (`__ROOST_ENV__` markers, `ROOST_PROBE_DIR`) |

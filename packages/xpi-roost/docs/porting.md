@@ -424,9 +424,21 @@ daemon hands it a `Wire` per connection and the facts about jobs, so tests drive
   each job's last `inbound`, the `seqs` and what a foreground session said about itself (so a restart still knows its
   name while it reconnects). Messages answered as queued, held or kept, notes and subscriptions are written durably before
   the daemon answers (M35).
-- **What the host provides** (for the session side, PR 3): a way to hold a connection to the daemon for a foreground
+- **What the host provides** (for the session side): a way to hold a connection to the daemon for a foreground
   session (`XsessionClient`), `Reporter`'s `xs` hooks for a worker, and the fields the tools need in the results
   (`SendResult`, `AgentRow`, `MsgRow`).
+- **The session side exists** as `builtin:xsession` in xpi (`coding-agent/src/extensions/xsession/`; its porting entry
+  is [xsession](../../xpi-coding-agent/docs/porting.md#xsession)). A port of it needs two host hooks beyond the
+  events the roost adapter already uses: (1) an **owner-input signal**: the worker's reply queue tells the extension,
+  just before it hands the owner's reply to the agent as a prompt, that the owner replied (the extension resets the hop
+  chain, marks that one text as the owner's and counts the messages seen), and for a reply that only changes a setting
+  (`/name`, `/compact`, `/thinking`, `/model`) that the owner saw them, without resetting the chain; and (2) a
+  **request-time hook that sees every message of the conversation** (xpi's `context_with_system`, run before every
+  request on a clone), so the extension can neutralise the tag-opening pattern in tool results, other extensions' custom
+  messages, compaction and branch summaries and bash output however they were stored, plus a `tool_result` hook and an
+  `input` hook for stored tool output and extension-sent user text. It must run before any hook that rewrites the
+  message list (xpi's relay). The receiver must trust only the type and details of its own `xsession-message` entries,
+  never text, and rebuild the hop chain from the session's entries at start.
 
 Constants: 16,000 characters a message, 200 for a summary or a preview, 80 for a name, 60 s duplicate window, 30 a minute,
 20 waiting / held / mailbox, 8 hops, 20 subscriptions of 12 h, queued 24 h, held 24 h (`xsession.holdHours`, 1 to 168),

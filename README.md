@@ -52,6 +52,11 @@ to npm), environment variables are `XPI_*`, and these built-in extensions are ad
 - [wait](packages/xpi-coding-agent/docs/wait.md): the model ends its run with `tools.wait` (until a time, or until a
   shell check passes) instead of sleeping or polling; it gets a note and goes on when the wait ends, and a closed
   session finds the wait again when it is reopened.
+- [xsession](packages/xpi-coding-agent/docs/roost.md#messages-between-sessions): `ListAgents` and `SendMessage` between
+  this user's xpi sessions on one machine (foreground and background). A message arrives between tool calls or starts a
+  turn, framed as a teammate's and never as the owner's, with its tag escaped everywhere else and loops stopped by limits
+  and a hop count; `xsession.inbound` (`accept`, `hold`, `refuse`) and `/inbox` let you hold or refuse what comes in.
+  On by default; `--no-xsession` or `-builtin:xsession` turns it off.
 
 xin-pi does not merge upstream; changes are ported by hand. The full list is in [docs/xin-pi.md](docs/xin-pi.md).
 

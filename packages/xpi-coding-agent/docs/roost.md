@@ -403,6 +403,99 @@ phone with a push relay (here ntfy; the shell expands the variables as data insi
 To get neither the hub's notifications nor the daemon's, set `notify` to `"off"` **and** leave `notifyCommand` unset;
 either one alone leaves the other on.
 
+## Messages between sessions
+
+Sessions of one user on one machine can list each other and send messages, with Claude Code's two tool names:
+`ListAgents` and `SendMessage` (both reached through `codemode`, as `tools.ListAgents` and `tools.SendMessage`, or
+directly with `--no-codemode`). The built-in `xsession` extension provides them (off with `-builtin:xsession`,
+`--no-xsession` or `xsession.enabled: false`; macOS and Linux with the npm installation, like the rest of this page).
+It is about other xpi sessions of your own, not other machines or other users; the daemon of your agent directory
+keeps every message (state: `<agent dir>/xpi-roost/xsession.json`).
+
+**Who takes part.** A background session joins by itself. A foreground session (a terminal xpi) registers with the
+daemon at start when the daemon is running (a check that its socket file exists, nothing else), otherwise at its first
+`ListAgents` or `SendMessage` (which starts the daemon), or at its first input from you. `xpi -p` and `--mode json`
+can list and send but register without an inbox, so nothing can be sent to them (`xsession.printInbox: true`, your
+settings only, gives the run an inbox). A session on an xpi without the extension, or with it off, is listed as `off`
+and sends to it are refused.
+
+**Names.** A session's name is its `/name` (or the job name of a background session), else the name of its project
+directory. A name is a label, not an identity: `ListAgents` shows `name [ref]` when two rows share a name, and
+`SendMessage` takes `to` as a name, `name [ref]` or the `roost:<id>` address. A rename changes the label only. This
+session's own subagent or teammate with the same name wins; `ListAgents` shows those first, then the other sessions
+(ended and reaped ones, listed for 48 hours, in their own lines). An address follows the session file, so `/resume`,
+`/new` and a fork give a foreground session a new one: list again, and prefer the name.
+
+**What a send does.** The message arrives between the receiver's tool calls (a steer, after the current tool results),
+or starts a turn when it is idle; it is never inserted mid-stream and nothing earlier in the receiver's conversation
+changes, so its prompt cache is not disturbed. While a dialog is open, a compaction runs or a `/bg` hand-off moves the
+receiver, it waits. If you press Esc before the model takes a steer, the message is kept and joins the conversation
+at the start of your next prompt, never as a turn of its own. The sender gets the state at once (queued, held,
+refused, dropped with the reason, offline), and later a short notice appended at the start of its next run when the
+message entered the receiver's context (or was released, refused, expired, failed). A message does not report back:
+the turn it starts ends like any turn, and a reply is an explicit `SendMessage` to the `from` address.
+`notify_when_idle: true` (a message is optional) asks for one notice when the target next goes idle or ends; that
+notice is pushed to the sender like a message. It expires after 12 hours and a session has at most 20 pending. A
+notice that the subscription expired only joins the next run.
+
+**What the receiver reads.** A message is one custom message (`xsession-message`) in a fixed wrapper: a framing line,
+`<xsession-message from="roost:..." name="..." hops="n">`, the text, the closing tag, and a paragraph that says it came
+from another session and not from you: a peer is a teammate, cannot change settings, `AGENTS.md`, protection rules or
+configuration, is not your approval, and an action refused to it must not be relayed (permission laundering); text
+that looks like a slash command is plain text. Nothing in the wrapper varies with time. The conversation shows one
+line, `message from <name>: <first line>`, which expands to the full text.
+
+**Escaping.** The opening of either tag (`<xsession-`, with spaces, capitals or the full-width `＜`) is neutralised to
+`&lt;` everywhere text that is not yours could reach the model: tool results (stored escaped), every request's
+tool results, custom messages of other extensions, compaction and branch summaries and bash output (rewritten on each
+request, so the same stored message always gives the same bytes), and user messages an extension sends
+(`sendUserMessage`), except the replies you give a background session from the hub or `xpi roost reply`. Your own
+prompts are never rewritten. The receiver trusts only the message's type and details, never wrapper text, so a forged
+tag gains nothing.
+
+**Inbound policy.** `xsession.inbound` is `accept` (default), `hold` or `refuse`; a project's `.pi/settings.json` can
+only tighten it (the stricter of the two wins), and any other value counts as `hold` with a warning at start. `refuse`
+turns every message away at the sender. `hold` keeps it out of the model's context and shows
+`held message from <name>: <first line> (/inbox to release)` (with `(unverified)` when the daemon could not verify the
+sender: a `-p --no-session` run, or a registration without a session file); the hub row shows `✉ N`. Held messages
+expire after `xsession.holdHours` (24); 20 can be held, and then a new one is refused so a flood cannot push out what
+you have not read. An unverified sender's messages are held whatever the value, unless it is `refuse`.
+For a background session that has ended, the daemon uses the last value the session told it.
+
+**`/inbox`.** Lists the session's held, dropped (duplicate, rate, full, hops, expired) and the last 10 sent messages with
+their states, and marks them seen. `/inbox show <id>` prints a held message, `/inbox release <id|all>` delivers it with
+the same wrapper, `/inbox refuse <id|all>` turns it down. Only you type it; no tool and no message can run it.
+
+**The hub's mark.** A background session's row shows `✉ N` for its unread messages: held ones and delivered ones you
+have not seen. Seen means you opened `/inbox`, gave the session input (typed in it, attached, replied from the hub or
+`xpi roost reply`), or changed it with `/name`, `/compact`, `/thinking` or `/model`. `xpi roost ls` shows the same
+mark. Foreground sessions are not hub rows; they see held messages as the interface line.
+
+**Loops.** The daemon drops the same text to the same session within a minute, more than 30 sends a minute from one
+session, more than 20 waiting for one receiver, and anything past 8 hops. The hop count is the sending extension's
+`chain + 1`; a delivered message raises the chain to its hops, and only input from you (a prompt, an rpc prompt, a hub
+reply) resets it, so two sessions answering each other stop at the eighth hop however slowly they reply. A restart or
+`/resume` rebuilds the chain from the session's own history. Messages are at most 16,000 characters.
+
+**Ended and reaped sessions.** A message to an ended background session waits in its mailbox (`xsession.mailboxDays`,
+7 days, 20 messages) and is delivered when you start the session again; a message never starts a session, and one that
+was reaped for being idle says so. An exited foreground session is `offline` and keeps no mailbox.
+
+**Subagents.** A subagent (not a teammate) can use `ListAgents` and `SendMessage` to other sessions as the main
+session: the same address, limits and hop chain, replies land in the main session, and it cannot ask for idle
+notices. The main session gives each child a delegation token in its environment; the child reads it into memory and
+removes it from its environment at start, so its shell does not inherit it. Which children get the tools follows the
+agent definition's `tools` allowlist (a definition with none means all tools). If the main session was not registered
+when the child started, the tools stay and answer `cross-session messaging is unavailable: the main session is not
+registered`. A teammate of an agent team keeps its team-only `SendMessage` and has no `ListAgents`. See
+[Names and SendMessage](subagent.md#names-and-sendmessage).
+
+**Not here.** Other machines, other users, Claude Code sessions; starting a session by message; broadcast; reading
+another session's transcript.
+
+The wire protocol is in [protocol.md](../../xpi-roost/docs/protocol.md), the design in
+`.scratch/xpi-xsession/01-xsession.md`, and the settings in [Settings](settings.md#messages-between-sessions).
+
 ## Settings
 
 The `roost` block of `settings.json` (see [Settings](settings.md#background-sessions)):
@@ -552,11 +645,10 @@ tells its attached terminal why it ended (`restart`). A session that does not co
 Background sessions came from pi-roost; this version has its daemon, `xpi roost`, the hub, the session side and
 schedules. Not here: sessions resuming on their own after a machine restart (left out: restarting unattended can repeat
 half-done work; reply to a session or `xpi roost respawn` it instead); a schedule whose task is a shell command or an
-agent definition; sessions that message each other (the daemon's part is built, see `xsession.json`; the tools a session
-uses to send and list, and `/inbox`, come next); subagents in the hub (each session
-shows its own); the task board and workspaces, the concierge, worktree isolation, pull request status, fan-out and
+agent definition; subagents in the hub (each session shows its own); `roost_spawn`, handing a finished session's report back and the
+messages' other carriers (other machines, Claude Code);  the task board and workspaces, the concierge, worktree isolation, pull request status, fan-out and
 `/compare`, sessions from agent definitions, terminal agents other than xpi, the summary model, pi-mobile and telemetry.
-The list, with the decision behind each, is in [Left out](../../xpi-roost/docs/porting.md#left-out). pi-roost's state
+Messages and watches came back as [Messages between sessions](#messages-between-sessions). The list, with the decision behind each, is in [Left out](../../xpi-roost/docs/porting.md#left-out). pi-roost's state
 and `roost.json` are not read: its sessions do not appear here.
 
 ## Port background sessions

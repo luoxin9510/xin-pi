@@ -329,6 +329,22 @@ is not read. Keys of the wrong type are ignored.
 The environment and dispatch keys apply to each session `xpi --bg`, `/bg`, `/bg-fork` and the hub start. What the hub
 changes (a preset, the grouping) is written to your own `settings.json`, never to a project's.
 
+## Messages between sessions
+
+The `xsession` block configures the built-in `xsession` extension: `ListAgents`, `SendMessage` to other sessions and
+`/inbox` (see [Messages between sessions](roost.md#messages-between-sessions)). `-builtin:xsession` and `--no-xsession`
+(one run) also turn it off.
+
+| Setting | Type | Default | Description |
+|---|---|---|---|
+| `xsession.enabled` | boolean | `true` | Off: no tools, no registration, no escape handlers. A project's `false` applies; a project's `true` over your `false` does not. |
+| `xsession.inbound` | `"accept" \| "hold" \| "refuse"` | `"accept"` | What happens to a message another session sends this one: delivered, kept for you (`/inbox`), or turned away. A project's value can only tighten it (the stricter wins); any other value is `"hold"` with a warning. |
+| `xsession.printInbox` | boolean | `false` | User only. `xpi -p` (and `--mode json`) registers an inbox for the run; otherwise it can send and list but replies cannot reach it. |
+| `xsession.holdHours` | number | `24` | User only. Hours a held message waits for you (1 to 168). The daemon reads it from your `settings.json`. |
+| `xsession.mailboxDays` | number | `7` | User only. Days a message waits in the mailbox of an ended background session (1 to 30). The daemon reads it. |
+
+A change of `enabled` or `inbound` applies at the next `/reload` or start, not mid-session.
+
 ## Updates and warnings
 
 | Setting | Type | Default | Description |
