@@ -409,7 +409,7 @@ xsession: a session another session can message, as `xs-list` shows it.
 | `name` | `string` | yes |  | A label, sanitised, at most 80 characters. |
 | `ref` | `string` | yes |  | The last 6 characters of the address's id; `name [ref]` tells two sessions of one name apart. |
 | `type` | `"background" \| "foreground"` | yes |  |  |
-| `status` | `"busy" \| "idle" \| "blocked" \| "ended" \| "reaped" \| "off"` | yes |  | "blocked": waiting for an answer or a dialog (a foreground session also during a `/bg` hand-off); "reaped": a background session the daemon stopped for being idle; "off": a live background session that did not join (sends to it are refused). |
+| `status` | `"busy" \| "idle" \| "blocked" \| "ended" \| "reaped" \| "off"` | yes |  | "blocked": waiting for an answer or a dialog (a foreground session also during a `/bg` hand-off); "reaped": a background session the daemon stopped for being idle; "off": a live background session that joined with inbox false or said in its hello it has no xsession (sends to it are refused); one that has not joined yet is listed by its state and takes messages. |
 | `cwd` | `string` | yes |  |  |
 | `summary` | `string \| null` | yes |  | One line, at most 120 characters. |
 | `inbound` | `"accept" \| "hold" \| "refuse"` | yes |  | The receiver's policy for messages from other sessions (tightening order accept < hold < refuse). |
@@ -423,11 +423,11 @@ xsession: what a send came to. Nothing sent is a result, not an error.
 | `status` | `"queued" \| "held" \| "mailbox" \| "subscribed" \| "refused" \| "dropped" \| "offline" \| "not_found" \| "ambiguous"` | yes |  |  |
 | `id` | `string` | no |  | The message id, `m-<8 hex>`. |
 | `to` | `{ address: string, name: string, ref: string }` | no |  |  |
-| `target` | `"busy" \| "idle" \| "ended" \| "reaped"` | no |  | The receiver's state when queued or kept ("reaped" is a kind of ended session). |
-| `reason` | `string` | no |  | For `dropped`: duplicate, rate, full, hops, held_full, mailbox_full, too_long or self. For `refused`: policy, off or watches_full (20 idle notices already pending). |
+| `target` | `"busy" \| "idle" \| "ended" \| "reaped" \| "restarting"` | no |  | The receiver's state when queued or kept ("reaped" is a kind of ended session; "restarting": it crashed and the daemon restarts it by itself, the message waits for that). |
+| `reason` | `string` | no |  | For `dropped`: duplicate, rate, full, hops, held_full, mailbox_full, too_long or self. For `refused`: policy, off or watches_full (a bare subscription while 20 idle notices are pending). With a message that was queued, held or kept and `subscribed: false`: watches_full (the message went, the subscription did not). |
 | `candidates` | `AgentRow[]` | no |  | For `ambiguous`: the sessions the name matches. |
 | `chars` | `integer` | no |  | For `too_long`: the message's length. |
-| `subscribed` | `boolean` | no |  | An idle notice was asked for and is pending (with a message that was queued, held or kept). |
+| `subscribed` | `boolean` | no |  | An idle notice was asked for together with a message that was queued, held or kept: true when it is pending, false (with reason `watches_full`) when 20 already are. |
 | `expiresAt` | `number` | no |  | When a held, queued or kept message expires (epoch ms). |
 
 #### `MsgRow`
@@ -1035,6 +1035,7 @@ Result:
 |---|---|---|---|
 | `released` | `integer` | yes |  |
 | `refused` | `integer` | yes |  |
+| `remaining` | `integer` | no | Held messages not released because 20 already wait for the receiver; they stay held. |
 
 ### `xs-delegate`
 

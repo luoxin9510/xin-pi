@@ -409,6 +409,7 @@ daemon hands it a `Wire` per connection and the facts about jobs, so tests drive
   falls back to the user's own `xsession.inbound`). An ended or reaped background session has a mailbox (7 days): a message
   never starts a session, it waits until the owner starts it and it joins. An exited foreground session is `offline`; its
   name and address are remembered for one hour (a tombstone).
+- **Off.** A running background session is `off` (sends refused) only when it joined with `inbox: false` or said in its hello that it has no `xsession` capability; one that has not joined yet (just started, or the daemon just restarted) is queued for and gets it when it joins. A subagent child cannot ask for idle notices; a message with `notify_when_idle` when 20 subscriptions are pending is still sent (`subscribed: false`, `watches_full`); `xs-release` keeps the rest held when 20 already wait (`remaining`); a bare subscription to an ended or reaped session is answered with `ended` at once.
 - **Idle notices** (`xsession-watch.ts`): one notice at the next busy-to-idle change, or `ended`, or `idle-expired` after
   12 hours, armed by the message that came with the subscription so the stale idle report cannot fire it.
 - **The sink and the notifier** (decision 22). `lib/sink.ts` carries what the daemon sees (`state` where `noteState` runs,
