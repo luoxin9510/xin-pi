@@ -1,7 +1,7 @@
 // A foreground session that started before the daemon registers when the daemon's socket file appears: checked on every
 // owner input and turn boundary while unregistered (spec 01-xsession, "Registering"). Fake daemon, faux provider.
 
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -225,6 +225,61 @@ describe("a re-registration the daemon refuses (/new, /resume, /fork)", () => {
 			await until(() => slot().fg?.registered === true);
 			expect(registrations).toBe(3);
 			expect(slot().fg?.address).toBe("roost:f0000003");
+		} finally {
+			rmSync(work, { recursive: true, force: true });
+		}
+	});
+});
+
+describe("xpi --bg (this process only hands the task to the daemon)", () => {
+	it("xsession takes no write lock and registers nothing at the startup session_start", async () => {
+		const work = mkdtempSync(join(tmpdir(), "xs-bg-"));
+		try {
+			mkdirSync(join(work, "s"), { recursive: true });
+			const sm = SessionManager.create(work, join(work, "s"));
+			const lock = `${sm.getSessionFile()}.lock`;
+			const daemon = new FakeDaemon();
+			const state = { connects: 0 };
+			const s = await xsessionSession({
+				sessionManager: sm,
+				daemon,
+				registered: false,
+				deps: {
+					foreground: {
+						connect: async () => {
+							state.connects++;
+							return daemon as unknown as DaemonClient;
+						},
+						socketExists: () => true,
+						socketPath: () => "/tmp/none.sock",
+					},
+				},
+			});
+			open.push(s);
+			// control: an ordinary start locked the file
+			expect(existsSync(lock)).toBe(true);
+			await until(() => daemon.of("xs-register").length === 1);
+			const { releaseWriterLock } = await import("xpi-roost/session");
+			releaseWriterLock(sm.getSessionFile() as string);
+			expect(existsSync(lock)).toBe(false);
+			const runner = (
+				s.harness.session as unknown as {
+					_extensionRunner: { emit(e: unknown): Promise<void> };
+				}
+			)._extensionRunner;
+			slot().fg?.close();
+			const before = state.connects;
+			const argv = process.argv;
+			// the flag is roost's, which xsession cannot read through getFlag: the command line says it
+			process.argv = [...argv, "--bg", "count the files"];
+			try {
+				await runner.emit({ type: "session_start", reason: "startup" });
+			} finally {
+				process.argv = argv;
+			}
+			await new Promise((r) => setTimeout(r, 50));
+			expect(existsSync(lock)).toBe(false);
+			expect(state.connects).toBe(before);
 		} finally {
 			rmSync(work, { recursive: true, force: true });
 		}

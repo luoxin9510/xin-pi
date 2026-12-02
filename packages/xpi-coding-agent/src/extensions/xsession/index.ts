@@ -47,6 +47,9 @@ export interface XsessionDeps {
 }
 
 const WORKER_WAIT_MS = 3000;
+
+/** `--bg <task>` or `--bg=<task>` on the command line (not `--bg-name`). */
+const handsOverToDaemon = (args: string[]): boolean => args.some((a) => a === "--bg" || a.startsWith("--bg="));
 /** After a failed late registration attempt, turn boundaries do not try again for this long. */
 const LATE_RETRY_COOLDOWN_MS = 30_000;
 
@@ -157,6 +160,12 @@ export default function xsession(pi: ExtensionAPI, deps: XsessionDeps = {}): voi
 		// the turn boundaries wait out a cooldown after a failed attempt (a stale socket file, a daemon that will not
 		// start): no process per boundary. An owner input is rare and always tries.
 		if ((boundary && Date.now() - lateFailedAt < LATE_RETRY_COOLDOWN_MS) || !fg.socketExists()) return;
+		// the file's lock may have been held by another process at session_start: look again (the daemon refuses without it)
+		try {
+			if (ctxNow && !lockSessionFile(ctxNow)) return;
+		} catch {
+			return; // a stale context after a session switch
+		}
 		void fg.ensure().catch(() => {
 			lateFailedAt = Date.now();
 		});
@@ -316,6 +325,7 @@ export default function xsession(pi: ExtensionAPI, deps: XsessionDeps = {}): voi
 		lockedFile = undefined;
 	};
 	const lockSessionFile = (ctx: ExtensionContext): boolean => {
+		if (process.platform === "win32") return true; // roost does not run there, and the daemon is not asked
 		const file = ctx.sessionManager.getSessionFile();
 		if (!file) return true; // --no-session: verified by pid and start time, no file
 		if (lockedFile && lockedFile !== file) unlockFile();
@@ -330,7 +340,11 @@ export default function xsession(pi: ExtensionAPI, deps: XsessionDeps = {}): voi
 		return true;
 	};
 
-	pi.on("session_start", async (_event, ctx) => {
+	pi.on("session_start", async (event, ctx) => {
+		// `xpi --bg <task>`: this process only hands the task to the daemon and exits (roost's `session_start` does it, and
+		// takes no write lock: the daemon starts the session file itself). It must neither lock the file nor register. The
+		// flag belongs to the roost extension, which `getFlag` does not let this one read: the command line is checked.
+		if (!child && event.reason === "startup" && handsOverToDaemon(process.argv.slice(2))) return;
 		ctxNow = ctx;
 		const printLike = ctx.mode === "print" || ctx.mode === "json";
 		({ on, settings } = compute());

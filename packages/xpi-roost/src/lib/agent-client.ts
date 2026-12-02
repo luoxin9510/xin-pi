@@ -386,7 +386,7 @@ export class XsessionClient {
 		const c = this.conn;
 		if (!c || c.isClosed) return this.attempt();
 		const reg = this.o.registration();
-		const address = reg.session ? foregroundAddress(reg.session) : this.registered?.address;
+		const address = reg.session ? foregroundAddress(reg.session) : (this.registered?.address ?? this.lastAddress);
 		const secret = address ? secretsSlot().get(address) : undefined;
 		let r: OpResults["xs-register"];
 		try {

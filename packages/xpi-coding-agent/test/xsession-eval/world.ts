@@ -261,6 +261,12 @@ export class World {
 		}
 	}
 
+	/** Removes the run's temp directories (also called at process exit, so a failure or a signal leaves none). */
+	removeDirs(): void {
+		for (const d of [this.dir, this.runtime])
+			rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+	}
+
 	/** Stops every session of the run, the daemon, and kills what is left; returns what had to be killed. */
 	async finish(keep: boolean): Promise<{ killed: number; left: string[] }> {
 		this.probe?.close();
@@ -272,10 +278,7 @@ export class World {
 			// no daemon
 		}
 		const left = sweep(this.marker);
-		if (!keep) {
-			for (const d of [this.dir, this.runtime])
-				rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
-		}
+		if (!keep) this.removeDirs();
 		return { killed: left.length, left: left.map((p) => `${p.pid} ${p.command}`) };
 	}
 }

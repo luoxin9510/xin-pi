@@ -33,6 +33,8 @@ async function main(): Promise<number> {
 	if (args.selftest) return selftest();
 	const w = new World(args.cli, args.model);
 	w.allowNoCache = args.allowNoCache;
+	// whatever happens (a failed step, an exception, a signal), the temp directories go unless --keep
+	if (!args.keep) process.once("exit", () => w.removeDirs());
 	const results: StepResult[] = [];
 	const stop = () => {
 		void w.finish(args.keep).finally(() => process.exit(130));
