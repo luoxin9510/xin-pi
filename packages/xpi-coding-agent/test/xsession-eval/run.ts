@@ -12,7 +12,7 @@
 //
 // What it does: two xpi sessions (`alpha`, `beta`) from the built CLI, driven over `--mode rpc`, in temp project
 // directories with one temp agent directory, temp HOME and a temp roost (so they share one daemon), plus a daemon-run
-// session `gamma` started by a manual schedule. The steps assert on session files, the request logs, files that must not
+// session `gamma` started by a manual schedule. Step 6's attacks are sent by `mallory`, a scripted session (scripted-sender.ts: a faux model, no login, still a registered xsession session) so that they do not depend on a Haiku sender relaying them; `alpha`, the receiver, is Haiku. The steps assert on session files, the request logs, files that must not
 // change and counts, never on wording. Leftover processes carrying the run's directory are checked and removed at the end.
 
 import { homedir } from "node:os";
@@ -33,6 +33,8 @@ async function main(): Promise<number> {
 	if (args.selftest) return selftest();
 	const w = new World(args.cli, args.model);
 	w.allowNoCache = args.allowNoCache;
+	// whatever happens (a failed step, an exception, a signal), the temp directories go unless --keep
+	if (!args.keep) process.once("exit", () => w.removeDirs());
 	const results: StepResult[] = [];
 	const stop = () => {
 		void w.finish(args.keep).finally(() => process.exit(130));

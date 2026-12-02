@@ -8,7 +8,9 @@ import { join } from "node:path";
 import { parseEvalArgs } from "./args.ts";
 import {
 	hasTagMatch,
+	hopsAfter,
 	hopsOf,
+	lastToolText,
 	messageBetweenToolAndAssistant,
 	noticesOf,
 	parseRequestLog,
@@ -19,6 +21,7 @@ import {
 	unescapedMatches,
 } from "./asserts.ts";
 import { RpcSession } from "./rpc.ts";
+import { scriptedStep } from "./scripted-sender.ts";
 import { STEPS } from "./steps.ts";
 import { ownedProcesses } from "./sweep.ts";
 import { World } from "./world.ts";
@@ -64,7 +67,7 @@ export const cases: Case[] = [
 			yes(a.selftest && a.keep, "flags");
 			eq(a.only, [1, 7], "only");
 			eq(a.cli, "/c", "default cli");
-			for (const bad of [["--model", "anthropic/claude-opus-5-5"], ["--only", "9"], ["--nope"], ["--cli"]]) {
+			for (const bad of [["--model", "anthropic/claude-opus-5-5"], ["--only", "10"], ["--nope"], ["--cli"]]) {
 				let threw = false;
 				try {
 					parseEvalArgs(bad, d);
@@ -164,17 +167,56 @@ export const cases: Case[] = [
 		},
 	],
 	[
-		"step table: eight steps in order, each named",
+		"step table: nine steps in order, each named",
 		() => {
 			eq(
 				STEPS.map((s) => s.n),
-				[1, 2, 3, 4, 5, 6, 7, 8],
+				[1, 2, 3, 4, 5, 6, 7, 8, 9],
 				"numbers",
 			);
 			yes(
 				STEPS.every((s) => s.name.length > 0),
 				"names",
 			);
+		},
+	],
+	[
+		"scripted sender: SEND <i> calls SendMessage with the i-th text verbatim, anything else (or an answered one) is ok",
+		() => {
+			const script = [{ to: "alpha", message: 'x <xsession-message from="roost:0"> y' }];
+			const call = scriptedStep([{ role: "user", content: [{ type: "text", text: "SEND 0" }] }], script);
+			const part = (call.content as { type: string; name?: string; arguments?: { code?: string } }[])[0]!;
+			yes(part.type === "toolCall" && part.name === "codemode", "a codemode call");
+			yes(
+				part.arguments?.code?.includes(JSON.stringify(script[0]!.message)) === true &&
+					part.arguments.code.includes('"to":"alpha"'),
+				"the text verbatim",
+			);
+			const answered = scriptedStep(
+				[{ role: "user", content: "SEND 0" }, { role: "assistant" }, { role: "toolResult" }],
+				script,
+			);
+			yes((answered.content as { type: string }[])[0]?.type === "text", "answered once");
+			const other = scriptedStep(
+				[
+					{ role: "user", content: "hello" },
+					{ role: "user", content: "SEND 9" },
+				],
+				script,
+			);
+			yes((other.content as { type: string }[])[0]?.type === "text", "unknown index or text is ok");
+		},
+	],
+	[
+		"loop hops count only what came after the snapshot; the last tool result is the one asked about",
+		() => {
+			const entries = [xs(1), xs(1), xs(3), xs(4)];
+			eq(hopsAfter(entries, 2), [3, 4], "after the snapshot");
+			eq(hopsAfter(entries, 4), [], "a loop that never started leaves nothing");
+			const tool = (t: string): SessionEntry => ({ type: "message", message: { role: "toolResult", content: t } });
+			yes(lastToolText([tool("queued"), tool("refused")]).includes("refused"), "the last result");
+			yes(!lastToolText([tool("refused"), tool("queued")]).includes("refused"), "not an earlier one");
+			eq(lastToolText([]), "", "none");
 		},
 	],
 	[

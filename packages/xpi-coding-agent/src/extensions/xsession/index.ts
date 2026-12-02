@@ -13,7 +13,8 @@
  */
 
 import type { XsEvent } from "xpi-roost";
-import { isRoostSession } from "xpi-roost/session";
+import { acquireWriterLock, isRoostSession, isScratchSession, releaseWriterLock } from "xpi-roost/session";
+import { getAgentDir } from "../../config.ts";
 import type { ExtensionAPI, ExtensionContext } from "../../core/extensions/types.ts";
 import { Chain } from "./chain.ts";
 import { CHILD_ENV, ChildLink, takeGrant } from "./child.ts";
@@ -46,6 +47,15 @@ export interface XsessionDeps {
 }
 
 const WORKER_WAIT_MS = 3000;
+
+/** `--bg <task>` or `--bg=<task>` on the command line (not `--bg-name`). */
+const handsOverToDaemon = (args: string[]): boolean => {
+	// after `--` everything is a message (`xpi -- --bg` asks the model about "--bg")
+	const end = args.indexOf("--");
+	return (end === -1 ? args : args.slice(0, end)).some((a) => a === "--bg" || a.startsWith("--bg="));
+};
+/** After a failed late registration attempt, turn boundaries do not try again for this long. */
+const LATE_RETRY_COOLDOWN_MS = 30_000;
 
 export function createXsessionExtension(deps: XsessionDeps = {}): (pi: ExtensionAPI) => void {
 	return (pi) => xsession(pi, deps);
@@ -142,6 +152,32 @@ export default function xsession(pi: ExtensionAPI, deps: XsessionDeps = {}): voi
 		markSeen();
 	};
 
+	/**
+	 * A session that started before the daemon registers as soon as the socket file exists: checked (a `stat`, no
+	 * connect while it is missing) on every owner input and every turn boundary while unregistered. `ensure` keeps
+	 * one registration in flight. Nothing here touches the prompt or the context.
+	 */
+	let lateFailedAt = 0;
+	const registerIfDaemonUp = (boundary: boolean) => {
+		const fg = s.fg;
+		if (!on || child || worker || !fg || fg.registered || !inbox) return;
+		// the turn boundaries wait out a cooldown after a failed attempt (a stale socket file, a daemon that will not
+		// start): no process per boundary. An owner input is rare and always tries.
+		if ((boundary && Date.now() - lateFailedAt < LATE_RETRY_COOLDOWN_MS) || !fg.socketExists()) return;
+		// the file's lock may have been held by another process at session_start: look again (the daemon refuses without it)
+		try {
+			if (ctxNow && !lockSessionFile(ctxNow)) {
+				lateFailedAt = Date.now(); // another process holds the file: the same cooldown as a refused registration
+				return;
+			}
+		} catch {
+			return; // a stale context after a session switch
+		}
+		void fg.ensure().catch(() => {
+			lateFailedAt = Date.now();
+		});
+	};
+
 	const sendRuntime = { child, link, nextHops: () => chain.next() };
 	const sessionNames = async (): Promise<string[]> => {
 		try {
@@ -189,12 +225,15 @@ export default function xsession(pi: ExtensionAPI, deps: XsessionDeps = {}): voi
 			if (!on) return undefined;
 			if (event.source === "interactive" || event.source === "rpc") {
 				ownerActed();
-				// started before the daemon and used no tool: the first owner input finds the socket
-				const fg = s.fg;
-				if (!worker && fg && !fg.registered && inbox && fg.socketExists()) void fg.ensure().catch(() => {});
+				// started before the daemon and used no tool: an owner input finds the socket
+				registerIfDaemonUp(false);
 			}
 			return undefined;
 		});
+		// the turn boundaries of a session that is still unregistered: a daemon started since is found
+		pi.on("agent_start", () => registerIfDaemonUp(true));
+		pi.on("turn_end", () => registerIfDaemonUp(true));
+		pi.on("agent_end", () => registerIfDaemonUp(true));
 
 		pi.on("session_info_changed", () => {
 			const fg = s.fg;
@@ -273,7 +312,47 @@ export default function xsession(pi: ExtensionAPI, deps: XsessionDeps = {}): voi
 		});
 	};
 
-	pi.on("session_start", async (_event, ctx) => {
+	/**
+	 * The session file's write lock, taken here before any registration. The daemon verifies a registration by that lock
+	 * (the file's `.lock` names this process), and the roost extension takes it in its own `session_start` handler,
+	 * which runs after this one (extension order, and the memory extension between awaits real I/O): without this, the
+	 * registration could reach the daemon first and be refused. `acquireWriterLock` is re-entrant for this process, so
+	 * roost's later `lock()` finds it and still owns the release. A lock the roost extension never takes (`-builtin:roost`)
+	 * is released here: when the file changes and at shutdown. Releasing twice is harmless (only our own lock is removed).
+	 * False when another live process holds the file: nothing is registered, as the daemon would refuse it.
+	 */
+	let lockedFile: string | undefined;
+	const unlockFile = () => {
+		if (!lockedFile) return;
+		try {
+			releaseWriterLock(lockedFile);
+		} catch {
+			// the directory went away with the session
+		}
+		lockedFile = undefined;
+	};
+	const lockSessionFile = (ctx: ExtensionContext): boolean => {
+		if (process.platform === "win32") return true; // roost does not run there, and the daemon is not asked
+		const file = ctx.sessionManager.getSessionFile();
+		if (!file) return true; // --no-session: verified by pid and start time, no file
+		if (lockedFile && lockedFile !== file) unlockFile();
+		// a /bg hand-off passes through a scratch session that is never locked
+		if (isScratchSession(file, getAgentDir())) return true;
+		try {
+			if (!acquireWriterLock(file).ok) return false;
+		} catch {
+			return false; // an unwritable session directory
+		}
+		lockedFile = file;
+		return true;
+	};
+
+	pi.on("session_start", async (event, ctx) => {
+		// `xpi --bg <task>`: this process only hands the task to the daemon and exits (roost's `session_start` does it, and
+		// takes no write lock: the daemon starts the session file itself). It must neither lock the file nor register. The
+		// flag belongs to the roost extension, which `getFlag` does not let this one read: the command line is checked
+		// (assumed to be the xpi CLI's; an SDK host that embeds xpi has its own argv and no --bg).
+		if (!child && event.reason === "startup" && handsOverToDaemon(process.argv.slice(2))) return;
 		ctxNow = ctx;
 		const printLike = ctx.mode === "print" || ctx.mode === "json";
 		({ on, settings } = compute());
@@ -309,7 +388,10 @@ export default function xsession(pi: ExtensionAPI, deps: XsessionDeps = {}): voi
 		if (!s.fg) s.fg = new ForegroundLink(who(ctx), deps.foreground);
 		else s.fg.rebind(who(ctx), deps.foreground ?? {});
 		const fg = s.fg;
-		if (fg.registered) void fg.reregister().catch(() => {});
+		if (!lockSessionFile(ctx)) return;
+		if (fg.registered)
+			// refused (the file's lock, a claim): the link is then unregistered and a turn boundary tries again
+			void fg.reregister().catch(() => {});
 		else if (inbox && fg.socketExists()) void fg.ensure().catch(() => {});
 	});
 
@@ -318,6 +400,7 @@ export default function xsession(pi: ExtensionAPI, deps: XsessionDeps = {}): voi
 		childLink?.close();
 		childLink = undefined;
 		ctxNow = undefined;
+		unlockFile();
 		// a new, resumed or forked session keeps the connection and registers again; only leaving closes it
 		if (event.reason === "quit" && s.fg) {
 			s.fg.close();

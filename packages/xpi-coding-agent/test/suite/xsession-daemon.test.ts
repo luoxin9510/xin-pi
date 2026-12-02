@@ -117,14 +117,18 @@ async function bob(name = "bob"): Promise<Raw> {
 const of = <K extends DaemonEvent["event"]>(r: Raw, kind: K) =>
 	r.events.filter((e) => e.event === kind) as Extract<DaemonEvent, { event: K }>[];
 
-async function alpha(settings: Record<string, unknown> = {}) {
+async function alpha(settings: Record<string, unknown> = {}, o: { preLock?: boolean } = {}) {
 	const sessionDir = join(work, "sessions");
 	mkdirSync(sessionDir, { recursive: true });
 	const sm = SessionManager.create(work, sessionDir);
 	sm.appendSessionInfo("alpha");
 	const file = sm.getSessionFile() as string;
-	acquireWriterLock(file);
-	locked.push(file);
+	// the roost extension takes this lock in its own session_start, after xsession's: the tests that leave it out
+	// check that xsession does not depend on that order
+	if (o.preLock !== false) {
+		acquireWriterLock(file);
+		locked.push(file);
+	}
 	const notices: string[] = [];
 	harness = await createHarness({
 		initialActiveToolNames: ["wait_tool"],
@@ -157,7 +161,7 @@ async function alpha(settings: Record<string, unknown> = {}) {
 		mode: "tui",
 	});
 	await until(() => slot().fg?.registered === true, 8000);
-	return { harness, notices, address: slot().fg?.address as string };
+	return { harness, notices, address: slot().fg?.address as string, sm };
 }
 
 const textOf = (json: string | undefined): string => {
@@ -166,6 +170,29 @@ const textOf = (json: string | undefined): string => {
 };
 
 describe("builtin:xsession on a real daemon", () => {
+	it("a fresh session registers verified at session_start with no input and no lock taken by anything else; /new registers the new address", async () => {
+		await startDaemon();
+		const a = await alpha({}, { preLock: false });
+		const b = await bob();
+		expect((await b.client.request("xs-list", {})).sessions.map((x) => x.name)).toContain("alpha");
+		const first = a.address;
+		// /new: a new session file, then session_start("new"): the same connection registers the new address
+		a.sm.newSession();
+		locked.push(a.sm.getSessionFile() as string);
+		await (
+			a.harness.session as unknown as { _extensionRunner: { emit(e: unknown): Promise<void> } }
+		)._extensionRunner.emit({
+			type: "session_start",
+			reason: "new",
+		});
+		await until(() => slot().fg?.address !== undefined && slot().fg?.address !== first);
+		const list = await b.client.request("xs-list", {});
+		// the new file has no name of its own: the row carries the project's; the old address is not listed
+		const addresses = list.sessions.map((x) => x.address);
+		expect(addresses).toContain(slot().fg?.address);
+		expect(addresses).not.toContain(first);
+	});
+
 	it("registers verified (the session file's lock), is listed to the other session, and gets a message to an idle turn; the sender hears delivered", async () => {
 		await startDaemon();
 		const a = await alpha();

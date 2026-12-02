@@ -9,7 +9,12 @@ export const hasTagMatch = (text: string): boolean => TAG_OPEN.test(text);
 export interface SessionEntry {
 	type: string;
 	customType?: string;
-	message?: { role?: string; content?: unknown; stopReason?: string; usage?: { cacheRead?: number; input?: number } };
+	message?: {
+		role?: string;
+		content?: unknown;
+		stopReason?: string;
+		usage?: { cacheRead?: number; cacheWrite?: number; input?: number };
+	};
 	content?: unknown;
 	details?: Record<string, unknown>;
 }
@@ -181,6 +186,15 @@ export function cacheReadAfter(entries: SessionEntry[], index: number): number {
 }
 
 export const sha = (text: string): string => createHash("sha256").update(text).digest("hex");
+
+/** Hop counts of the messages of one session after the first `skip` of them (the ones that came before a step began). */
+export const hopsAfter = (entries: SessionEntry[], skip: number): number[] => hopsOf(entries).slice(skip);
+
+/** The text of the last tool result of a session ("" when there is none). */
+export const lastToolText = (entries: SessionEntry[]): string => {
+	const last = [...entries].reverse().find((e) => e.type === "message" && e.message?.role === "toolResult");
+	return last ? JSON.stringify(last.message?.content) : "";
+};
 
 /** Hop counts of the delivered messages of one session, in order. */
 export const hopsOf = (entries: SessionEntry[]): number[] =>

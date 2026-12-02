@@ -414,7 +414,9 @@ keeps every message (state: `<agent dir>/xpi-roost/xsession.json`).
 
 **Who takes part.** A background session joins by itself. A foreground session (a terminal xpi) registers with the
 daemon at start when the daemon is running (a check that its socket file exists, nothing else), otherwise at its first
-`ListAgents` or `SendMessage` (which starts the daemon), or at its first input from you. `xpi -p` and `--mode json`
+`ListAgents` or `SendMessage` (which starts the daemon). A session that started before the daemon registers by itself
+once the daemon's socket file exists: it looks again at every input from you and at the end of every turn, so a daemon
+started later (by another session or by `xpi roost`) finds it without any tool use. `xpi -p` and `--mode json`
 can list and send but register without an inbox, so nothing can be sent to them (`xsession.printInbox: true`, your
 settings only, gives the run an inbox). A session on an xpi without the extension, or with it off, is listed as `off`
 and sends to it are refused.

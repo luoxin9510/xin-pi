@@ -33,6 +33,8 @@ export class RpcSession {
 	exited: number | null | undefined;
 	stderr = "";
 	settled = 0;
+	/** A run is under way (agent_start seen, agent_settled not yet): a session also runs by a message another sent it. */
+	busy = false;
 	private buffer = "";
 	private nextId = 1;
 	private responses = new Map<string, RpcEvent>();
@@ -71,8 +73,11 @@ export class RpcSession {
 				continue;
 			}
 			this.events.push(e);
-			if (e.type === "agent_settled") this.settled++;
-			else if (e.type === "response" && typeof e.id === "string") this.responses.set(e.id, e);
+			if (e.type === "agent_start") this.busy = true;
+			if (e.type === "agent_settled") {
+				this.settled++;
+				this.busy = false;
+			} else if (e.type === "response" && typeof e.id === "string") this.responses.set(e.id, e);
 			else if (e.type === "extension_ui_request" && DIALOGS.has(String(e.method)))
 				this.send({ type: "extension_ui_response", id: e.id, cancelled: true });
 		}
@@ -96,14 +101,22 @@ export class RpcSession {
 		}
 	}
 
-	/** Sends a prompt and waits for the run to settle. */
+	/** Sends a prompt and waits for the run to settle. It first waits for a run another session's message started. */
 	async say(message: string, capMs = 180_000): Promise<void> {
-		const before = this.settled;
-		const id = this.send({ type: "prompt", message });
-		await this.until("the prompt's response", () => this.responses.has(id), 30_000);
-		const r = this.responses.get(id);
-		if (r?.success === false) throw new Error(`${this.name}: prompt refused: ${String(r.error)}`);
-		await this.until("agent_settled", () => this.settled > before, capMs);
+		for (let attempt = 0; ; attempt++) {
+			await this.until("the session to be idle", () => !this.busy, capMs);
+			const before = this.settled;
+			const id = this.send({ type: "prompt", message });
+			await this.until("the prompt's response", () => this.responses.has(id), 30_000);
+			const r = this.responses.get(id);
+			if (r?.success === false) {
+				// a message arrived between the idle check and the prompt: wait again
+				if (attempt < 5 && /already processing/i.test(String(r.error))) continue;
+				throw new Error(`${this.name}: prompt refused: ${String(r.error)}`);
+			}
+			await this.until("agent_settled", () => this.settled > before, capMs);
+			return;
+		}
 	}
 
 	/** Sends a prompt and does not wait for the run (a busy session is steered by others meanwhile). */

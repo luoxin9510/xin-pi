@@ -599,6 +599,24 @@ describe("foreground sessions that leave", () => {
 		expect(h.xs.send(a.who, send("beta", "hi"))).toMatchObject({ status: "queued", to: { address: b2.address } });
 	});
 
+	it("a resumed session (same address) replaces its own tombstone: the name reaches it, and it is listed once", () => {
+		h = harness();
+		const a = h.fg("alpha");
+		const b = h.fg("beta", { session: "/sessions/beta-resume.jsonl" });
+		h.xs.closed(b.wire);
+		expect(h.xs.send(a.who, send("beta", "while gone"))).toMatchObject({
+			status: "offline",
+			to: { address: b.address },
+		});
+		// the process that exited is gone: a new one resumes the same file and registers the same address without a secret
+		const b2 = h.fg("beta", { session: "/sessions/beta-resume.jsonl" });
+		expect(b2.address).toBe(b.address);
+		expect(h.xs.send(a.who, send("beta", "hi"))).toMatchObject({ status: "queued", to: { address: b.address } });
+		expect(b2.of("xs-deliver")).toHaveLength(1);
+		const rows = h.xs.list(a.who, {}).sessions.filter((r) => r.name === "beta");
+		expect(rows).toHaveLength(1);
+	});
+
 	it("a send from a session that left is unauthorized", () => {
 		h = harness();
 		const a = h.fg("alpha");

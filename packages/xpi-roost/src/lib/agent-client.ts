@@ -317,6 +317,9 @@ export class XsessionClient {
 	/** Connects and registers; rejects with the reason when it cannot (the caller reports it, and the session works as before). */
 	async start(): Promise<OpResults["xs-register"]> {
 		this.closed = false;
+		// a backoff timer pending from a dropped connection must not reconnect again behind this attempt
+		clearTimeout(this.retryTimer);
+		this.retryTimer = undefined;
 		return this.attempt();
 	}
 
@@ -383,13 +386,21 @@ export class XsessionClient {
 		const c = this.conn;
 		if (!c || c.isClosed) return this.attempt();
 		const reg = this.o.registration();
-		const address = reg.session ? foregroundAddress(reg.session) : this.registered?.address;
+		const address = reg.session ? foregroundAddress(reg.session) : (this.registered?.address ?? this.lastAddress);
 		const secret = address ? secretsSlot().get(address) : undefined;
-		const r = await c.request("xs-register", {
-			...reg,
-			...(address ? { address } : {}),
-			...(secret ? { secret } : {}),
-		});
+		let r: OpResults["xs-register"];
+		try {
+			r = await c.request("xs-register", {
+				...reg,
+				...(address ? { address } : {}),
+				...(secret ? { secret } : {}),
+			});
+		} catch (err) {
+			// the daemon refused the new address: the session is no longer registered under the old one either (its file is
+			// not the one this session has open), so `connected` is false and the caller registers again from scratch
+			this.registered = undefined;
+			throw err;
+		}
 		this.registered = r;
 		this.lastAddress = r.address;
 		if (r.secret) secretsSlot().set(r.address, r.secret);

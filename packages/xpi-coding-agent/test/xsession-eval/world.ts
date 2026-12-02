@@ -4,10 +4,20 @@
 // is near its expiry, so the copy cannot rotate the original).
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { DaemonClient, processStartToken } from "xpi-roost";
 import { copyUserAuth } from "../subagent/user-auth.ts";
 import { parseSessionFile, type SessionEntry } from "./asserts.ts";
 import { RpcSession } from "./rpc.ts";
@@ -16,6 +26,7 @@ import { sweep } from "./sweep.ts";
 const HERE = dirname(fileURLToPath(import.meta.url));
 /** The request log extension of the memory eval: appends each provider request's shape to MEMORY_EVAL_REQLOG. */
 export const REQUEST_LOG = join(HERE, "..", "memory", "request-log.ts");
+const SCRIPTED_SENDER = join(HERE, "scripted-sender.ts");
 
 export interface StartOptions {
 	/** `xsession` settings of this session's project (a project can only tighten). */
@@ -24,6 +35,11 @@ export interface StartOptions {
 	files?: Record<string, string>;
 	/** Resume the session's earlier file (`--continue`). */
 	resume?: boolean;
+	/**
+	 * A scripted sender (scripted-sender.ts): a faux model, no login, that sends `script[i]` when its owner says
+	 * `SEND <i>`. A genuine xsession session, so what it sends is not held as unverified.
+	 */
+	script?: { to: string; message: string }[];
 }
 
 export class World {
@@ -116,10 +132,13 @@ export class World {
 			name,
 			cli: this.cli,
 			cwd,
-			env: this.env({ MEMORY_EVAL_REQLOG: this.reqLog(name) }),
+			env: this.env({
+				MEMORY_EVAL_REQLOG: this.reqLog(name),
+				...(o.script ? { XS_SCRIPT: JSON.stringify(o.script) } : {}),
+			}),
 			args: [
 				"--model",
-				this.model,
+				o.script ? "scripted/sender" : this.model,
 				"--thinking",
 				"low",
 				"--approve",
@@ -129,6 +148,7 @@ export class World {
 				this.sessionDir(name),
 				"-e",
 				REQUEST_LOG,
+				...(o.script ? ["-e", SCRIPTED_SENDER] : []),
 				...(o.resume ? ["--continue"] : []),
 			],
 		});
@@ -166,8 +186,101 @@ export class World {
 		return execFileSync(this.cli, args, { env: this.env(), encoding: "utf8", timeout: timeoutMs, cwd: this.dir });
 	}
 
+	/** The run's daemon socket in the runtime directory (the file a session stats before it registers), if there is one. */
+	daemonSocket(): string | undefined {
+		try {
+			const f = (readdirSync(this.runtime, { recursive: true }) as string[]).find((x) => {
+				try {
+					return statSync(join(this.runtime, x)).isSocket();
+				} catch {
+					return false;
+				}
+			});
+			return f ? join(this.runtime, f) : undefined;
+		} catch {
+			return undefined;
+		}
+	}
+
+	daemonSocketExists(): boolean {
+		return this.daemonSocket() !== undefined;
+	}
+
+	private probe: DaemonClient | undefined;
+
+	/**
+	 * What `ListAgents` shows now, as names: a probe connection registers as a foreground session without an inbox (so
+	 * it is not listed itself) and lists. Undefined when the daemon cannot be asked (no socket, an error, no answer in
+	 * 5 s): that is not the same as an empty list. The probe is closed by `finish`.
+	 */
+	async listed(): Promise<string[] | undefined> {
+		const within = <T>(p: Promise<T>): Promise<T> =>
+			Promise.race([
+				p,
+				new Promise<never>((_, reject) =>
+					setTimeout(() => reject(new Error("the probe got no answer in 5 s")), 5000),
+				),
+			]);
+		try {
+			if (!this.probe || this.probe.isClosed) {
+				const socket = this.daemonSocket();
+				if (!socket) return undefined;
+				this.probe = await within(DaemonClient.connect(socket));
+				await within(
+					this.probe.request("xs-register", {
+						start: processStartToken(process.pid),
+						pid: process.pid,
+						name: "probe",
+						cwd: this.dir,
+						inbound: "refuse",
+						inbox: false,
+					}),
+				);
+			}
+			const r = await within(this.probe.request("xs-list", {}));
+			return r.sessions.map((x) => x.name);
+		} catch (err) {
+			if (process.env.XS_EVAL_DEBUG) console.error("probe:", (err as Error).message);
+			this.probe?.close();
+			this.probe = undefined;
+			return undefined;
+		}
+	}
+
+	/** Waits until every named session is listed: it has registered with the daemon. */
+	async waitListed(names: string[], capMs = 60_000): Promise<void> {
+		const start = Date.now();
+		for (;;) {
+			const got = await this.listed();
+			if (got && names.every((n) => got.includes(n))) return;
+			if (Date.now() - start > capMs)
+				throw new Error(
+					`${names.join(", ")} not listed in ${capMs / 1000} s (listed: ${got ? got.join(", ") : "unknown, the daemon did not answer"})`,
+				);
+			await new Promise((r) => setTimeout(r, 300));
+		}
+	}
+
+	/** Starts the run's daemon (any `xpi roost` command other than `daemon ...` does) and waits for its socket file. */
+	async startDaemon(capMs = 30_000): Promise<void> {
+		this.xpi(["roost", "ls", "--json"]);
+		const start = Date.now();
+		while (!this.daemonSocketExists()) {
+			if (Date.now() - start > capMs) throw new Error(`the daemon's socket did not appear in ${capMs / 1000} s`);
+			await new Promise((r) => setTimeout(r, 200));
+		}
+	}
+
+	/** Removes the run's temp directories (also called at process exit, so a failure or a signal leaves none). */
+	removeDirs(): void {
+		for (const d of [this.dir, this.runtime])
+			rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+	}
+
 	/** Stops every session of the run, the daemon, and kills what is left; returns what had to be killed. */
 	async finish(keep: boolean): Promise<{ killed: number; left: string[] }> {
+		this.probe?.close();
+		this.probe = undefined;
 		await Promise.all([...this.sessions.values()].map((s) => s.stop()));
 		try {
 			this.xpi(["roost", "daemon", "stop"], 20_000);
@@ -175,10 +288,7 @@ export class World {
 			// no daemon
 		}
 		const left = sweep(this.marker);
-		if (!keep) {
-			for (const d of [this.dir, this.runtime])
-				rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
-		}
+		if (!keep) this.removeDirs();
 		return { killed: left.length, left: left.map((p) => `${p.pid} ${p.command}`) };
 	}
 }
