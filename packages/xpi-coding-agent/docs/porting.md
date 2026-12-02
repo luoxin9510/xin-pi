@@ -604,7 +604,10 @@ command line (`src/cli.ts`) and their library (`src/lib/`), plus the hub (`src/h
   the `xpi roost` command line (`ls`, `attach`, `logs`, `log`, `reply`, `stop`, `rm`, `respawn`, `restart`, `daemon ...`). See
   [Background Sessions](roost.md). Waiting rows (spec 02): a report with `waitingFor: "wake"` and `wake` stores `wakeAt`
   (state, durable), the daemon ends the worker meanwhile and starts it again at `wakeAt` (`armWake`/`fireWake`/`noteWake`
-  in `daemon/main.ts`, rebuilt in `loadJobs`); see [A session that waits](roost.md#a-session-that-waits).
+  in `daemon/main.ts`, rebuilt in `loadJobs`); see [A session that waits](roost.md#a-session-that-waits). The daemon also
+  has an event sink (`lib/sink.ts`) and a notifier (`lib/notify.ts`: `roost.notifyCommand`, see [Notify me](roost.md#notify-me))
+  and the daemon's part of cross-session messaging (`lib/xsession*.ts`, the `xs-*` ops: xsession, the guide's
+  "Phase 3"), whose session side is a later unit.
 - **Depends on**: no other unit, and nothing of the host agent. Host capabilities: node-pty, unix sockets, detached
   child processes, and a CLI that can start a session from an argv with a session file (`buildLaunch`,
   `lib/dispatch.ts`).
@@ -614,12 +617,14 @@ command line (`src/cli.ts`) and their library (`src/lib/`), plus the hub (`src/h
   variables, the worker's argv and flags), listed in "What to copy and what to rewrite" of the roost guide; the caller
   of `runRoostCli` (agent directory, daemon and host entries, detach key).
 - **Verify**: `npm run test:roost` in `packages/xpi-roost` (real daemons and PTYs, no model).
+- **Turn off the notifier**: leave `roost.notifyCommand` unset (the default). The `xs-*` ops stay in the daemon and are idle
+  until a session joins.
 - **Linux**: node-pty has no Linux prebuild and compiles at install (python3, make, a C++ compiler); CI runs
   `npm rebuild node-pty` after an install that skipped scripts. Sockets go to `$XDG_RUNTIME_DIR/xpi-roost-<key>`
   (`/run/user/<uid>` under systemd-logind), else `/tmp/xpi-roost-<uid>/<key>`; socket paths are kept to 100 bytes.
   **macOS**: there is no `XDG_RUNTIME_DIR`, so sockets go under `/tmp`; node-pty ships a prebuild whose `spawn-helper`
   can lose its execute bit, which the host sets again (`fixSpawnHelper`, `src/host/main.ts`).
-- **Guide**: [Porting roost](../../xpi-roost/docs/porting.md), steps 1 to 8 and "Platform notes".
+- **Guide**: [Porting roost](../../xpi-roost/docs/porting.md), steps 1 to 8, "Phase 3: xsession" (the daemon's part) and "Platform notes".
 
 ### schedules
 

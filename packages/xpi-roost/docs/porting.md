@@ -12,7 +12,8 @@
 How background sessions work in xin-pi, for an engineer who rebuilds them in another host agent. It replaces
 pi-roost's `docs/porting.md` (written in Chinese against pi-roost v0.1.21, main `890cbe9`), cut to what xin-pi has:
 phase 1's daemon, PTY host, `xpi roost`, hub and session side, and phase 2's schedules and login service
-([Phase 2: schedules](#phase-2-schedules)). Everything pi-roost had beyond that is listed in [Left out](#left-out)
+([Phase 2: schedules](#phase-2-schedules)), and phase 3's messages between sessions
+([Phase 3: xsession](#phase-3-xsession), the daemon's part). Everything pi-roost had beyond that is listed in [Left out](#left-out)
 with the decision that cut it; pi-roost's own document stays in its repository for those parts.
 
 The code: `packages/xpi-roost` (the core, the command line and the hub) and `builtin:roost`
@@ -360,6 +361,77 @@ Constants: a tick every 15 s (`ROOST_SCHEDULE_TICK_MS` for tests), a 5-minute fl
 (`SCHEDULES_MAX`), a task of 64 KiB at most (`TASK_MAX_BYTES`), three ended runs kept (`RUNS_KEPT`), catch-up within
 7 days (`CATCH_UP_MS`), 15 s for a daemon stopped by `launchctl bootout` to let go of its lock (`lib/service.ts`).
 
+## Phase 3: xsession
+
+Messages between this user's xpi sessions and the daemon's own notifications. Spec `.scratch/xpi-xsession/01-xsession.md`
+(its decisions in `.scratch/xpi-xsession/decisions.md`); built in two PRs after the spec: the daemon and protocol (this
+part), then the session side (the two tools, the wrapper, the escaping, push delivery, `/inbox`, the hub's count). It
+brings back what roost decision 6 left out "with agent teams, later": pi-roost's M9 and M43/M50 (`peer_register`, `send`,
+`watch`), cut to what xsession decided, not copied. What stays out: `spawn`, `handback`, the task board, the `roost_*`
+tool names and the `agentMax*` limits.
+
+**The daemon owns every message.** It resolves names, enforces the limits, applies the inbound policy it knows, keeps
+the queues and mailboxes and sends *structured* events; it never writes text a model reads (the session side's
+`wrap.ts` is the one place that does). The engine is `lib/xsession.ts` (`createXsession`: no sockets and no processes, the
+daemon hands it a `Wire` per connection and the facts about jobs, so tests drive it with a manual clock), the file is
+`lib/xsession-store.ts`, idle notices `lib/xsession-watch.ts`, the event sink `lib/sink.ts`, the command notifier
+`lib/notify.ts`, the clients `Reporter` and `XsessionClient` in `lib/agent-client.ts`, and the facts both sides share
+(names, addresses, limits, `parseTo`) in `lib/protocol.ts`. The ops are `xs-register`, `xs-join`, `xs-update`, `xs-list`,
+`xs-send`, `xs-ack`, `xs-inbox`, `xs-release`, `xs-delegate` and `xs-child`; the events `xs-deliver`, `xs-held` and
+`xs-note` ([protocol.md](protocol.md), "Messages between sessions"). The protocol version stays 1: an older daemon answers
+`unknown op`.
+
+**What differs from pi-roost.**
+
+- **Callers.** A fourth caller kind, `foreground`: a connection that `xs-register`ed, or a subagent child that presented a
+  delegation (it only lists and sends). It is not called `peer` because the daemon's `Conn.peer` is the job a connection
+  reports for. The `xs-*` ops are refused to the person (the hub, the CLI: a model that runs `xpi roost ...` in bash
+  cannot message as anyone) and to an unregistered agent; a foreground connection is refused every old op but `ping`.
+- **Identity.** A background session is verified by its job token (the `report` that bound its connection) and joins with
+  `xs-join`, which carries no token. A foreground one is verified like pi-roost's `peer_register` (the session file's write
+  lock names `pid`) *and* by the process start time recorded in that lock (the M78 check, so a reused pid or a stale lock
+  fails); without a file the daemon only checks that `pid` lives (and `start`, when given) and the registration is
+  unverified, so what it sends is held at the receiver. `from` and `name` always come from the daemon's table.
+- **Address claims.** The first registration of an address returns a random secret (32 bytes); only its SHA-256 is kept
+  (in `xsession.json`). A claim on an address with a live connection, or one waiting out the reconnect grace after a daemon
+  restart, must present it (`unauthorized`, "address in use"). A claim on an address whose owner left is a fresh
+  registration. The grace is 120 s counted from the new daemon being ready (`ROOST_XS_GRACE_MS` shortens it in tests).
+  This holds for cooperative clients, not against a hand-written socket client of the same user (the spec's security model).
+- **Delivery.** Push: `xs-deliver` in `seq` order (per receiver, kept across restarts); the message stays `queued` until
+  the receiver's `xs-ack delivered`, and is sent again after every reconnect. The sender is told at once what happened
+  (the result of `xs-send`) and later by a note (`delivered`, `held`, `released`, `denied`, `expired`, `failed`). Notes of a
+  background session are kept until acked; a foreground session that is gone loses its own.
+- **Limits** (the daemon's, per sender address): duplicate text to one session 60 s, 30 sends a minute (an idle
+  subscription counts), 20 waiting, 20 held (the new one is refused), 20 in a mailbox, `hops` over 8 dropped. The hop count
+  is set by the sending extension, so it holds for cooperative clients.
+- **Held, mailbox, offline.** `inbound` is `accept`, `hold` or `refuse` (the session sends its effective value; the daemon
+  keeps each background job's last one in `xsession.json` so a project's `refuse` still applies while the job is down, and
+  falls back to the user's own `xsession.inbound`). An ended or reaped background session has a mailbox (7 days): a message
+  never starts a session, it waits until the owner starts it and it joins. An exited foreground session is `offline`; its
+  name and address are remembered for one hour (a tombstone).
+- **Idle notices** (`xsession-watch.ts`): one notice at the next busy-to-idle change, or `ended`, or `idle-expired` after
+  12 hours, armed by the message that came with the subscription so the stale idle report cannot fire it.
+- **The sink and the notifier** (decision 22). `lib/sink.ts` carries what the daemon sees (`state` where `noteState` runs,
+  `removed`, `held`, `gone`, and a foreground session's `status`); the idle notices and `lib/notify.ts` subscribe to it. The
+  notifier runs the user's `roost.notifyCommand` (`/bin/sh -c`, detached, in the home directory, 15 s then SIGKILL, 4 at a
+  time, the same `(id, event, text)` not twice in 60 s) with the event in `ROOST_NOTIFY_EVENT`, `_ID`, `_NAME`, `_CWD`,
+  `_TEXT` and nothing of the session in the command text. A question waits `notifySettleSeconds` to still be true,
+  finished and failed wait 2 s, and a failure is skipped while the daemon will restart the session. The three `notify*`
+  keys are user only and are read again when the settings file changes.
+- **Persistence.** `<state dir>/xsession.json` (0600, atomic; an unreadable file is moved aside as `.bad-<time>`): the
+  messages (their text only while queued, held or in a mailbox), subscriptions, notes, tombstones, the secrets' hashes,
+  each job's last `inbound`, the `seqs` and what a foreground session said about itself (so a restart still knows its
+  name while it reconnects). Messages answered as queued, held or kept, notes and subscriptions are written durably before
+  the daemon answers (M35).
+- **What the host provides** (for the session side, PR 3): a way to hold a connection to the daemon for a foreground
+  session (`XsessionClient`), `Reporter`'s `xs` hooks for a worker, and the fields the tools need in the results
+  (`SendResult`, `AgentRow`, `MsgRow`).
+
+Constants: 16,000 characters a message, 200 for a summary or a preview, 80 for a name, 60 s duplicate window, 30 a minute,
+20 waiting / held / mailbox, 8 hops, 20 subscriptions of 12 h, queued 24 h, held 24 h (`xsession.holdHours`, 1 to 168),
+mailbox 7 days (`xsession.mailboxDays`, 1 to 30), tombstone 1 h, ended sessions listed 48 h in pages of 50, `/inbox`
+history 50 entries for 24 h, notes of 500 characters, 120 s reconnect grace (`XS_LIMITS` in `lib/protocol.ts`).
+
 ## Settings
 
 The `"roost"` section of `settings.json` (decision 9), read by the adapter and the hub through xpi's settings and by
@@ -376,7 +448,12 @@ user-only keys. `roost.json` is not read.
 | `groupBy` | `"state"` | the hub (Ctrl+S writes it to the user's file) |
 | `fullscreen`, `rowDetails` | `true`, `true` | the hub |
 | `notify` | `"auto"` (`"osc9"`, `"osc777"`, `"bell"`, `"off"`) | the hub |
+| `notifyCommand`, `notifyOn`, `notifySettleSeconds` | `""` (none), all of `needs_input`, `done`, `failed`, `held`, `10` (0 to 300) | the daemon's notifier (user only; read again when the file changes) |
 | `presets` | none; `{name: {model, thinking, dir}}`, merged by name, a project's wins; `/preset save` writes the user's | the hub |
+
+The `"xsession"` block, as the daemon reads it from the user's file: `inbound` (`accept`, `hold`, `refuse`; anything else is
+`hold`; what an ended background session that never joined falls back to), `holdHours` and `mailboxDays`. The session
+side reads the block too (`enabled`, `inbound`, `printInbox`; PR 3).
 
 ## Constants
 
@@ -400,9 +477,15 @@ user-only keys. `roost.json` is not read.
 | Respawn before attach | 15 s for the host socket | `lib/resume.ts` |
 | `/bg` waits for a tool | 10 s | `foreground.ts` `TOOL_WAIT_MS` |
 | Double press to detach | 1 s | `detach-keys.ts` `DOUBLE_PRESS_MS` |
+| Messages (xsession) | 16,000 characters; 60 s duplicate; 30 a minute; 20 waiting, held, mailbox; 8 hops; 120 s grace | `lib/protocol.ts` `XS_LIMITS` |
+| Idle notice | 12 h, 20 a session | `XS_LIMITS.watchMs`, `watchesMax` |
+| Held, queued, mailbox lifetime | 24 h, 24 h, 7 days | `holdHours`, `XS_LIMITS.queuedMs`, `mailboxDays` |
+| Tombstone, listed ended sessions | 1 h, 48 h | `XS_LIMITS.tombstoneMs`, `listedMs` |
+| The xsession sweep | every 5 s | `lib/xsession.ts` (`ROOST_XS_TICK_MS`) |
+| Notify command | 15 s, 4 at a time, 60 s repeat, 2 s for done and failed | `lib/notify.ts` |
 
 The daemon also reads tuning variables, for tests: `ROOST_REAP_MINUTES`, `ROOST_REAP_CHECK_MS`, `ROOST_CLEANUP_DAYS`,
-`ROOST_CLEANUP_CHECK_MS`, `ROOST_RESUME_DELAYS_MS`, `ROOST_SHELL_KEEP_MS`, `ROOST_STOP_WAIT_MS`; and `ROOST_PARENT_PID` marks a test's
+`ROOST_CLEANUP_CHECK_MS`, `ROOST_RESUME_DELAYS_MS`, `ROOST_SHELL_KEEP_MS`, `ROOST_STOP_WAIT_MS`, `ROOST_XS_GRACE_MS`, `ROOST_XS_TICK_MS`; and `ROOST_PARENT_PID` marks a test's
 processes (M78).
 
 ## Build and packaging
@@ -481,10 +564,10 @@ templates, subagent auto-close.
 | What | pi-roost | Decision |
 |---|---|---|
 | Resume after an interruption (`autoResume`) | M38 | phase 2 decision 1: not ported, phase 1 already behaves as Claude Code does |
-| Messages between sessions, peers, `handback`, `send`, `spawn` | M9, M50 | decision 6 (with agent teams); item 5 |
-| Watches | M43 | decision 6 (with agent teams); item 5 |
-| The `roost_*` agent tools and the `agentMax*` limits | M9 | decision 6 (with agent teams) |
-| A foreground session in the hub (`peer_register`) | M9 | decision 5; item 15 |
+| Messages between sessions and peers, watches | M9, M43, M50 | came back as xsession (`.scratch/xpi-xsession/01-xsession.md`, [Phase 3: xsession](#phase-3-xsession)): `peer_register` is `xs-register`, `send` is `xs-send`, a watch is an idle subscription |
+| `handback`, `spawn` | M9, M50 | decision 6 (with agent teams); xsession decision 12: not now |
+| The `roost_*` agent tool names and the `agentMax*` limits | M9 | decision 6; xsession names its two tools `ListAgents` and `SendMessage` and takes pi-roost's numbers as `XS_LIMITS` |
+| A foreground session in the hub (`peer_register`) | M9 | decision 5; item 15; a foreground session takes part in messaging (`xs-register`) but is still not a hub row |
 | Subagents in the hub, the subagent panel and transcript view, `list --subagents` | M12, M13, M19 | decision 3; item 4 |
 | The task board and workspaces (`/tasks`, `/workspaces`, `xpi roost review`, verify, merge, PRs from tasks) | M47, M52, M54 to M60, M64 to M66 | decision 6 (only if the owner asks); item 5 |
 | The concierge and standing orders | M44 to M46 | decision 6 (only if the owner asks); item 5 |

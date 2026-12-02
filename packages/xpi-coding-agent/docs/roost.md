@@ -350,6 +350,59 @@ runs, the left arrow detaches instead (see [Attach and detach](#attach-and-detac
 
 A background session (and a print run) cannot answer the [memory](memory.md) start-check question, so it does not load uncommitted store changes or a store history that moved outside the program; it builds its index from the last commit the memory extension recorded and leaves the question for the next interactive session. It can still write memory (through the same gate and guard).
 
+## Notify me
+
+The daemon can tell you when a session needs you, finishes or fails, and when a message from another session waits for
+you, with the hub closed. Set a command; the daemon runs it, once per event. (The hub's own terminal notifications,
+`notify`, work only while the hub is open and not attached; they are a different setting and keep their meaning.)
+
+```json
+{
+  "roost": {
+    "notifyCommand": "/usr/bin/osascript -e 'display notification (system attribute \"ROOST_NOTIFY_TEXT\") with title \"xpi\" subtitle (system attribute \"ROOST_NOTIFY_NAME\")'",
+    "notifyOn": ["needs_input", "done", "failed", "held"],
+    "notifySettleSeconds": 10
+  }
+}
+```
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `notifyCommand` | none | A shell command (`/bin/sh -c`). Empty or not set: the daemon notifies nothing. Your settings only. |
+| `notifyOn` | all four | `"needs_input"` (a session waits for an answer, a dialog or its first task), `"done"`, `"failed"`, `"held"` (a message from another session is held for you). |
+| `notifySettleSeconds` | `10` (0 to 300) | A `needs_input` runs the command only if the session is still waiting for the same thing after this many seconds. A session that finished or failed waits 2 seconds. A state that changes back in the delay cancels it. |
+
+A session that crashes and will be restarted by the daemon is not reported as failed; it is when the restarts run out and
+it stays failed. A scheduled run notifies like any session. The settings are read again when the file changes: no
+restart is needed.
+
+**What the command gets.** Only the environment, never the command text, so what a session says cannot become part of
+the command:
+
+| Variable | Value |
+|---|---|
+| `ROOST_NOTIFY_EVENT` | `needs_input`, `done`, `failed` or `held` |
+| `ROOST_NOTIFY_ID` | the session's job id (for `held`, the receiving session's address) |
+| `ROOST_NOTIFY_NAME` | its name |
+| `ROOST_NOTIFY_CWD` | its directory |
+| `ROOST_NOTIFY_TEXT` | the question, the summary, the error, or the held message's first line, at most 200 characters, control characters and `;` replaced by spaces |
+
+It runs detached with its output ignored, in your home directory, and is killed after 15 seconds; at most 4 run at a time
+(the rest are logged and dropped), and the same event with the same text is not run twice within 60 seconds. A command that
+fails is noted in the daemon's log (`xpi roost daemon logs`) and nothing else. The daemon has the environment of whatever
+started it (a login service has almost none), so use absolute paths.
+
+Two recipes. On macOS, read the text from the environment inside the AppleScript, as above (`system attribute`); never
+put `$ROOST_NOTIFY_TEXT` into the AppleScript source or an `-e` string, because AppleScript would run it as code. To a
+phone with a push relay (here ntfy; the shell expands the variables as data inside the quoted argument):
+
+```json
+{ "roost": { "notifyCommand": "/usr/bin/curl -s --max-time 10 -d \"$ROOST_NOTIFY_EVENT: $ROOST_NOTIFY_NAME: $ROOST_NOTIFY_TEXT\" https://ntfy.sh/your-private-topic" } }
+```
+
+To get neither the hub's notifications nor the daemon's, set `notify` to `"off"` **and** leave `notifyCommand` unset;
+either one alone leaves the other on.
+
 ## Settings
 
 The `roost` block of `settings.json` (see [Settings](settings.md#background-sessions)):
@@ -364,6 +417,9 @@ The `roost` block of `settings.json` (see [Settings](settings.md#background-sess
 | `fullscreen` | `true` | `/agents` covers the conversation; `false`: in place of the editor |
 | `rowDetails` | `true` | each row shows its model and context use |
 | `notify` | `"auto"` | how the hub makes the terminal notify when a session needs input or finishes: `"osc9"`, `"osc777"`, `"bell"` or `"off"` |
+| `notifyCommand` | none | a command the daemon runs when a session needs you, finishes, fails or holds a message for you (your settings only; see [Notify me](#notify-me)) |
+| `notifyOn` | all four | which of `"needs_input"`, `"done"`, `"failed"` and `"held"` it runs for (your settings only) |
+| `notifySettleSeconds` | `10` | how long a question must still wait before it runs (0 to 300; your settings only) |
 | `inheritEnv` | `true` | the session starts with this shell's environment; `false`: only the login basics, `LC_*` and `envAllowList` |
 | `envAllowList` | `[]` | variables carried even when `inheritEnv` is off or `envDenyList` names them |
 | `envDenyList` | `[]` | variables never carried; `"PREFIX*"` names a prefix |
@@ -379,7 +435,7 @@ so `xpi roost` inside it reaches the same daemon.
 
 - **State**: `<agent dir>/xpi-roost/`: one directory per session in `jobs/` (its record, its state, its last screen,
   its command list), the running hosts (`roster.json`), the schedules (`schedules.json`), the event log
-  (`events.jsonl`) and the daemon's log (`daemon.log`). The agent directory is `~/.pi/agent` unless `XPI_CODING_AGENT_DIR` says
+  (`events.jsonl`), the messages between sessions with their mailboxes (`xsession.json`) and the daemon's log (`daemon.log`). The agent directory is `~/.pi/agent` unless `XPI_CODING_AGENT_DIR` says
   otherwise.
 - **Sockets**: `$ROOST_RUNTIME_DIR`, else `$XDG_RUNTIME_DIR/xpi-roost-<key>`, else `/tmp/xpi-roost-<uid>/<key>`, one
   per agent directory.
@@ -496,7 +552,8 @@ tells its attached terminal why it ended (`restart`). A session that does not co
 Background sessions came from pi-roost; this version has its daemon, `xpi roost`, the hub, the session side and
 schedules. Not here: sessions resuming on their own after a machine restart (left out: restarting unattended can repeat
 half-done work; reply to a session or `xpi roost respawn` it instead); a schedule whose task is a shell command or an
-agent definition; messages between sessions and watches (with agent teams, later); subagents in the hub (each session
+agent definition; sessions that message each other (the daemon's part is built, see `xsession.json`; the tools a session
+uses to send and list, and `/inbox`, come next); subagents in the hub (each session
 shows its own); the task board and workspaces, the concierge, worktree isolation, pull request status, fan-out and
 `/compare`, sessions from agent definitions, terminal agents other than xpi, the summary model, pi-mobile and telemetry.
 The list, with the decision behind each, is in [Left out](../../xpi-roost/docs/porting.md#left-out). pi-roost's state

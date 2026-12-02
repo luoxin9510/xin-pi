@@ -871,16 +871,16 @@ Args:
 
 | Field | Type | Required | Limit | |
 |---|---|---|---|---|
-| `session` | `string` | no |  | The session file; the address follows it. Without one (`--no-session`, `-p` in memory) the daemon checks only `pid`, and `start` when given. |
+| `session` | `string` | no | <= 4096 chars | The session file; the address follows it. Without one (`--no-session`, `-p` in memory) the daemon checks only `pid`, and `start` when given. |
 | `pid` | `integer` | yes |  | The process. |
-| `start` | `string` | no |  | The process's start time as `ps -o lstart=` prints it (checked against the process when given). |
+| `start` | `string` | no | <= 100 chars | The process's start time as `ps -o lstart=` prints it (checked against the process when given). |
 | `name` | `string` | yes | 1-80 chars, longer is cut | The session's name, sanitised. |
-| `cwd` | `string` | yes | >= 1 chars |  |
+| `cwd` | `string` | yes | 1-4096 chars, longer is cut | The session's directory. |
 | `inbound` | `"accept" \| "hold" \| "refuse"` | yes |  | The effective inbound policy of this session. |
 | `inbox` | `boolean` | yes |  | false: sends only (print mode); not listed and takes no deliveries. |
-| `build` | `string` | no |  | The build id of the code it runs. |
-| `address` | `string` | no |  | The address to take again (a session without a file): `roost:f<7 hex>`. |
-| `secret` | `string` | no |  | The registration secret of an earlier registration of this address. |
+| `build` | `string` | no | <= 100 chars | The build id of the code it runs. |
+| `address` | `string` | no | <= 40 chars | The address to take again (a session without a file): `roost:f<7 hex>`. |
+| `secret` | `string` | no | <= 128 chars | The registration secret of an earlier registration of this address. |
 
 Result:
 
@@ -929,7 +929,7 @@ Args:
 | Field | Type | Required | Limit | |
 |---|---|---|---|---|
 | `name` | `string` | no | 1-80 chars, longer is cut | A foreground session's new name. |
-| `cwd` | `string` | no |  |  |
+| `cwd` | `string` | no | 1-4096 chars, longer is cut |  |
 | `inbound` | `"accept" \| "hold" \| "refuse"` | no |  | The receiver's policy for messages from other sessions (tightening order accept < hold < refuse). |
 | `status` | `"busy" \| "idle" \| "blocked"` | no |  | A foreground session's state; a background session's comes from its reports. |
 
@@ -945,7 +945,7 @@ Args:
 
 | Field | Type | Required | Limit | |
 |---|---|---|---|---|
-| `cursor` | `string` | no |  | The `next` of a previous result. |
+| `cursor` | `string` | no | <= 20 chars | The `next` of a previous result. |
 
 Result:
 
@@ -965,7 +965,7 @@ Args:
 
 | Field | Type | Required | Limit | |
 |---|---|---|---|---|
-| `to` | `string` | yes | >= 1 chars (trimmed) | A name, `name [ref]` or `roost:<8 hex>`; exact, case-sensitive. |
+| `to` | `string` | yes | 1-300 chars (trimmed), longer is cut | A name, `name [ref]` or `roost:<8 hex>`; exact, case-sensitive. |
 | `message` | `string` | no | 1-16000 chars (trimmed), longer is refused (`too_long`) | Trimmed; longer than 16,000 characters is `dropped: too_long`. Required unless `notify_when_idle`. |
 | `summary` | `string` | no | <= 200 chars, longer is cut | One line for the receiver's list. |
 | `notify_when_idle` | `boolean` | no |  | One notice when the target next goes idle or ends. |

@@ -20,15 +20,15 @@ root `tsc`, biome and check scripts cover it unchanged.
 
 | pi-roost | xpi-roost | |
 |---|---|---|
-| `lib/agent-client.ts` | `src/lib/agent-client.ts` | split: `Reporter` and `jobIdentity` only; `RoostAgent` (the protocol client class, M31), `call` and the peer items (`agentItems`, `ack` `exact`) cut, decision 6 |
+| `lib/agent-client.ts` | `src/lib/agent-client.ts` | split: `Reporter` and `jobIdentity` only; `RoostAgent` (the protocol client class, M31), `call` and the peer items (`agentItems`, `ack` `exact`) cut, decision 6. Xsession (PR 2): `Reporter` gains `xs` (`xs-join` after each reconnect, `xs-*` events, `xsRequest`) and `XsessionClient` serves a foreground session (pi-roost's `peer_register` as `xs-register`, with the registration secret and a reconnect with backoff) |
 | `lib/agents.ts` | | cut: starting a session from an agent definition (M18), decision 6 |
 | `lib/atomic.ts` | `src/lib/atomic.ts` | ported |
 | `lib/attach.ts` | `src/lib/attach.ts` | ported; `REPAINT_MARKER` cut (M14, dead with a current host; the session side does not repaint, decision 11). PR 2: the hardcoded Ctrl+Z scan replaced by the caller's matcher over whole keys (decision 11), `DetachScanner` holds a key split over reads (any kind) until whole, a lone ESC still sent at once; the runtime directory is checked before connecting |
 | `lib/board.ts` | | cut: task board (M47), decision 6 |
-| `lib/callers.ts` | `src/lib/callers.ts` | split: three caller kinds (Person, Session, Unregistered agent); the `Concierge` kind, the foreground/background session forms, the task and order action rows and the peer ops cut, decision 6. Phase 2: the schedule ops, the person's only |
+| `lib/callers.ts` | `src/lib/callers.ts` | split: three caller kinds (Person, Session, Unregistered agent); the `Concierge` kind, the foreground/background session forms, the task and order action rows and the peer ops cut, decision 6. Phase 2: the schedule ops, the person's only. Xsession: a fourth caller kind, `foreground` (a connection that `xs-register`ed, or a subagent child with a delegation), and the `xs-*` rows |
 | `lib/client.ts` | `src/lib/client.ts` | ported; `packageRoot`, `daemonEntry` and `hostEntry` replaced by `DaemonStart` (the agent directory and the two entry files come from the caller, decision 7). Phase 2: `daemonCommand` and `daemonLocation` (what the daemon runs, shared with the login service) and `daemonElsewhere` (`other_runtime_dir`) |
 | `lib/clock.ts` | `src/lib/clock.ts` | ported (phase 2): the schedules' clock |
-| `lib/comms.ts` | | cut: messages between sessions (M50), decision 6 |
+| `lib/comms.ts` | `src/lib/xsession.ts`, `src/lib/xsession-store.ts` | xsession (PR 2): the envelope, the queue with cumulative acks, the 30-a-minute limiter, the 60 s duplicate window and the 20 waiting become the daemon's engine (structured events, no text for a model), with a hop count, held messages, mailboxes, receipts and `xsession.json`. Not copied: starting an ended job on a message (a message waits in the mailbox), `handback`, `spawn`, the `roost_*` tools |
 | `lib/concierge-module.ts` | | cut: concierge (M44 to M46), decision 6 |
 | `lib/concierge.ts` | | cut: concierge, decision 6 |
 | `lib/config.ts` | `src/lib/config.ts` | split: the `"roost"` section of `settings.json` (decision 9); `roost.json`, its paths and writers, the `agentProfiles`, concierge, `autoResume`, `subagentAutoClose`, `defaultToAgentsView`, `dispatchAgent`, `agentMax*` and summary-model keys cut; a preset keeps `model`, `thinking` and `dir` |
@@ -53,7 +53,7 @@ root `tsc`, biome and check scripts cover it unchanged.
 | `lib/proc.ts` | `src/lib/proc.ts` | ported (not named in T3's list) |
 | `lib/profiles.ts` | | cut: terminal-agent profiles (M30), decision 6 |
 | `lib/project-config.ts` | | cut: a task workspace's project settings (M54 to M60), decision 6 |
-| `lib/protocol-schema.ts` | `src/lib/protocol-schema.ts` | split: decision 4's eighteen ops; the peer, send, handback, spawn, watch, task and concierge schemas and the rows and fields that served them cut. Phase 2: `schedules`, `schedule-add`, `schedule-edit` (new), `schedule-rm`, `schedule-pause`, `schedule-run` |
+| `lib/protocol-schema.ts` | `src/lib/protocol-schema.ts` | split: decision 4's eighteen ops; the peer, send, handback, spawn, watch, task and concierge schemas and the rows and fields that served them cut. Phase 2: `schedules`, `schedule-add`, `schedule-edit` (new), `schedule-rm`, `schedule-pause`, `schedule-run`. Xsession: `xs-register`, `xs-join`, `xs-update`, `xs-list`, `xs-send`, `xs-ack`, `xs-inbox`, `xs-release`, `xs-delegate`, `xs-child` and their shapes |
 | `lib/protocol.ts` | `src/lib/protocol.ts` | split: the capabilities and events of phase 1 |
 | `lib/resume.ts` | `src/lib/resume.ts` | ported (PR 2): `ensureLive`, the starting frame (AT-1) and `resumePrompt` (M5a: a failed run attached to is respawned with "Continue where you left off."). Phase 1 cuts the daemon resuming on its own, not this |
 | `lib/review.ts` | | cut: workspaces (M58), decision 6 |
@@ -71,7 +71,8 @@ root `tsc`, biome and check scripts cover it unchanged.
 | `lib/usage.ts` | `src/lib/usage.ts` | ported |
 | `lib/version.ts` | `src/lib/version.ts` | ported (reads this package's version) |
 | `lib/view-model.ts` | `src/lib/view-model.ts` | split: the "ready" group, task/profile rows and the subagent tree cut; the title says xpi agents |
-| `lib/watches.ts` | | cut: watches (M43), decision 6 |
+| `lib/watches.ts` | `src/lib/xsession-watch.ts` | xsession (PR 2): the idle subscription (12 h, 20 a session) as one notice at the next busy-to-idle change or when the target ends, armed by the message that came with it; read from the daemon's event sink (`src/lib/sink.ts`) |
+| (new) | `src/lib/sink.ts`, `src/lib/notify.ts` | xsession decision 22: the daemon's event sink and its command notifier (`roost.notifyCommand`) |
 | `lib/worker-state.ts` | `src/lib/worker-state.ts` | ported |
 | `lib/workspace-env.ts` | `src/lib/workspace-env.ts` | ported (`__ROOST_ENV__` markers, `ROOST_PROBE_DIR`) |
 | `lib/workspace-view.ts`, `lib/workspace.ts`, `lib/worktree.ts` | | cut: workspaces and worktree isolation (M10, M54 to M60), decision 6 |
@@ -80,7 +81,7 @@ root `tsc`, biome and check scripts cover it unchanged.
 
 | pi-roost | xpi-roost | |
 |---|---|---|
-| `daemon/main.ts` | `src/daemon/main.ts` | split: decision 4's ops, `events` included; settings from `<agent dir>/settings.json` `"roost"`; DM-5 restart of a crashed agent process with its delays and budget, a session whose host is gone ends (no M38, phase 2 decision 1); phase 2's schedules (the tick, runs, retention, `schedules.json`); no board, workspaces, concierge, orders, watches, messages, peers, `handback`, profiles, PR polling, worktree isolation, agent-definition dispatch, subagent auto-close or telemetry |
+| `daemon/main.ts` | `src/daemon/main.ts` | split: decision 4's ops, `events` included; settings from `<agent dir>/settings.json` `"roost"`; DM-5 restart of a crashed agent process with its delays and budget, a session whose host is gone ends (no M38, phase 2 decision 1); phase 2's schedules (the tick, runs, retention, `schedules.json`); xsession's `xs-*` ops, the sink and the notifier (messages and idle notices, not `handback` or `spawn`); no board, workspaces, concierge, orders, `handback`, profiles, PR polling, worktree isolation, agent-definition dispatch, subagent auto-close or telemetry |
 | `host/main.ts` | `src/host/main.ts` | split: no telemetry, no profile jobs (term signals, `term.json`, the `input` op), no repaint marker; `fixSpawnHelper` kept (decision 8); a session gets its roost's location (decision 7) |
 | `hub/agent-view.ts` | `src/hub/agent-view.ts` | split (PR 4), on xpi-tui: the list (pin, reorder, grouping, filter), peek with the reply box and the session's commands (M48, M61), attach (M21, M22), new session, stop, rm, rename, resume and the model choice (M23), usage (M24), marks and batches (M25), steer and follow-up (M28), presets (model, thinking, directory: M27), the log, the help. xpi supplies `connect`, `isDetachKey`/`detachKeyName` (decision 11) and `builtins` (T18; the "reply" class is new: an extension command a session's worker runs). Cut (decision 6): the task board, workspaces, review, concierge and standing orders, fan-out and `/compare`, agent definitions and profiles (`a:`, `/profile`), worktrees (`/worktree`), PR status (`#N`), the subagent rows (decision 3), Ctrl+N, Ctrl+Y, Ctrl+E, `?` questions; their keys gone from the help. The header reads "xpi agents". New (PR 4 review): `selfId` (a session's own row, marked and never attached, stopped or deleted), a failing `commands()` gives none, a rejected `savePreset`/`onGroupBy` is said. Phase 2: `/schedule` (add, or the list) and the `↻ <schedule>` row marker |
 | `hub/overlay-host.ts`, `hub/task-editor.ts`, `hub/text.ts`, `hub/theme.ts` | `src/hub/` | ported (PR 4); the overlay host without the board's reads |
@@ -139,7 +140,8 @@ root `tsc`, biome and check scripts cover it unchanged.
 | (new) | `test/cli-version.test.ts` | the version warning (the CLI's version mocked, the daemon real) |
 | (new) | `test/resume.test.ts` | `resumePrompt` and the respawn `ensureLive` asks for |
 | `client-order.test.ts` | `test/client-order.test.ts` | ported |
-| `comms.test.ts`, `tool-fields.test.ts`, `watches.test.ts` | | cut: messages, agent tools, watches, decision 6 |
+| `comms.test.ts`, `watches.test.ts` | `test/xsession.test.ts`, `test/xsession-store.test.ts`, `test/xsession-watch.test.ts`, `test/xsession-daemon.test.ts`, `test/notify.test.ts` | rewritten for xsession (PR 2), engine tests with a manual clock and fake connections, daemon tests with a real daemon and fake sessions on its socket |
+| `tool-fields.test.ts` | | cut: the agent tools, decision 6 |
 | `compare-overlay.test.ts` | | cut: M26, decision 6 |
 | `concierge.test.ts`, `concierge-module.test.ts`, `concierge-overlay.test.ts` | | cut: concierge, decision 6 |
 | `config.test.ts` | `test/config.test.ts` | split: rewritten for the `"roost"` section and the user-only keys |
@@ -221,13 +223,14 @@ Only `ROOST_*` is read (decision 9). The renames of what phase 1 keeps:
 | `PI_ROOST_SHELL_KEEP_MS` | `ROOST_SHELL_KEEP_MS` |
 | `PI_ROOST_RESUME_DELAYS_MS` | `ROOST_RESUME_DELAYS_MS` (the DM-5 restart delays) |
 | `PI_ROOST_SCHEDULE_TICK_MS` | `ROOST_SCHEDULE_TICK_MS` (phase 2, tests) |
+| (new) | `ROOST_XS_GRACE_MS`, `ROOST_XS_TICK_MS` (xsession, tests: the 120 s reconnect grace, the 5 s sweep) |
 | `__PI_ROOST_ENV__`, `__PI_ROOST_END__` (probe markers, not variables) | `__ROOST_ENV__`, `__ROOST_END__` |
 
 New: `ROOST_AGENT_DIR`, the agent directory a roost belongs to (decision 7). The client that starts the daemon sets
 it with `ROOST_HOME`, `ROOST_RUNTIME_DIR` and `ROOST_HOST_ENTRY`; a session also gets `XPI_CODING_AGENT_DIR`.
 
 Gone with their features: `PI_ROOST_CONFIG_DIR` and `ROOST_CONFIG_DIR` (`roost.json`, decision 9),
-`PI_ROOST_CONCIERGE_*`, `PI_ROOST_WATCH_TTL_MS`, `PI_ROOST_PR_POLL_MS`, `PI_ROOST_GH`,
+`PI_ROOST_CONCIERGE_*`, `PI_ROOST_WATCH_TTL_MS` (the 12 h of an idle notice is a constant now), `PI_ROOST_PR_POLL_MS`, `PI_ROOST_GH`,
 `PI_ROOST_PREPARED_MS`, `PI_ROOST_HAND_MERGE_MS`, `PI_ROOST_FG_CLAIM_GRACE_MS`, `PI_ROOST_AUTO_CLOSE_MS`,
 `PI_ROOST_CHILD`, `ROOST_ROLE`, `ROOST_TASK_ID`, `ROOST_WORKTREE`, `ROOST_BRANCH`, `ROOST_BASE`,
 `ROOST_VERIFY_LOG`, `ROOST_TELEMETRY`, `ROOST_PI_PACKAGE`, `ROOST_EVAL_DIR`.
