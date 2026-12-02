@@ -2,8 +2,14 @@
 // (`<agent dir>/settings.json`) and a project's. Unknown keys are ignored; a bad file or
 // section is skipped. The daemon reads the user's section itself; xpi's own settings code
 // reads and writes it for the extension and the hub.
+import { statSync } from "node:fs";
 import { join } from "node:path";
 import { readJson } from "./atomic.ts";
+import { INBOUND_MODES, type InboundMode } from "./protocol-schema.ts";
+
+/** What the daemon's notifier can tell the owner (decision 22). */
+export const NOTIFY_EVENTS = ["needs_input", "done", "failed", "held"] as const;
+export type NotifyEvent = (typeof NOTIFY_EVENTS)[number];
 
 export interface RoostConfig {
 	leftArrowOpensAgents: boolean;
@@ -28,6 +34,12 @@ export interface RoostConfig {
 	notify: "auto" | "osc9" | "osc777" | "bell" | "off";
 	/** M27: saved choices for new sessions, by name (the user's and a project's, merged). */
 	presets?: Record<string, Preset>;
+	/** xsession decision 22: a command the daemon runs when a session needs you, finished, failed or holds a message (empty: none). User only. */
+	notifyCommand: string;
+	/** Which of those the command is told about. User only. */
+	notifyOn: NotifyEvent[];
+	/** Seconds a "needs input" waits to still be true before the command runs (0 to 300). User only. */
+	notifySettleSeconds: number;
 }
 
 /** M27: what a preset sets for new sessions; everything is optional. */
@@ -77,7 +89,15 @@ function presetsFrom(v: unknown): Record<string, Preset> | undefined {
  * Keys a project's settings may not set: a cloned repository must not choose which of
  * your environment reaches its sessions.
  */
-export const USER_ONLY = ["envAllowList", "inheritEnv", "envDenyList", "workspaceEnv"] as const;
+export const USER_ONLY = [
+	"envAllowList",
+	"inheritEnv",
+	"envDenyList",
+	"workspaceEnv",
+	"notifyCommand",
+	"notifyOn",
+	"notifySettleSeconds",
+] as const;
 
 export const DEFAULTS: RoostConfig = {
 	leftArrowOpensAgents: true,
@@ -91,6 +111,9 @@ export const DEFAULTS: RoostConfig = {
 	fullscreen: true,
 	rowDetails: true,
 	notify: "auto",
+	notifyCommand: "",
+	notifyOn: [...NOTIFY_EVENTS],
+	notifySettleSeconds: 10,
 };
 
 /** The keys of a "roost" section that are well formed. */
@@ -115,6 +138,10 @@ export function pickConfig(raw: unknown): Partial<RoostConfig> {
 	if (typeof r.fullscreen === "boolean") out.fullscreen = r.fullscreen;
 	if (typeof r.rowDetails === "boolean") out.rowDetails = r.rowDetails;
 	if (r.groupBy === "state" || r.groupBy === "directory") out.groupBy = r.groupBy;
+	if (typeof r.notifyCommand === "string") out.notifyCommand = r.notifyCommand.trim();
+	if (Array.isArray(r.notifyOn)) out.notifyOn = NOTIFY_EVENTS.filter((e) => (r.notifyOn as unknown[]).includes(e));
+	if (typeof r.notifySettleSeconds === "number" && r.notifySettleSeconds >= 0 && r.notifySettleSeconds <= 300)
+		out.notifySettleSeconds = r.notifySettleSeconds;
 	const presets = presetsFrom(r.presets);
 	if (presets) out.presets = presets;
 	if (
@@ -164,5 +191,58 @@ export function envPolicy(config: Pick<RoostConfig, "envAllowList" | "inheritEnv
 		inheritEnv: config.inheritEnv,
 		envDenyList: config.envDenyList,
 		workspaceEnv: config.inheritEnv ? config.workspaceEnv : "off",
+	};
+}
+
+// -- xsession: what the daemon reads of the user's `"xsession"` block ----------------------
+
+export interface XsessionConfig {
+	/** The user's own inbound policy: what an ended background session that never joined falls back to. */
+	inbound: InboundMode;
+	/** Hours a held message waits for its owner (1 to 168). */
+	holdHours: number;
+	/** Days a message waits in the mailbox of an ended session (1 to 30). */
+	mailboxDays: number;
+}
+
+export const XSESSION_DEFAULTS: XsessionConfig = { inbound: "accept", holdHours: 24, mailboxDays: 7 };
+
+/** The well formed keys of an `"xsession"` section. A value of `inbound` that is not one of the three is `hold` (spec: it fails closed). */
+export function pickXsession(raw: unknown): XsessionConfig {
+	const out = { ...XSESSION_DEFAULTS };
+	if (!raw || typeof raw !== "object") return out;
+	const r = raw as Record<string, unknown>;
+	if (r.inbound !== undefined)
+		out.inbound = INBOUND_MODES.includes(r.inbound as InboundMode) ? (r.inbound as InboundMode) : "hold";
+	const inRange = (v: unknown, lo: number, hi: number): v is number => typeof v === "number" && v >= lo && v <= hi;
+	if (inRange(r.holdHours, 1, 168)) out.holdHours = r.holdHours;
+	if (inRange(r.mailboxDays, 1, 30)) out.mailboxDays = r.mailboxDays;
+	return out;
+}
+
+/**
+ * The user's settings as the daemon uses them: read again when the file's modification time or size changes, so a
+ * change applies without a restart (xsession decision 22), and not at each use.
+ */
+export function userSettingsReader(
+	agentDir: string | undefined,
+): () => { roost: RoostConfig; xsession: XsessionConfig } {
+	const file = agentDir ? join(agentDir, "settings.json") : undefined;
+	let key = "";
+	let cached = { roost: mergeConfig(undefined, undefined), xsession: pickXsession(undefined) };
+	return () => {
+		let now = "none";
+		try {
+			if (file) {
+				const st = statSync(file);
+				now = `${st.mtimeMs}:${st.size}`;
+			}
+		} catch {}
+		if (now !== key) {
+			key = now;
+			const all = file ? readJson<Record<string, unknown>>(file) : undefined;
+			cached = { roost: mergeConfig(all?.roost, undefined), xsession: pickXsession(all?.xsession) };
+		}
+		return cached;
 	};
 }

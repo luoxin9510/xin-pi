@@ -15,7 +15,9 @@ export type EventKind =
 	/** A job's record was removed. */
 	| "removed"
 	/** Phase 2: a schedule started a run (why: due, catch-up, now) or skipped one (why: skip, text: the reason). */
-	| "schedule";
+	| "schedule"
+	/** xsession: a message between sessions was held, delivered, released or turned away (`why` is its state; `who` the sender). */
+	| "message";
 
 export interface RoostEvent {
 	seq: number;
@@ -196,6 +198,8 @@ export function eventLine(e: RoostEvent): string {
 			return e.why === "skip"
 				? `schedule ${e.who ?? e.name} skipped${e.text ? `: ${e.text}` : ""}`
 				: `schedule ${e.who ?? "?"} started ${e.name}${e.why ? ` (${e.why})` : ""}`;
+		case "message":
+			return `${e.who ?? "?"} → ${e.name} (${e.why ?? "message"})${e.text ? `: ${e.text}` : ""}`;
 		default:
 			return `${e.kind} ${e.name}`;
 	}

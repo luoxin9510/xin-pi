@@ -2,7 +2,7 @@
 import type { JobRow, ScheduleRow } from "./protocol.ts";
 import { agoText, untilText } from "./schedule.ts";
 import { truncateToWidth, visibleWidth } from "./text-width.ts";
-import { ageOf, groupOf, sentenceOf, shortPath } from "./view-model.ts";
+import { ageOf, groupOf, sentenceOf, shortPath, unreadMark } from "./view-model.ts";
 
 const ORDER = { pinned: 0, "needs-input": 1, working: 2, completed: 3 } as const;
 const oneLine = (s: string) =>
@@ -31,7 +31,7 @@ export function formatList(rows: JobRow[], opts: ListOptions = {}): string {
 		id: r.id,
 		state: `${r.pid !== null ? "●" : "∙"} ${state(r)}`,
 		// phase 2: a scheduled run says its schedule
-		name: oneLine(r.schedule ? `${r.name} ← ${r.schedule}` : r.name),
+		name: oneLine([r.schedule ? `${r.name} ← ${r.schedule}` : r.name, unreadMark(r)].filter(Boolean).join(" ")),
 		age: ageOf(r, now),
 		what: oneLine(r.state === "blocked" && r.question ? r.question : sentenceOf(r)),
 		dir: shortPath(r.cwd, opts.home),

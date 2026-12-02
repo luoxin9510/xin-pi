@@ -11,7 +11,12 @@ export type Caller =
 	| { kind: "person" }
 	| { kind: "unregistered" }
 	/** A session the daemon runs, known by the job whose report it sent. */
-	| { kind: "session"; id: string };
+	| { kind: "session"; id: string }
+	/**
+	 * xsession: a foreground xpi that registered (`xs-register`), or a subagent child that presented a delegation
+	 * (`child`): it only messages. Not called `peer`: `Conn.peer` is the job a connection reports for.
+	 */
+	| { kind: "foreground"; address: string; child?: boolean };
 
 export type CallerKind = Caller["kind"];
 
@@ -20,10 +25,17 @@ export type CallerKind = Caller["kind"];
  * is an agent but is not known (yet) is an Unregistered agent; one that never said is the
  * Person (the socket is the user's own).
  */
-export function callerOf(conn: { peer?: { id: string }; agentSide?: boolean }): Caller {
+export function callerOf(conn: {
+	peer?: { id: string };
+	agentSide?: boolean;
+	fg?: { address: string };
+	child?: { address: string };
+}): Caller {
 	const p = conn.peer;
-	if (!p) return conn.agentSide ? { kind: "unregistered" } : { kind: "person" };
-	return { kind: "session", id: p.id };
+	if (p) return { kind: "session", id: p.id };
+	if (conn.fg) return { kind: "foreground", address: conn.fg.address };
+	if (conn.child) return { kind: "foreground", address: conn.child.address, child: true };
+	return conn.agentSide ? { kind: "unregistered" } : { kind: "person" };
 }
 
 export interface Refusal {
@@ -35,17 +47,26 @@ export interface Policy {
 	person: Rule;
 	session: Rule;
 	unregistered: Rule;
+	foreground: Rule;
 }
 
 export type PolicyKey = Op;
 
 const unsupported = (message: string): Refusal => ({ code: "unsupported", message });
+const unauthorized = (message: string): Refusal => ({ code: "unauthorized", message });
 
 const HUBS = unsupported("this is the hub's and the CLI's: a session reports and takes replies");
 const FEED = unsupported("the event feed is read by the hub and the CLI, not by sessions");
 
-const anyone: Policy = { person: "allow", session: "allow", unregistered: "allow" };
-const personOnly: Policy = { person: "allow", session: HUBS, unregistered: HUBS };
+const XS = unauthorized(
+	"messages are for sessions: a background session that joined, or a foreground xpi that registered",
+);
+
+/** A foreground session's connection only messages: it does not dispatch, list or reply (`ping` is the exception). */
+const anyone: Policy = { person: "allow", session: "allow", unregistered: "allow", foreground: HUBS };
+const personOnly: Policy = { person: "allow", session: HUBS, unregistered: HUBS, foreground: HUBS };
+/** xsession: for the session and the foreground caller; refused to the person and an unregistered agent. */
+const messaging: Policy = { person: XS, session: "allow", unregistered: XS, foreground: "allow" };
 
 export const POLICY: Record<PolicyKey, Policy> = {
 	// identifying: a worker's hello and report, a job's ack (each checks its token)
@@ -53,7 +74,7 @@ export const POLICY: Record<PolicyKey, Policy> = {
 	report: anyone,
 	ack: anyone,
 	// reading the roost
-	ping: anyone,
+	ping: { ...anyone, foreground: "allow" },
 	list: anyone,
 	resolve: anyone,
 	status: anyone,
@@ -75,7 +96,19 @@ export const POLICY: Record<PolicyKey, Policy> = {
 	"schedule-rm": personOnly,
 	"schedule-pause": personOnly,
 	"schedule-run": personOnly,
-	events: { person: "allow", session: FEED, unregistered: FEED },
+	events: { person: "allow", session: FEED, unregistered: FEED, foreground: FEED },
+	// xsession: a foreground xpi registers (anyone: that is how a connection becomes one) and a child presents its token
+	"xs-register": { ...anyone, foreground: "allow" },
+	"xs-child": { ...anyone, foreground: "allow" },
+	// a background session joins on the connection that proved its job token with report
+	"xs-join": { person: XS, session: "allow", unregistered: XS, foreground: XS },
+	"xs-update": messaging,
+	"xs-list": messaging,
+	"xs-send": messaging,
+	"xs-ack": messaging,
+	"xs-inbox": messaging,
+	"xs-release": messaging,
+	"xs-delegate": messaging,
 };
 
 /** The row an op takes, or undefined for an op not in the table. */
