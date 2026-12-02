@@ -20,6 +20,7 @@ import {
 } from "../src/core/cache-warmer.ts";
 import { type SessionEntry, SessionManager, type UsageEntry } from "../src/core/session-manager.ts";
 import type { CacheWarmingMode } from "../src/core/settings-manager.ts";
+import { anthropicTestModel } from "./anthropic-test-model.ts";
 
 const model: Model<Api> = {
 	...getBuiltinModel("anthropic", "claude-opus-4-6"),
@@ -276,7 +277,7 @@ describe("held prefix", () => {
 		expect(off.warmer.heldStatus).toBeUndefined();
 
 		const budget: Model<Api> = {
-			...getBuiltinModel("anthropic", "claude-sonnet-4-5"),
+			...anthropicTestModel(),
 			promptCache: { short: 300, long: 3600 },
 		};
 		const budgeted = setup();

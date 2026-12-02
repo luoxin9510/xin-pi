@@ -19,6 +19,7 @@ import {
 import { SessionManager } from "../src/core/session-manager.ts";
 import { SettingsManager } from "../src/core/settings-manager.ts";
 import { VIRTUAL_MODEL_API } from "../src/core/virtual-models.ts";
+import { anthropicTestModel } from "./anthropic-test-model.ts";
 import { createModelRegistry, getModelRuntime } from "./model-runtime-test-utils.ts";
 import { createTestResourceLoader } from "./utilities.ts";
 
@@ -827,7 +828,7 @@ describe("default model selection", () => {
 
 	describe("persisted default model scoping", () => {
 		const tempDirs: string[] = [];
-		const sonnet = getModel("anthropic", "claude-sonnet-4-5")!;
+		const sonnet = anthropicTestModel();
 		const opus = getModel("anthropic", "claude-opus-4-8")!;
 
 		afterEach(() => {

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Provider } from "xpi-ai";
-import { getModel } from "xpi-ai/compat";
+import { getBuiltinModels } from "xpi-ai/providers/all";
 import { AuthStorage } from "../src/core/auth-storage.ts";
 import { ModelRuntime } from "../src/core/model-runtime.ts";
 import { DefaultResourceLoader } from "../src/core/resource-loader.ts";
@@ -12,8 +12,16 @@ import { createAgentSession } from "../src/core/sdk.ts";
 import { SessionManager } from "../src/core/session-manager.ts";
 import { SettingsManager } from "../src/core/settings-manager.ts";
 
+// The override applies to models resolved through the registry, so the test needs a catalog
+// model; any Anthropic entry serves, which keeps it independent of upstream retiring ids.
+function anthropicTestModel() {
+	const [model] = getBuiltinModels("anthropic");
+	if (!model) throw new Error("The generated catalog has no Anthropic models");
+	return model;
+}
+
 function nativeAnthropicProvider(baseUrl: string): Provider {
-	const model = { ...getModel("anthropic", "claude-sonnet-4-5")!, baseUrl };
+	const model = { ...anthropicTestModel(), baseUrl };
 	return {
 		id: "anthropic",
 		name: "Native Anthropic",
@@ -70,7 +78,7 @@ describe("AgentSession dynamic provider registration", () => {
 		const { session } = await createAgentSession({
 			cwd: tempDir,
 			agentDir,
-			model: getModel("anthropic", "claude-sonnet-4-5")!,
+			model: anthropicTestModel(),
 			settingsManager,
 			sessionManager,
 			modelRuntime,
