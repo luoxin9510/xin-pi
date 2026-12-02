@@ -4,12 +4,12 @@ import { join } from "node:path";
 import { Type } from "typebox";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AssistantMessage, ToolResultMessage } from "xpi-ai/compat";
-import { getModel } from "xpi-ai/compat";
 import { defineTool } from "../src/core/extensions/types.ts";
 import { createAgentSession } from "../src/core/sdk.ts";
 import { SessionManager } from "../src/core/session-manager.ts";
 import { SettingsManager } from "../src/core/settings-manager.ts";
 import { exportSessionForShare } from "../src/modes/interactive/session-share.ts";
+import { anthropicTestModel } from "./anthropic-test-model.ts";
 import { assistantMsg, userMsg } from "./utilities.ts";
 
 describe("JSONL share export", () => {
@@ -28,7 +28,7 @@ describe("JSONL share export", () => {
 		const { session } = await createAgentSession({
 			cwd: tempDir,
 			agentDir: join(tempDir, "agent"),
-			model: getModel("anthropic", "claude-sonnet-4-5")!,
+			model: anthropicTestModel(),
 			settingsManager: SettingsManager.inMemory(),
 			sessionManager,
 			tools: ["share_tool"],

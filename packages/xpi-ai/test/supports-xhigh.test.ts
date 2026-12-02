@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { getModel, getSupportedThinkingLevels } from "../src/compat.ts";
+import { anthropicBudgetModel } from "./anthropic-budget-model.ts";
 
 describe("getSupportedThinkingLevels", () => {
 	it("includes max but not xhigh for Anthropic Opus 4.6 on anthropic-messages API", () => {
@@ -78,11 +79,11 @@ describe("getSupportedThinkingLevels", () => {
 		expect(getSupportedThinkingLevels(model!)).not.toContain("off");
 	});
 
-	it("does not include xhigh or max for Claude Sonnet 4.5", () => {
-		const model = getModel("anthropic", "claude-sonnet-4-5");
-		expect(model).toBeDefined();
-		expect(getSupportedThinkingLevels(model!)).not.toContain("xhigh");
-		expect(getSupportedThinkingLevels(model!)).not.toContain("max");
+	// A fixture: Claude Sonnet 4.5 left the generated catalog when models.dev retired it.
+	it("does not include xhigh or max for a budget-thinking Claude model without a level map", () => {
+		const levels = getSupportedThinkingLevels(anthropicBudgetModel());
+		expect(levels).not.toContain("xhigh");
+		expect(levels).not.toContain("max");
 	});
 
 	it.each([
