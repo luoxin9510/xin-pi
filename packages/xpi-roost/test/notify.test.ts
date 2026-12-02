@@ -219,7 +219,7 @@ describe("settings", () => {
 		t.sink.emit({ kind: "held", id: "a", name: "n", cwd: "", text: "t" });
 		await new Promise((r) => setTimeout(r, 100));
 		expect(existsSync(out)).toBe(false);
-		t.cfg.notifyCommand = `env > '${out}'`;
+		t.cfg.notifyCommand = `env > '${out}.tmp' && mv '${out}.tmp' '${out}'`;
 		t.cfg.notifyOn = ["done"];
 		t.sink.emit({ kind: "held", id: "a", name: "n", cwd: "", text: "t" });
 		t.change("j1", { state: "blocked", status: "idle", waitingFor: "question", question: "q" });
@@ -316,7 +316,7 @@ describe("the command's contract", () => {
 	});
 
 	it("runs in the directory it is given (the user's home in the daemon) with the notify variables in its environment", async () => {
-		const t = setup({ notifyCommand: `pwd > '${out}.cwd'; env > '${out}'` });
+		const t = setup({ notifyCommand: `pwd > '${out}.cwd' && env > '${out}.tmp' && mv '${out}.tmp' '${out}'` });
 		t.sink.emit({ kind: "held", id: "x", name: "n", cwd: "", text: "t" });
 		await waitFor(() => existsSync(out));
 		expect(readFileSync(`${out}.cwd`, "utf8").trim().endsWith(dir.split("/").pop()!)).toBe(true);
@@ -327,7 +327,7 @@ describe("the command's contract", () => {
 		const t = setup({ notifyCommand: `echo x >> '${out}'` });
 		const held = { kind: "held", id: "a", name: "n", cwd: "", text: "same" } as const;
 		t.sink.emit(held);
-		await waitFor(() => existsSync(out));
+		await waitFor(() => existsSync(out) && readFileSync(out, "utf8").includes("x"));
 		t.sink.emit(held);
 		t.m.advance(59_000);
 		t.sink.emit(held);
