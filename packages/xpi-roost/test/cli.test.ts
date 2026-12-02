@@ -252,7 +252,9 @@ describe("xpi roost", () => {
 	}, 30_000);
 
 	it("daemon status says when the daemon runs under another runtime directory", async () => {
-		const elsewhere = join(agentDir, "rt-elsewhere");
+		// short, outside the (long, on macOS) temp directory: the daemon's unix sockets live in it and a socket path
+		// over the platform's limit (104 bytes on macOS) makes the daemon fail to start
+		const elsewhere = mkdtempSync(join(process.platform === "win32" ? tmpdir() : "/tmp", `${TEST_DIR_PREFIX}rt-`));
 		made.push(elsewhere);
 		// a daemon started by another environment (e.g. the login service with another XDG_RUNTIME_DIR)
 		const env = { ...process.env, ROOST_RUNTIME_DIR: elsewhere, ROOST_AGENT_DIR: agentDir };
