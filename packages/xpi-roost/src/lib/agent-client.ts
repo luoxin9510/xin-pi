@@ -317,6 +317,9 @@ export class XsessionClient {
 	/** Connects and registers; rejects with the reason when it cannot (the caller reports it, and the session works as before). */
 	async start(): Promise<OpResults["xs-register"]> {
 		this.closed = false;
+		// a backoff timer pending from a dropped connection must not reconnect again behind this attempt
+		clearTimeout(this.retryTimer);
+		this.retryTimer = undefined;
 		return this.attempt();
 	}
 

@@ -183,7 +183,8 @@ Checked on main (the worktree of this spec) and in `~/Developer/pi-roost`.
   it is not registered, the same `stat` is repeated on **every owner input and every `agent_start`, `turn_end` and
   `agent_end`** (decision 27), and the session registers as soon as the socket file exists: a foreground session that
   started before the daemon becomes reachable at its next turn boundary even when it never uses a tool. One registration
-  is in flight at a time; nothing of this touches the prompt or the context. Re-registered on every `session_start` (new, resume, fork, reload) and after every reconnect. The connection stays
+  is in flight at a time; after a failed attempt the turn boundaries (not an owner input) wait 30 s before trying again, so a
+  stale socket file costs no process per turn; nothing of this touches the prompt or the context. Re-registered on every `session_start` (new, resume, fork, reload) and after every reconnect. The connection stays
   open; its closing is the session's exit.
 - **Foreground status**: the session sends `xs-update {status}`: `busy` on `agent_start`, `idle` on `agent_end`, and
   `blocked` while a dialog is open or a `/bg` hand-off is moving (the two states in which deliveries wait). So `ListAgents`
@@ -1070,8 +1071,8 @@ asserts on structure and side effects, not wording (AGENTS.md). Steps:
    above the model's cache minimum, so the run's system prompt plus history is padded (a fixed filler in the first user
    message) to be safely above it, and the assertion is skipped with a reason when the minimum is not met.
 8. **Late daemon** (decision 27): the main steps start the daemon before the sessions (they test delivery, not the start
-   order). Here a session starts with no daemon, the daemon is started afterwards, the session's next turn ends with no
-   tool use, and a message from another session reaches it.
+   order). Here a session starts with no daemon, the daemon is started afterwards, the daemon starts while a run with tool
+   calls is under way, the owner types nothing more, and a message from another session reaches it after the run ends.
 9. Check for leftover daemons and hosts afterwards (the `ps` line in AGENTS.md) and remove only the run's.
 
 The suite lives under `packages/xpi-coding-agent/test/xsession/real/` with its own `test:xsession:real` script, in the

@@ -93,3 +93,5 @@ Approval: the owner approved the spec on 2026-12-02 ("批准，开始实现").
     no connect while it is missing) on every owner input and on `agent_start`, `turn_end` and `agent_end`, and registers
     as soon as the socket exists (one registration in flight). No watcher on the socket directory: the event-driven
     retries are enough.
+    Turn boundaries wait 30 s after a failed attempt (a stale socket file); an owner input always tries, because a fresh
+    session's file gets its write lock only with its first turn and a registration at `session_start` can fail on that.

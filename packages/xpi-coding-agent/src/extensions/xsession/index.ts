@@ -46,6 +46,8 @@ export interface XsessionDeps {
 }
 
 const WORKER_WAIT_MS = 3000;
+/** After a failed late registration attempt, turn boundaries do not try again for this long. */
+const LATE_RETRY_COOLDOWN_MS = 30_000;
 
 export function createXsessionExtension(deps: XsessionDeps = {}): (pi: ExtensionAPI) => void {
 	return (pi) => xsession(pi, deps);
@@ -147,10 +149,17 @@ export default function xsession(pi: ExtensionAPI, deps: XsessionDeps = {}): voi
 	 * connect while it is missing) on every owner input and every turn boundary while unregistered. `ensure` keeps
 	 * one registration in flight. Nothing here touches the prompt or the context.
 	 */
-	const registerIfDaemonUp = () => {
+	let lateFailedAt = 0;
+	const registerIfDaemonUp = (boundary: boolean) => {
 		const fg = s.fg;
-		if (!on || child || worker || !fg || fg.registered || !inbox || !fg.socketExists()) return;
-		void fg.ensure().catch(() => {});
+		if (!on || child || worker || !fg || fg.registered || !inbox) return;
+		// the turn boundaries wait out a cooldown after a failed attempt (a stale socket file, a daemon that will not
+		// start): no process per boundary. An owner input is rare and always tries (a fresh session's file may only get
+		// its write lock at the first input, which a registration at `session_start` could not show).
+		if ((boundary && Date.now() - lateFailedAt < LATE_RETRY_COOLDOWN_MS) || !fg.socketExists()) return;
+		void fg.ensure().catch(() => {
+			lateFailedAt = Date.now();
+		});
 	};
 
 	const sendRuntime = { child, link, nextHops: () => chain.next() };
@@ -201,14 +210,14 @@ export default function xsession(pi: ExtensionAPI, deps: XsessionDeps = {}): voi
 			if (event.source === "interactive" || event.source === "rpc") {
 				ownerActed();
 				// started before the daemon and used no tool: an owner input finds the socket
-				registerIfDaemonUp();
+				registerIfDaemonUp(false);
 			}
 			return undefined;
 		});
 		// the turn boundaries of a session that is still unregistered: a daemon started since is found
-		pi.on("agent_start", () => registerIfDaemonUp());
-		pi.on("turn_end", () => registerIfDaemonUp());
-		pi.on("agent_end", () => registerIfDaemonUp());
+		pi.on("agent_start", () => registerIfDaemonUp(true));
+		pi.on("turn_end", () => registerIfDaemonUp(true));
+		pi.on("agent_end", () => registerIfDaemonUp(true));
 
 		pi.on("session_info_changed", () => {
 			const fg = s.fg;

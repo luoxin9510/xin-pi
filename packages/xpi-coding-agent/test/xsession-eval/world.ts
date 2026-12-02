@@ -17,6 +17,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { DaemonClient, processStartToken } from "xpi-roost";
 import { copyUserAuth } from "../subagent/user-auth.ts";
 import { parseSessionFile, type SessionEntry } from "./asserts.ts";
 import { RpcSession } from "./rpc.ts";
@@ -175,18 +176,66 @@ export class World {
 		return execFileSync(this.cli, args, { env: this.env(), encoding: "utf8", timeout: timeoutMs, cwd: this.dir });
 	}
 
-	/** Whether the run's daemon has a socket file in the runtime directory (what a session stats before it registers). */
-	daemonSocketExists(): boolean {
+	/** The run's daemon socket in the runtime directory (the file a session stats before it registers), if there is one. */
+	daemonSocket(): string | undefined {
 		try {
-			return (readdirSync(this.runtime, { recursive: true }) as string[]).some((f) => {
+			const f = (readdirSync(this.runtime, { recursive: true }) as string[]).find((x) => {
 				try {
-					return statSync(join(this.runtime, f)).isSocket();
+					return statSync(join(this.runtime, x)).isSocket();
 				} catch {
 					return false;
 				}
 			});
+			return f ? join(this.runtime, f) : undefined;
 		} catch {
-			return false;
+			return undefined;
+		}
+	}
+
+	daemonSocketExists(): boolean {
+		return this.daemonSocket() !== undefined;
+	}
+
+	private probe: DaemonClient | undefined;
+
+	/**
+	 * What `ListAgents` shows now, as names: a probe connection registers as a foreground session without an inbox (so
+	 * it is not listed itself) and lists. Empty when the daemon is not up. The probe is closed by `finish`.
+	 */
+	async listed(): Promise<string[]> {
+		try {
+			if (!this.probe || this.probe.isClosed) {
+				const socket = this.daemonSocket();
+				if (!socket) return [];
+				this.probe = await DaemonClient.connect(socket);
+				await this.probe.request("xs-register", {
+					start: processStartToken(process.pid),
+					pid: process.pid,
+					name: "probe",
+					cwd: this.dir,
+					inbound: "refuse",
+					inbox: false,
+				});
+			}
+			const r = await this.probe.request("xs-list", {});
+			return r.sessions.map((x) => x.name);
+		} catch (err) {
+			if (process.env.XS_EVAL_DEBUG) console.error("probe:", (err as Error).message);
+			this.probe?.close();
+			this.probe = undefined;
+			return [];
+		}
+	}
+
+	/** Waits until every named session is listed: it has registered with the daemon. */
+	async waitListed(names: string[], capMs = 60_000): Promise<void> {
+		const start = Date.now();
+		for (;;) {
+			const got = await this.listed();
+			if (names.every((n) => got.includes(n))) return;
+			if (Date.now() - start > capMs)
+				throw new Error(`${names.join(", ")} not listed in ${capMs / 1000} s (listed: ${got.join(", ")})`);
+			await new Promise((r) => setTimeout(r, 300));
 		}
 	}
 
@@ -202,6 +251,8 @@ export class World {
 
 	/** Stops every session of the run, the daemon, and kills what is left; returns what had to be killed. */
 	async finish(keep: boolean): Promise<{ killed: number; left: string[] }> {
+		this.probe?.close();
+		this.probe = undefined;
 		await Promise.all([...this.sessions.values()].map((s) => s.stop()));
 		try {
 			this.xpi(["roost", "daemon", "stop"], 20_000);

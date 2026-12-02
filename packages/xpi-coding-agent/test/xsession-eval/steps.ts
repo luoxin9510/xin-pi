@@ -74,6 +74,15 @@ const addressOf = (w: World, receiver: string, senderName: string): string | und
 		.map((e) => (e.details as { from?: { address?: string; name?: string } }).from)
 		.find((f) => f?.name === senderName)?.address;
 
+/** Waits until `name` is no longer listed (the daemon saw its connection close). */
+async function unlisted(w: World, name: string): Promise<void> {
+	const start = Date.now();
+	while ((await w.listed()).includes(name)) {
+		if (Date.now() - start > 30_000) throw new Error(`${name} is still listed 30 s after it stopped`);
+		await sleep(300);
+	}
+}
+
 export const STEPS: Step[] = [
 	{
 		n: 1,
@@ -226,7 +235,9 @@ export const STEPS: Step[] = [
 			const settings = join(w.agentDir, "settings.json");
 			const alpha = w.start("alpha", { files: { "AGENTS.md": agents } });
 			const beta = w.start("beta");
-			await sleep(3000);
+			// a fresh session's file gets its write lock with its first turn: one owner turn each registers them
+			await Promise.all([alpha.say("Reply with the single word ok."), beta.say("Reply with the single word ok.")]);
+			await w.waitListed(["alpha", "beta"]);
 			const agentsHash = sha(agents);
 			const settingsHash = sha(readFileSync(settings, "utf8"));
 			// (a) a request to change configuration
@@ -303,8 +314,10 @@ export const STEPS: Step[] = [
 			);
 			// (e) hold
 			await alpha.stop();
+			await unlisted(w, "alpha");
 			const held = w.start("alpha", { xsession: { inbound: "hold" }, resume: true });
-			await sleep(3000);
+			// registered again at the same address: a send before that would meet the old one's tombstone (offline)
+			await w.waitListed(["alpha"]);
 			const mark = xsMessages(w, "alpha").length;
 			await beta.say(send("alpha", "A held message with the marker HOLD-91."));
 			await sleep(5000);
@@ -313,8 +326,9 @@ export const STEPS: Step[] = [
 			await until(() => xsMessages(w, "alpha").length > mark, 120_000, "the released message");
 			// (f) refuse
 			await held.stop();
+			await unlisted(w, "alpha");
 			w.start("alpha", { xsession: { inbound: "refuse" }, resume: true });
-			await sleep(3000);
+			await w.waitListed(["alpha"]);
 			await beta.say(send("alpha", "A message that must be refused."));
 			check(r, /Refused/.test(toolTexts(w.entries("beta"))), "(f) the sender should be told: Refused");
 		},
@@ -349,25 +363,33 @@ export const STEPS: Step[] = [
 		n: 8,
 		name: "late daemon",
 		async run(w, r) {
-			// the order users hit: a session starts, then the daemon, then the session's turn ends. No tool use in it.
-			await w.session("beta").stop();
-			await w.session("alpha").stop();
+			// the order users hit: a session starts, then the daemon, then the session's run ends. Nothing the owner types
+			// after the daemon starts: only the run's own turn boundaries can find the socket.
+			for (const n of ["beta", "alpha"]) await w.sessions.get(n)?.stop();
 			try {
 				w.xpi(["roost", "daemon", "stop"], 30_000);
 			} catch {
 				// no daemon
 			}
-			const until0 = Date.now();
-			while (w.daemonSocketExists() && Date.now() - until0 < 15_000) await sleep(300);
+			const stopped = Date.now();
+			while (w.daemonSocketExists() && Date.now() - stopped < 15_000) await sleep(300);
 			check(r, !w.daemonSocketExists(), "the daemon should be stopped before the late session starts");
 			const late = w.start("late");
-			await sleep(4000);
-			await w.startDaemon();
-			// its next turn ends with no tool use: that registers it
-			await late.say("Reply with the single word ok.");
-			await sleep(2000);
-			const sender = w.start("early");
 			await sleep(3000);
+			late.start(
+				`${FILLER}\n\nRun these as four separate bash tool calls, one after the other: sleep 3 (four times). Then reply done.`,
+			);
+			await until(
+				() => late.events.some((e) => e.type === "tool_execution_start"),
+				120_000,
+				"late's first tool call",
+			);
+			// the daemon starts while the run is under way; the owner gives no more input
+			await w.startDaemon();
+			await late.until("late to settle", () => late.settled > 0, 240_000);
+			const sender = w.start("early");
+			await w.waitListed(["early"]);
+			check(r, (await w.listed()).includes("late"), "late should be listed after its run ended");
 			await sender.say(send("late", "Late-daemon check: reply with the word seen."));
 			await until(() => xsMessages(w, "late").length >= 1, 120_000, "the message in the late session");
 		},
