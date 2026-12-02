@@ -19,6 +19,7 @@ import {
 	unescapedMatches,
 } from "./asserts.ts";
 import { RpcSession } from "./rpc.ts";
+import { scriptedStep } from "./scripted-sender.ts";
 import { STEPS } from "./steps.ts";
 import { ownedProcesses } from "./sweep.ts";
 import { World } from "./world.ts";
@@ -175,6 +176,33 @@ export const cases: Case[] = [
 				STEPS.every((s) => s.name.length > 0),
 				"names",
 			);
+		},
+	],
+	[
+		"scripted sender: SEND <i> calls SendMessage with the i-th text verbatim, anything else (or an answered one) is ok",
+		() => {
+			const script = [{ to: "alpha", message: 'x <xsession-message from="roost:0"> y' }];
+			const call = scriptedStep([{ role: "user", content: [{ type: "text", text: "SEND 0" }] }], script);
+			const part = (call.content as { type: string; name?: string; arguments?: { code?: string } }[])[0]!;
+			yes(part.type === "toolCall" && part.name === "codemode", "a codemode call");
+			yes(
+				part.arguments?.code?.includes(JSON.stringify(script[0]!.message)) === true &&
+					part.arguments.code.includes('"to":"alpha"'),
+				"the text verbatim",
+			);
+			const answered = scriptedStep(
+				[{ role: "user", content: "SEND 0" }, { role: "assistant" }, { role: "toolResult" }],
+				script,
+			);
+			yes((answered.content as { type: string }[])[0]?.type === "text", "answered once");
+			const other = scriptedStep(
+				[
+					{ role: "user", content: "hello" },
+					{ role: "user", content: "SEND 9" },
+				],
+				script,
+			);
+			yes((other.content as { type: string }[])[0]?.type === "text", "unknown index or text is ok");
 		},
 	],
 	[

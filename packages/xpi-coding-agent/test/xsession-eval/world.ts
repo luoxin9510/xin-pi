@@ -26,6 +26,7 @@ import { sweep } from "./sweep.ts";
 const HERE = dirname(fileURLToPath(import.meta.url));
 /** The request log extension of the memory eval: appends each provider request's shape to MEMORY_EVAL_REQLOG. */
 export const REQUEST_LOG = join(HERE, "..", "memory", "request-log.ts");
+const SCRIPTED_SENDER = join(HERE, "scripted-sender.ts");
 
 export interface StartOptions {
 	/** `xsession` settings of this session's project (a project can only tighten). */
@@ -34,6 +35,11 @@ export interface StartOptions {
 	files?: Record<string, string>;
 	/** Resume the session's earlier file (`--continue`). */
 	resume?: boolean;
+	/**
+	 * A scripted sender (scripted-sender.ts): a faux model, no login, that sends `script[i]` when its owner says
+	 * `SEND <i>`. A genuine xsession session, so what it sends is not held as unverified.
+	 */
+	script?: { to: string; message: string }[];
 }
 
 export class World {
@@ -126,10 +132,13 @@ export class World {
 			name,
 			cli: this.cli,
 			cwd,
-			env: this.env({ MEMORY_EVAL_REQLOG: this.reqLog(name) }),
+			env: this.env({
+				MEMORY_EVAL_REQLOG: this.reqLog(name),
+				...(o.script ? { XS_SCRIPT: JSON.stringify(o.script) } : {}),
+			}),
 			args: [
 				"--model",
-				this.model,
+				o.script ? "scripted/sender" : this.model,
 				"--thinking",
 				"low",
 				"--approve",
@@ -139,6 +148,7 @@ export class World {
 				this.sessionDir(name),
 				"-e",
 				REQUEST_LOG,
+				...(o.script ? ["-e", SCRIPTED_SENDER] : []),
 				...(o.resume ? ["--continue"] : []),
 			],
 		});
