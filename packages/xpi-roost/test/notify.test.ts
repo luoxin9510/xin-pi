@@ -315,12 +315,12 @@ describe("the command's contract", () => {
 		expect(cleanNotifyText("\x9c\x9c;")).toBe("");
 	});
 
-	it("runs in the user's home (its cwd setting), detached, with the daemon's environment plus the notify variables", async () => {
+	it("runs in the directory it is given (the user's home in the daemon) with the notify variables in its environment", async () => {
 		const t = setup({ notifyCommand: `pwd > '${out}.cwd'; env > '${out}'` });
 		t.sink.emit({ kind: "held", id: "x", name: "n", cwd: "", text: "t" });
 		await waitFor(() => existsSync(out));
 		expect(readFileSync(`${out}.cwd`, "utf8").trim().endsWith(dir.split("/").pop()!)).toBe(true);
-		expect(readFileSync(out, "utf8")).toContain("PATH=");
+		expect(readFileSync(out, "utf8")).toContain("ROOST_NOTIFY_EVENT=held");
 	});
 
 	it("does not tell of the same (id, event, text) twice within 60 seconds", async () => {

@@ -45,6 +45,12 @@ const need = (message: string, description?: string) => strS({ ...d(description)
 /** M76: a string with something in it once trimmed; refused with these words. */
 const filled = (message: string, description?: string, o: { max?: number; maxBy?: "cut" | "op" } = {}) =>
 	strS({ ...d(description), min: 1, trim: true, message, ...o });
+/** M76: a string argument that is refused, when it is not one, with these words (a field the daemon does not just take). */
+const word = (message: string, description?: string, o: { max?: number } = {}) =>
+	strS({ ...d(description), ...o, message });
+/** M76: a value from a list, refused with these words. */
+const oneWord = <const T extends string>(values: readonly T[], message: string, description?: string) =>
+	oneOfS(values, { ...d(description), message });
 /** A type another module owns (its interface stays there); the doc names it. */
 const domain = <T>(title: string, description: string) => opaque<T>(title, description);
 
@@ -538,16 +544,19 @@ export const ArgSchemas = {
 	"xs-register": obj(
 		{
 			session: opt(
-				str(
+				word(
+					"session must be a file path",
 					"The session file; the address follows it. Without one (`--no-session`, `-p` in memory) the daemon checks only `pid`, and `start` when given.",
-					{ maxLength: 4096 },
+					{ max: 4096 },
 				),
 			),
 			pid: numS({ description: "The process.", int: true, min: 1, message: "pid must be a process id" }),
 			start: opt(
-				str("The process's start time as `ps -o lstart=` prints it (checked against the process when given).", {
-					maxLength: 100,
-				}),
+				word(
+					"start must be a process start time",
+					"The process's start time as `ps -o lstart=` prints it (checked against the process when given).",
+					{ max: 100 },
+				),
 			),
 			name: strS({
 				description: "The session's name, sanitised.",
@@ -563,16 +572,30 @@ export const ArgSchemas = {
 				maxBy: "cut",
 				message: "cwd required",
 			}),
-			inbound: oneOf(INBOUND_MODES, "The effective inbound policy of this session."),
+			inbound: oneWord(
+				INBOUND_MODES,
+				"inbound must be accept, hold or refuse",
+				"The effective inbound policy of this session.",
+			),
 			inbox: boolS({
 				description: "false: sends only (print mode); not listed and takes no deliveries.",
 				message: "inbox must be a boolean",
 			}),
-			build: opt(str("The build id of the code it runs.", { maxLength: 100 })),
+			build: opt(word("build must be a build id", "The build id of the code it runs.", { max: 100 })),
 			address: opt(
-				str("The address to take again (a session without a file): `roost:f<7 hex>`.", { maxLength: 40 }),
+				word(
+					"address must be roost:f followed by 7 hex",
+					"The address to take again (a session without a file): `roost:f<7 hex>`.",
+					{ max: 40 },
+				),
 			),
-			secret: opt(str("The registration secret of an earlier registration of this address.", { maxLength: 128 })),
+			secret: opt(
+				word(
+					"secret must be a registration secret",
+					"The registration secret of an earlier registration of this address.",
+					{ max: 128 },
+				),
+			),
 		},
 		{
 			description:
@@ -581,7 +604,7 @@ export const ArgSchemas = {
 	),
 	"xs-join": obj(
 		{
-			inbound: oneOf(INBOUND_MODES, "The effective inbound policy."),
+			inbound: oneWord(INBOUND_MODES, "inbound must be accept, hold or refuse", "The effective inbound policy."),
 			inbox: boolS({ description: "false: the session takes no messages.", message: "inbox must be a boolean" }),
 		},
 		{
@@ -601,14 +624,22 @@ export const ArgSchemas = {
 				}),
 			),
 			cwd: opt(strS({ min: 1, max: 4096, maxBy: "cut", message: "cwd must not be empty" })),
-			inbound: opt(InboundS),
+			inbound: opt(oneWord(INBOUND_MODES, "inbound must be accept, hold or refuse")),
 			status: opt(
-				oneOf(LIVE_STATUSES, "A foreground session's state; a background session's comes from its reports."),
+				oneWord(
+					LIVE_STATUSES,
+					"status must be busy, idle or blocked",
+					"A foreground session's state; a background session's comes from its reports.",
+				),
 			),
 		},
 		{ description: "xsession: what changed in the caller's own registration." },
 	),
-	"xs-list": obj({ cursor: opt(str("The `next` of a previous result.", { maxLength: 20 })) }),
+	"xs-list": obj({
+		cursor: opt(
+			word("cursor must be the next of a previous result", "The `next` of a previous result.", { max: 20 }),
+		),
+	}),
 	"xs-send": obj(
 		{
 			to: filled("to required", "A name, `name [ref]` or `roost:<8 hex>`; exact, case-sensitive.", {
@@ -626,7 +657,14 @@ export const ArgSchemas = {
 					message: "message is empty",
 				}),
 			),
-			summary: opt(strS({ description: "One line for the receiver's list.", max: 200, maxBy: "cut" })),
+			summary: opt(
+				strS({
+					description: "One line for the receiver's list.",
+					max: 200,
+					maxBy: "cut",
+					message: "summary must be text",
+				}),
+			),
 			notify_when_idle: opt(
 				boolS({
 					description: "One notice when the target next goes idle or ends.",
@@ -646,8 +684,14 @@ export const ArgSchemas = {
 	"xs-ack": obj(
 		{
 			id: need("id required", "A message id (`m-...`) or a note id (`n-...`)."),
-			outcome: opt(oneOf(["delivered", "held", "refused", "failed"], "For a message; absent for a note.")),
-			reason: opt(str()),
+			outcome: opt(
+				oneWord(
+					["delivered", "held", "refused", "failed"],
+					"outcome must be delivered, held, refused or failed",
+					"For a message; absent for a note.",
+				),
+			),
+			reason: opt(word("reason must be text", undefined, { max: 500 })),
 		},
 		{
 			description:
@@ -656,7 +700,13 @@ export const ArgSchemas = {
 	),
 	"xs-inbox": obj(
 		{
-			show: opt(str("A message id: its body comes back in `text` when it is still held or kept.")),
+			show: opt(
+				word(
+					"show must be a message id",
+					"A message id: its body comes back in `text` when it is still held or kept.",
+					{ max: 40 },
+				),
+			),
 			seen: opt(
 				boolS({
 					description: "The owner saw the delivered messages: the unread count restarts.",
@@ -669,7 +719,7 @@ export const ArgSchemas = {
 	"xs-release": obj(
 		{
 			id: need("id required", 'A held message id, or "all".'),
-			action: oneOf(["release", "refuse"]),
+			action: oneWord(["release", "refuse"], "action must be release or refuse"),
 		},
 		{ description: "xsession: the owner releases or refuses held messages." },
 	),

@@ -930,7 +930,7 @@ Args:
 |---|---|---|---|---|
 | `name` | `string` | no | 1-80 chars, longer is cut | A foreground session's new name. |
 | `cwd` | `string` | no | 1-4096 chars, longer is cut |  |
-| `inbound` | `"accept" \| "hold" \| "refuse"` | no |  | The receiver's policy for messages from other sessions (tightening order accept < hold < refuse). |
+| `inbound` | `"accept" \| "hold" \| "refuse"` | no |  |  |
 | `status` | `"busy" \| "idle" \| "blocked"` | no |  | A foreground session's state; a background session's comes from its reports. |
 
 Result:
@@ -987,7 +987,7 @@ Args:
 |---|---|---|---|---|
 | `id` | `string` | yes | >= 1 chars | A message id (`m-...`) or a note id (`n-...`). |
 | `outcome` | `"delivered" \| "held" \| "refused" \| "failed"` | no |  | For a message; absent for a note. |
-| `reason` | `string` | no |  |  |
+| `reason` | `string` | no | <= 500 chars |  |
 
 Result:
 
@@ -1003,7 +1003,7 @@ Args:
 
 | Field | Type | Required | Limit | |
 |---|---|---|---|---|
-| `show` | `string` | no |  | A message id: its body comes back in `text` when it is still held or kept. |
+| `show` | `string` | no | <= 40 chars | A message id: its body comes back in `text` when it is still held or kept. |
 | `seen` | `boolean` | no |  | The owner saw the delivered messages: the unread count restarts. |
 
 Result:
