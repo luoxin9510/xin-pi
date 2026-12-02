@@ -160,7 +160,7 @@ jobs:
 
           # Checks of a workflow_dispatch run sit on the commit but are not listed on the PR, so link the run there.
           head_sha="$(git rev-parse HEAD)"
-          run_out="$(gh workflow run ci.yml --ref "$BRANCH" 2>&1)"
+          run_out="$(gh workflow run ci.yml --ref "$BRANCH" 2>&1)" || { echo "$run_out"; exit 1; }
           echo "$run_out"
           run_url="$(printf '%s\n' "$run_out" | grep -o 'https://github.com/[^ ]*/actions/runs/[0-9]*' | head -n 1 || true)"
           if [ -z "$run_url" ]; then
