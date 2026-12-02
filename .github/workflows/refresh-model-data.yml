@@ -149,11 +149,21 @@ jobs:
           } > "${RUNNER_TEMP}/body.md"
 
           if [ -z "$open_pr" ]; then
-            gh pr create --head "$BRANCH" --base main \
+            pr_url="$(gh pr create --head "$BRANCH" --base main \
               --title "chore: refresh model data snapshot" \
-              --body-file "${RUNNER_TEMP}/body.md"
+              --body-file "${RUNNER_TEMP}/body.md")"
+            echo "$pr_url"
+            open_pr="${pr_url##*/}"
           else
             gh pr edit "$open_pr" --body-file "${RUNNER_TEMP}/body.md"
           fi
 
-          gh workflow run ci.yml --ref "$BRANCH"
+          # Checks of a workflow_dispatch run sit on the commit but are not listed on the PR, so link the run there.
+          head_sha="$(git rev-parse HEAD)"
+          run_out="$(gh workflow run ci.yml --ref "$BRANCH" 2>&1)"
+          echo "$run_out"
+          run_url="$(printf '%s\n' "$run_out" | grep -o 'https://github.com/[^ ]*/actions/runs/[0-9]*' | head -n 1 || true)"
+          if [ -z "$run_url" ]; then
+            run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/workflows/ci.yml?query=branch%3A${BRANCH}"
+          fi
+          gh pr comment "$open_pr" --body "CI for ${head_sha:0:9} (started by this workflow; its checks do not appear in the PR's checks list): ${run_url}"
