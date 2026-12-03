@@ -366,14 +366,20 @@ fire(loop, why):
   show `1 skipped` style counts only for the "previous tick still running" case; a slot that waited behind the user's
   turn is not a skip, it is the same tick late.
 - **`runningTick`** (B3) is set on the `agent_start` that follows the send, **not** at the send, and cleared at
-  `agent_settled` (aborted or not). At the send the loop sets `sending = { id, sentAt }`; a late `agent_start` with `sending` set is **claimed** by the tick
-  (it becomes `runningTick`, whenever it comes). Slow starts are normal: `prompt()` preflight (`checkAuth`, an OAuth refresh)
-  keeps `isIdle()` true and `agent_start` comes only after the `before_agent_start` handlers. So at 5 s after the send
-  the loop **keeps waiting while `!ctx.isIdle()`**, and counts a failure only when the send **result** says it did not start (below) without an `agent_start`
-  (no model or auth, `_prepareRun` throws, an input handler consumed it, `prompt()` threw);
-  ~60 s with no result and no `agent_start` is the backstop for a send that never settles. A failure writes `Loop L1: run 8 did not start
-  (<reason if known>); next run <time>`, clears `sending`, counts a skip with that reason (`iterations` is given back)
-  and re-arms; `runningTick` was never set, so later slots are not skipped forever. Three in a row end the loop (`error`). For a fixed loop it is
+  `agent_settled` (aborted or not). At the send the loop sets `sending = { id, sentAt }` and awaits the **send result** (below), which resolves exactly once:
+  - `outcome: "started"`: the loop claims the run (`runningTick = id`, `sending` cleared). The result resolves on the call's
+    own `onStarted` (after `_prepareRun`, including `before_agent_start`, before `agent.prompt`), not on seeing `agent_start`
+    and not at the run's end, so a slow preflight (`checkAuth`, an OAuth refresh) simply delays it.
+  - any other outcome (`queued`, `appended`, `handled`, `failed`): **no run was started by this tick**; `sending` is cleared and
+    nothing is claimed (a `queued` result in particular means the tick joined someone else's run and must not be claimed as
+    the tick's own). `failed` and `handled` are failures of the tick (no model or auth, `_prepareRun` or `prompt()` threw, an
+    input handler consumed it); `queued` and `appended` are treated the same way and re-arm.
+  - A failure writes `Loop L1: run 8 did not start (<reason if known>); next run <time>`, counts a skip with that reason
+    (`iterations` is given back) and re-arms; `runningTick` was never set, so later slots are not skipped forever. Three in a
+    row end the loop (`error`).
+  - Backstop only: ~60 s with no result clears `sending` the same way (a send that never settles); the
+    "`!ctx.isIdle()` keep waiting" check is the only heuristic left and applies to that backstop alone.
+  For a fixed loop it is
   how a long tick (30 minutes of work on a 5-minute loop) turns into skips, not into a growing queue. For a self-paced
   loop there is no next slot while a run goes (`nextAt` is absent), so there is nothing to skip.
 - **A tick that starts the user's idle turn late**: if the user types while a tick is deferred, their message goes
@@ -386,28 +392,45 @@ fire(loop, why):
 ### Tick delivery
 
 **A small core change in PR 1 (the send result).** An extension cannot see a send settle today: `pi.sendUserMessage` and
-`pi.sendMessage` return `void` (`core/extensions/types.ts` near 2006), and `agent-session.ts` (near 4209, 4218) catches their errors and routes
-them to `runner.emitError`. PR 1 makes the bound actions return a `Promise<SendResult>` that **never rejects**:
-`type SendResult = { started: boolean; error?: string }`, resolving after the run has started (`started: true`, the
-`agent_start` was seen) or the send failed or was consumed (`started: false`, with `error` when there is a message). Chosen over
-a settle-only `Promise<void>` because the loop needs to tell "failed" from "done" without a second signal. Existing callers that ignore
-the return value are unaffected and the type change is backward compatible (`void` -> `Promise<SendResult>`); the doc comment says
-`started` is false for a consumed input too. Files: `core/extensions/types.ts` (`ExtensionAPI`, the handler types near 2562),
-`core/extensions/runner.ts`, `core/agent-session.ts` (the bindings near 4209 and 4218), `docs/extensions.md`.
+`pi.sendMessage` return `void` (`core/extensions/types.ts` near 2006), and `agent-session.ts` (near 4209, 4218) catches their errors and
+routes them to `runner.emitError`. PR 1 makes the bound actions return a `Promise<SendResult>` that **never rejects** and
+resolves **exactly once**:
 
-- **Plain**: `pi.sendMessage({ customType: LOOP_TICK_TYPE, content: wrapper(loop, n, ...), display: true, details }, { triggerTurn: true })` when idle. One appended custom message, nothing else (cache rules below).
-- **Skill** (S2, replaces P12): the text is `pi.sendUserMessage("/skill:<name> [xpi loop L1 · run 7 of 100] <args>", { expandPromptTemplates: true })`:
-  the header goes **in the user text, as a prefix to the args**, so nothing stays queued and the expansion keeps working
-  (the command still starts the text). Passing through `prompt()`, it has `source: "extension"`.
-- **Prompt template**: a prefix would shift the template's positional arguments (`$1`, `$@`). Its header is a custom
-  message `xpi.loop.tick` sent with `{ deliverAs: "nextTurn", triggerTurn: false }` **before** the `sendUserMessage`. Pi injects
-  `nextTurn` messages **after** the run's starting user message (`agent-session.ts` near 2546), so the header follows the
-  template body, deterministically, every tick. If the send fails or an input handler consumes it, the queued header
-  would leak into the next run: PR 1 checks whether `agent-session` can drop a queued `nextTurn` message and uses it on
-  that path; if it cannot, template ticks carry **no** in-conversation header (the TUI line from the renderer and the
-  tick's `details` still attribute it) and the spec for it is "the template body only". Decided by that check, said in the PR.
-- **Delivery never calls `triggerTurn` from inside `agent_settled`**: always `setImmediate` after (wait's note in the
-  `agent_settled` handler).
+```ts
+type SendResult = {
+  started: boolean;   // true only for outcome "started"
+  outcome: "started" | "queued" | "appended" | "handled" | "failed";
+  error?: string;
+};
+```
+
+Per path (agent-session.ts line numbers as of main):
+
+| Path | Outcome |
+|---|---|
+| user path (`sendUserMessage` -> `prompt()`): reuse the existing `PromptDisposition` of `preflightResult` (near 391, 2715, 2725, 2745, 2765, 2789) | `handled` / `queued` / `started` as the disposition says |
+| `prompt()` throws | `failed` with `error` |
+| custom path, `deliverAs` `nextTurn` / `steer` / `followUp` (near 3026, 3028-3033) | `queued` |
+| custom path, `triggerTurn: false` (near 3040, 3046) | `appended` |
+| custom path, idle and `triggerTurn` | `started`, resolved by `_startRun`'s `onStarted` |
+| `_prepareRun` throws | `failed` with `error` |
+| deferred during an `agent_settled` emission (near 2706, 3036) | resolves **when the deferred step executes**, not when `prompt()` returns; never left hanging |
+
+`started` resolves on that call's own `onStarted` (after `_prepareRun`, including `before_agent_start`, before `agent.prompt`), not
+on the run's end (`_startRun` awaits the whole run) and not on a later `agent_start`.
+
+**Compatibility** (not "backward compatible"): **caller-source compatible** (a caller that ignores the return value compiles and
+behaves the same) but **implementers must change**: `core/extensions/loader.ts` near 407-414 (the explicit `: void` on the
+two actions), about 14 test fakes (`test/extensions-runner.test.ts`, `test/subagent/helpers.ts`, `packages/xpi-relay/test/*`),
+and SDK users' `ExtensionAPI` mocks. `docs/extensions.md` says so.
+
+**Unchanged on purpose** (scope): `ReplacedSessionContext.sendMessage` / `sendUserMessage` (`types.ts` near 513-522, already
+`Promise<void>` and rejecting) keep their signature; and `loader.ts` near 177-178 (`notInitialized`) still throws synchronously
+before binding, which is **excluded** from "never rejects" and documented. The loop is not used before binding.
+
+Files: `core/extensions/types.ts` (`ExtensionAPI`, the handler types near 2562), `core/extensions/loader.ts`,
+`core/extensions/runner.ts`, `core/agent-session.ts` (bindings near 4209 and 4218, `_startRun`'s `onStarted`), the test fakes above,
+`docs/extensions.md`.
 
 ## Self-paced flow and `loop_next`
 
@@ -806,7 +829,7 @@ details are the PR's, with a short addendum to this spec if they change.
 | PR | New | Changed |
 |---|---|---|
 | spec | `.scratch/xpi-loop/01-loop.md`, `decisions.md`, `research/01-loop.md` | none |
-| 1 | `core/loops.ts`, `extensions/loop/{index,parse,tick,render,settings}.ts` | `extensions/index.ts` (the built-in, after wait), the core send-result change (`core/extensions/types.ts`, `runner.ts`, `agent-session.ts`, `docs/extensions.md`), `core/settings-defaults.ts`, `core/settings-schema.ts`, `schemas/*.schema.json`, `extensions/wait/parse.ts` (export `parseDuration` if not yet), core `ExtensionAPI.registerSessionInfo` (`core/extensions/types.ts`, `runner.ts`, `agent-session.ts`, `interactive-mode.ts` `renderInfo`), `extensions/roost/commands.ts` row (`/loop`), `xpi-roost/src/cli.ts` (`RoostCliOptions.refuseText`), `extensions/roost/cli.ts` and `extensions/roost/background.ts` (the B1 guard, wired with `parseLoop`), `extensions/roost/foreground.ts` and `xsession/slot.ts` (the S7 hand-off signal, S9 helpers exported), the built-in names list in `docs/settings.md`, docs |
+| 1 | `core/loops.ts`, `extensions/loop/{index,parse,tick,render,settings}.ts` | `extensions/index.ts` (the built-in, after wait), the core send-result change (`core/extensions/types.ts`, `loader.ts`, `runner.ts`, `agent-session.ts`, about 14 test fakes, `docs/extensions.md`), `core/settings-defaults.ts`, `core/settings-schema.ts`, `schemas/*.schema.json`, `extensions/wait/parse.ts` (export `parseDuration` if not yet), core `ExtensionAPI.registerSessionInfo` (`core/extensions/types.ts`, `runner.ts`, `agent-session.ts`, `interactive-mode.ts` `renderInfo`), `extensions/roost/commands.ts` row (`/loop`), `xpi-roost/src/cli.ts` (`RoostCliOptions.refuseText`), `extensions/roost/cli.ts` and `extensions/roost/background.ts` (the B1 guard, wired with `parseLoop`), `extensions/roost/foreground.ts` and `xsession/slot.ts` (the S7 hand-off signal, S9 helpers exported), the built-in names list in `docs/settings.md`, docs |
 | 2 | `extensions/loop/quiet.ts` | `extensions/loop/{index,tick,render}.ts` (`loop_next`, guidance, folding), possibly one core renderer-invalidate hook, docs |
 | 3 | none | `core/loops.ts` (`pendingLoopWake`), `extensions/roost/worker.ts` (`wakeNow`, `LOOP_EVENT`), `extensions/loop/index.ts` (emit), `docs/roost.md`, roost tests |
 | 4 | `extensions/loop/until.ts` | `extensions/loop/{parse,index}.ts`, docs |
@@ -839,6 +862,11 @@ side effects, not model wording; **no test starts a test runner**, and no test r
 - Stop: `/loop stop` ends and lets the run finish; `/loop list` text.
 - **B2**: a self-paced loop with no `nextAt` at `session_start` (an interrupted run) gets `now + lastDelayMs` (10 min
   default) and a notice, and does not fire at once.
+- **Send result**: each path of the table resolves exactly once with the listed outcome (user path dispositions,
+  custom `nextTurn`/`steer`/`followUp` -> `queued`, `triggerTurn: false` -> `appended`, idle -> `started`, `_prepareRun` throws ->
+  `failed`); a send made during an `agent_settled` emission **resolves** when the deferred step runs (no hang); a caller that ignores
+  the result is unchanged.
+- **Queued is not claimed**: a tick whose result is `queued` does not set `runningTick` and re-arms.
 - **B3**: a tick whose send result is `{ started: false }` (a faux provider/`prompt()` that throws; an `input` handler that consumes it; no auth)
   leaves `runningTick` unset: once the send has settled without an `agent_start` the notice appears (and a deliberately slow start, a faux preflight of a few seconds, resolves `started: true` late, is **not** a failure and its late `agent_start` is claimed), the loop re-arms, and later slots are **not** skipped;
   three in a row end the loop.
