@@ -903,7 +903,7 @@ Updated in the PR that changes what they describe (AGENTS.md); grep before each 
 - `docs/slash-commands.md` rows: `/loop`, `/loop list`, `/loop stop`.
 - `docs/settings.md`: the `loop.*` rows and `builtin:loop` in the built-in names list (line about `builtin:wait`).
 - **`docs/porting.md` menu entry "loops"** (every new portable feature): Gives; Depends on (nothing required; the roost wake needs
-  roost's `WAIT_EVENT`-style `LOOP_EVENT` listener); Copy: `extensions/loop/`, `core/loops.ts`; Copy (core change): `ExtensionAPI.registerSessionInfo` if P7 stands,
+  roost's `WAIT_EVENT`-style `LOOP_EVENT` listener); Copy: `extensions/loop/`, `core/loops.ts`; Copy (core change): `ExtensionAPI.registerSessionInfo`,
   the renderer invalidate hook if PR 2 adds it; Rewrite: the wiring line in `extensions/index.ts`, `roost/commands.ts` row; With
   roost: `LOOP_EVENT`, `wakeNow()`; Verify: `test/suite/loop*.test.ts` (vitest, singly) and the acceptance list; Linux first,
   macOS the same; Known limits (one process per session; compaction and long loops; the TTL guess); Guide: `loop.md`. Also the
