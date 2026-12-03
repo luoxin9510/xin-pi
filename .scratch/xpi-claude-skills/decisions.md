@@ -39,3 +39,5 @@ Read the user's Claude Code skills in xpi. Research: `research/01-claude-skills.
 
 Cache safety (owner's constraint): the skill list is part of the system prompt. It must be stable across a session and
 change only on `/reload` or a new session. The tool-name paragraph is static text.
+
+Approved by the owner on 2026-12-03 (after two independent Opus reviews of the spec).
