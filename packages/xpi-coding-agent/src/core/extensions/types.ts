@@ -1070,6 +1070,8 @@ export interface BeforeAgentStartUserEvent extends BeforeAgentStartEventBase {
 	prompt: string;
 	/** Images attached to the user prompt, if any. */
 	images?: ImageContent[];
+	/** Where the prompt came from: typed (`interactive`), an RPC client, or an extension (`pi.sendUserMessage()`). */
+	source?: InputSource;
 }
 
 /** A run started by `pi.sendMessage(..., { triggerTurn: true })` while idle. */

@@ -2862,7 +2862,12 @@ export class AgentSession {
 			throw new Error(formatNoApiKeyFoundMessage(this.model.provider));
 		}
 
-		return { messageType: "user", prompt: expandedText, images: currentImages };
+		return {
+			messageType: "user",
+			prompt: expandedText,
+			images: currentImages,
+			source: options?.source ?? "interactive",
+		};
 	}
 
 	/**
