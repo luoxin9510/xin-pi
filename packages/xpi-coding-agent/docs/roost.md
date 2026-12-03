@@ -148,10 +148,6 @@ waiting for a wake. Nothing runs and nothing is spent meanwhile.
   no run.
 - **`stop`** ends the daemon's part of it: the row is stopped and nothing wakes it. The wait stays in the session file
   and is found again when the session is started.
-
-A session with a `/loop` waiting for its next run is shown the same way, with `loop L1 · run 8 of 100` as the reason
-(`checks every 5m, until 14:02 tomorrow: loop L1 · run 8 of 100`); the rules above apply to it, with the loop's period (a
-self-paced loop's last delay) as the interval. While a wait is pending only the wait is shown. See [Loops](loop.md#roost-sessions).
 - **Restarts** (`xpi roost restart`, `respawn --all`) and a crash leave it waiting: no "Continue where you left off."
   and no `/continue` (and no automatic crash restart); the wake comes at its time. A waiting session whose process
   has already gone is not restarted: it runs the installed code when it is woken.
@@ -161,6 +157,11 @@ self-paced loop's last delay) as the interval. While a wait is pending only the 
 - A waiting row is not removed by `cleanupDays`, and a schedule's run that waits still counts as running.
 - If someone has the session open elsewhere when its time comes, that process wakes it; the daemon tries again every
   minute.
+
+A session with a `/loop` waiting for its next run is shown the same way, with `loop L1 · run 8 of 100` as the reason
+(`checks every 5m, until 14:02 tomorrow: loop L1 · run 8 of 100`); the rules for a waiting session above apply to it, with
+the loop's period (a self-paced loop's last delay) as the interval. While a wait is pending only the wait is shown. See
+[Loops](loop.md#roost-sessions).
 
 ## Schedules
 

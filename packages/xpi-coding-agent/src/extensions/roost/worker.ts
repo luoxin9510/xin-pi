@@ -297,8 +297,8 @@ export function registerWorker(pi: ExtensionAPI, opts: WorkerOptions = {}): bool
 	 * (the wait owns the session; the loop's due slot fires when it ends), and without the `loop_next` tool (the
 	 * extension is off) nothing would wake it.
 	 */
-	const loopWake = (ctx: ExtensionContext | undefined, waiting: boolean): LoopWake | undefined => {
-		if (!ctx || waiting || loopsInFlight.size > 0 || tracker.isRunning() || !ctx.isIdle()) return undefined;
+	const loopWake = (ctx: ExtensionContext | undefined): LoopWake | undefined => {
+		if (!ctx || loopsInFlight.size > 0 || tracker.isRunning() || !ctx.isIdle()) return undefined;
 		if (!pi.getAllTools().some((tool) => tool.name === LOOP_NEXT_TOOL)) return undefined;
 		return pendingLoopWake(ctx.sessionManager.getEntries(), ctx.sessionManager.getSessionId());
 	};
@@ -308,7 +308,7 @@ export function registerWorker(pi: ExtensionAPI, opts: WorkerOptions = {}): bool
 			const ctx = current;
 			const wait = waitWake(ctx);
 			if (wait) return wait;
-			return loopWake(ctx, false) ?? null;
+			return loopWake(ctx) ?? null;
 		} catch {
 			return null; // a stale ctx after a session switch
 		}
