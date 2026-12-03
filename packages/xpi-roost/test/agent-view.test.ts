@@ -2729,3 +2729,158 @@ describe("spec 03: /restart in the hub", () => {
 		view.dispose();
 	});
 });
+
+describe("daemon-needing commands wait for the connection at startup", () => {
+	const scheduleLaunch = (input: ScheduleLaunchInput) => ({
+		cwd: input.cwd,
+		sessionFile: "/s/{{run}}.jsonl",
+		command: ["node", "xpi", "--", input.task ?? ""],
+		env: {},
+		name: input.name,
+		origin: "dispatch" as const,
+	});
+
+	it("/schedule typed while still connecting is added once connected; a second Enter does not add twice", async () => {
+		const client = new FakeClient([]);
+		const s = setup([], {
+			extra: { scheduleLaunch, connect: () => sleep(300).then(() => client as unknown as DaemonClient) },
+		});
+		const started = s.view.start();
+		type(s.view, "/schedule nightly cron 0 3 * * * check the build");
+		s.view.handleInput("\r");
+		await sleep(30);
+		s.view.handleInput("\r");
+		await sleep(30);
+		const screen = view0(s.view);
+		expect(screen).not.toContain("background service unavailable");
+		expect(screen).toContain("connecting to the background service");
+		await started;
+		const deadline = Date.now() + 3000;
+		while (!client.requests.some((r) => r.op === "schedule-add") && Date.now() < deadline) await sleep(20);
+		await sleep(100);
+		expect(client.requests.filter((r) => r.op === "schedule-add")).toHaveLength(1);
+		s.view.dispose();
+	});
+
+	it("/log typed while still connecting opens once connected", async () => {
+		const client = new FakeClient([]);
+		const s = setup([], { extra: { connect: () => sleep(300).then(() => client as unknown as DaemonClient) } });
+		const started = s.view.start();
+		type(s.view, "/log");
+		s.view.handleInput("\r");
+		await started;
+		const deadline = Date.now() + 3000;
+		while (!client.requests.some((r) => r.op === "events") && Date.now() < deadline) await sleep(20);
+		expect(client.requests.some((r) => r.op === "events")).toBe(true);
+		expect(view0(s.view)).not.toContain("background service unavailable");
+		s.view.dispose();
+	});
+
+	it("when it really cannot connect, says so with the reason and keeps the typed text", async () => {
+		const s = setup([], {
+			extra: {
+				scheduleLaunch,
+				daemonWaitMs: 400,
+				connect: async () => {
+					throw new Error("ECONNREFUSED /run/roost.sock");
+				},
+			},
+		});
+		await s.view.start();
+		type(s.view, "/schedule nightly cron 0 3 * * * check");
+		s.view.handleInput("\r");
+		await sleep(700);
+		const screen = view0(s.view);
+		expect(screen).toContain("background service unavailable: ECONNREFUSED");
+		expect(screen).toContain("/schedule nightly cron 0 3 * * * check");
+		s.view.dispose();
+	});
+
+	/** Two rows, connected, then the connection drops and the next one takes ~400 ms (after the 500 ms retry). */
+	const dropped = async () => {
+		let n = 0;
+		const rows = [row({ id: "a", name: "alpha" }), row({ id: "b", name: "beta" })];
+		const s = setup(rows, {
+			extra: {
+				connect: async () => {
+					if (n++ > 0) await sleep(400);
+					return s.client as unknown as DaemonClient;
+				},
+			},
+		});
+		await s.view.start();
+		return s;
+	};
+	const drop = (s: { client: FakeClient }) => {
+		for (const l of s.client.closes) l();
+	};
+	const replies = (s: { client: FakeClient }) => s.client.requests.filter((r) => r.op === "reply");
+
+	it("marked: text typed after Enter while reconnecting is not sent and not wiped", async () => {
+		const s = await dropped();
+		s.view.handleInput("\x0f");
+		s.view.handleInput("\x0f"); // alpha and beta marked
+		drop(s);
+		type(s.view, "hello");
+		s.view.handleInput("\r");
+		type(s.view, "x"); // more typed while it waits
+		await sleep(1500);
+		expect(replies(s)).toHaveLength(0);
+		expect(view0(s.view)).toContain("hellox");
+		s.view.dispose();
+	});
+
+	it("marked: unchanged input is sent once it is connected", async () => {
+		const s = await dropped();
+		s.view.handleInput("\x0f");
+		s.view.handleInput("\x0f");
+		drop(s);
+		type(s.view, "hello");
+		s.view.handleInput("\r");
+		await sleep(1500);
+		expect(replies(s)).toHaveLength(2);
+		s.view.dispose();
+	});
+
+	it("peek command: changed reply text while reconnecting means nothing is done and nothing wiped", async () => {
+		const s = await dropped();
+		s.view.handleInput(" "); // peek the first row
+		drop(s);
+		type(s.view, "/rename gamma");
+		s.view.handleInput("\r");
+		type(s.view, "!"); // typed while it waits
+		await sleep(1500);
+		expect(s.client.requests.some((r) => r.op === "rename")).toBe(false);
+		expect(view0(s.view)).toContain("/rename gamma!");
+		s.view.dispose();
+	});
+
+	it("batch /thinking from the picker waits for the daemon once, not once per row", async () => {
+		let n = 0;
+		const rows = [row({ id: "a", name: "alpha" }), row({ id: "b", name: "beta" })];
+		const s = setup(rows, {
+			extra: {
+				daemonWaitMs: 300,
+				connect: async () => {
+					if (n++ > 0) throw new Error("ECONNREFUSED");
+					return s.client as unknown as DaemonClient;
+				},
+			},
+		});
+		await s.view.start();
+		s.view.handleInput("\x0f");
+		s.view.handleInput("\x0f");
+		type(s.view, "/thinking");
+		s.view.handleInput("\r"); // the picker opens (connected)
+		await sleep(20);
+		expect(view0(s.view)).toContain("Thinking for 2 marked sessions");
+		drop(s);
+		s.view.handleInput("\r"); // pick: apply waits for the daemon
+		await sleep(450); // one wait (300 ms) is over; a second per-row wait would still be running
+		const screen = view0(s.view);
+		expect(screen).not.toMatch(/\bconnecting to the background service…/); // (the title says "reconnecting")
+		expect(screen).toMatch(/background service unavailable|try again in a moment/);
+		expect(replies(s)).toHaveLength(0);
+		s.view.dispose();
+	});
+});

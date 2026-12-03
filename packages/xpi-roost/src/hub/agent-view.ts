@@ -142,6 +142,8 @@ export interface HubCore {
 	/** How long the first requests on a new connection (subscribe, list) may take before the hub gives up on it, shows
 	 * an error and tries again (default 10 s, the wait `live()` allows). */
 	requestTimeoutMs?: number;
+	/** The cap on every wait for the daemon connection, `live()`'s (commands and the sends' reconnect wait alike); default 10 s. */
+	daemonWaitMs?: number;
 	/** Decision 11: the key that detaches an attached session (the user's `app.suspend`). */
 	isDetachKey: DetachKeyMatcher;
 	/** How that key is named in the help ("ctrl+z"). */
@@ -519,7 +521,7 @@ export class AgentView implements Component {
 
 	/** M51: the connection now, waiting a moment while it is being made again (the daemon restarted). */
 	private async live(deadline = Date.now() + 10_000): Promise<DaemonClient> {
-		const until = Math.min(deadline, Date.now() + 10_000);
+		const until = Math.min(deadline, Date.now() + (this.o.daemonWaitMs ?? 10_000));
 		for (;;) {
 			if (this.closed) throw new GiveUp("the hub is closed");
 			const c = this.client;
@@ -527,6 +529,43 @@ export class AgentView implements Component {
 			if (Date.now() > until) throw new Error("background service unavailable");
 			await new Promise((r) => setTimeout(r, 100));
 		}
+	}
+
+	/** The commands now waiting for the daemon (by name): a second try of the same one is dropped. */
+	private readonly waitingFor = new Set<string>();
+
+	/**
+	 * The daemon port for a command typed right after the hub opened: the connection may still be being made, so it
+	 * waits (as a new task does, up to `live()`'s 10 s) instead of failing at once. Undefined when it could not be had:
+	 * said here, accurately (the connection error when there is one, else "still connecting"), and the typed input is
+	 * left alone by the caller. A second try of the same command (`key`) while it waits is dropped (no double submit);
+	 * a different command waits on its own. The caller re-checks anything the user could change meanwhile.
+	 */
+	private async daemonPort(key: string): Promise<RoostPort | undefined> {
+		const now = this.port;
+		if (now) return now;
+		if (this.closed) return undefined;
+		if (this.waitingFor.has(key)) {
+			this.say("still connecting to the background service…");
+			return undefined;
+		}
+		this.waitingFor.add(key);
+		this.say("connecting to the background service…");
+		try {
+			await this.live();
+		} catch (err) {
+			if (err instanceof GiveUp) return undefined;
+			this.say(
+				this.connectError
+					? `background service unavailable: ${oneLine(this.connectError)}`
+					: "still connecting to the background service; try again in a moment",
+				"error",
+			);
+			return undefined;
+		} finally {
+			this.waitingFor.delete(key);
+		}
+		return this.port;
 	}
 
 	private async connect(): Promise<void> {
@@ -1208,7 +1247,7 @@ export class AgentView implements Component {
 				if (!this.o.scheduleLaunch) break;
 				// the text stays until the daemon takes it (a refusal leaves it to be changed)
 				if (arg) {
-					this.addSchedule(arg);
+					void this.addSchedule(arg);
 					return true;
 				}
 				void this.showSchedules();
@@ -1336,14 +1375,12 @@ export class AgentView implements Component {
 	 * for new sessions, else the roost settings'. The input is cleared once the daemon has it (still as typed); a
 	 * refusal leaves it. False when it was not sent.
 	 */
-	private addSchedule(arg: string): boolean {
+	private async addSchedule(arg: string): Promise<boolean> {
 		const typed = this.input.getValue();
-		const port = this.port;
 		const build = this.o.scheduleLaunch;
-		if (!port || !build) {
-			this.say("background service unavailable", "error");
-			return false;
-		}
+		if (!build) return false;
+		const port = this.port ?? (await this.daemonPort("schedule"));
+		if (!port) return false;
 		const p = parseScheduleInput(arg);
 		if ("error" in p) {
 			this.say(p.error, "warning");
@@ -1372,9 +1409,11 @@ export class AgentView implements Component {
 
 	/** Phase 2 /schedule: the schedules, with run now, pause, resume, edit the rule, remove. */
 	private async showSchedules(): Promise<void> {
-		const port = this.port;
 		const build = this.o.scheduleLaunch;
-		if (!port || !build) return this.say("background service unavailable", "error");
+		if (!build) return;
+		const waited = !this.port;
+		const port = this.port ?? (await this.daemonPort("schedules"));
+		if (!port || (waited && (this.layer || this.attached))) return; // (a layer opened while it connected: the user went elsewhere)
 		const o = await createSchedulesOverlay(this.overlayHost(port), {
 			// decision 8: its directory, its stored task, model and thinking; the rest built again in this process
 			rebuild: (s) =>
@@ -1393,8 +1432,9 @@ export class AgentView implements Component {
 
 	/** M43 /log: what happened lately across the sessions (newest first); r reloads, Esc closes. */
 	private async showLog(only?: (e: RoostEvent) => boolean, title?: string): Promise<void> {
-		const port = this.port;
-		if (!port) return this.say("background service unavailable", "error");
+		const waited = !this.port;
+		const port = this.port ?? (await this.daemonPort("log"));
+		if (!port || (waited && (this.layer || this.attached))) return; // (a layer opened while it connected: the user went elsewhere)
 		const o = await createLogOverlay(this.overlayHost(port), { only, title });
 		if (!o) return;
 		this.openLayer({ kind: "overlay", overlay: o });
@@ -1422,7 +1462,7 @@ export class AgentView implements Component {
 			this.restartAsk = { id: row.id, at: Date.now() };
 			return this.attachTo(row.id);
 		}
-		if (!this.port) return this.say("background service unavailable", "error");
+		if (!(this.port ?? (await this.daemonPort("adopt")))) return;
 		const args = this.o.launch("", {
 			cwd: s.cwd || this.dispatchCwd(),
 			sessionFile: s.path,
@@ -1760,7 +1800,8 @@ export class AgentView implements Component {
 			this.closePeek();
 			return this.say("that session no longer exists", "warning");
 		}
-		if (!text || !this.port || this.sendingReply) return;
+		// no port check here: the send waits through a reconnect itself, and a peek command waits for the daemon
+		if (!text || this.sendingReply) return;
 		// M48: a /command the peek knows is for that session (M8: /model and /thinking among them);
 		// any other /… goes to the session as a reply (xpi's prompt templates and skills, say)
 		const cmd = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(text);
@@ -1823,9 +1864,18 @@ export class AgentView implements Component {
 	}
 
 	/** M48: a `/command` typed in a peek acts on that session (the keys' code, by name). */
-	private async peekCommand(row: JobRow, name: string, arg: string): Promise<void> {
-		const port = this.port;
-		if (!port) return this.say("background service unavailable", "error");
+	private async peekCommand(row0: JobRow, name: string, arg: string): Promise<void> {
+		let row = row0;
+		let port = this.port;
+		if (!port) {
+			const typed = this.reply.getValue();
+			port = await this.daemonPort("peek");
+			if (!port) return;
+			// what was typed or peeked may have changed while it connected: act only on the same peek, text and row
+			const now = this.rows.get(row0.id);
+			if (!now || this.peekId !== row0.id || this.reply.getValue() !== typed) return;
+			row = now;
+		}
 		const done = () => {
 			this.reply.setValue("");
 			this.o.tui.requestRender();
@@ -2316,10 +2366,9 @@ export class AgentView implements Component {
 		const say = (text: string, tone?: Tone) => {
 			if (!quiet) this.say(text, tone);
 		};
-		if (!this.port) {
-			say("background service unavailable", "error");
-			return false;
-		}
+		// a batch (quiet) got the port once before its loop: it neither waits nor says anything per row
+		const typedReply = this.reply.getValue();
+		if (!(this.port ?? (quiet ? undefined : await this.daemonPort("setting")))) return false;
 		// the picker may have been open a while: act on the row as it is now
 		const row = this.rows.get(picked.id);
 		if (!row) {
@@ -2331,7 +2380,8 @@ export class AgentView implements Component {
 		const before = pending ? pending.before : ((which === "model" ? row.model : row.thinking) ?? null);
 		try {
 			const r = await this.sends.reply({ id: row.id, text: `/${which} ${value}` }, { tag: "hub" });
-			if (!quiet) this.reply.setValue("");
+			// (not if the user typed something else while it connected)
+			if (!quiet && this.reply.getValue() === typedReply) this.reply.setValue("");
 			if (r.delivered) {
 				// asked, not done: the worker may lack credentials, or xpi may lower a thinking level
 				if (!pending && before === value) {
@@ -2584,7 +2634,19 @@ export class AgentView implements Component {
 		const rows = this.markedRows();
 		const typed = this.input.getValue();
 		const text = typed.trim();
-		if (!this.port) return this.say("background service unavailable", "error");
+		if (!this.port) {
+			const markSet = (rs: JobRow[]) =>
+				rs
+					.map((r) => r.id)
+					.sort()
+					.join();
+			const ids = markSet(rows);
+			if (!(await this.daemonPort("marked"))) return;
+			// the input or the marks changed while it connected: nothing is sent, nothing newer is wiped
+			if (this.input.getValue() !== typed || markSet(this.markedRows()) !== ids) {
+				return this.say("the input or the marks changed while connecting; press Enter again", "warning");
+			}
+		}
 		// a new task or a shell job is never sent as a reply by mistake: the input stays
 		if (/^[!@]/.test(text))
 			return this.say(
@@ -2643,9 +2705,11 @@ export class AgentView implements Component {
 		}
 		const values: string[] = which === "model" ? (this.o.models?.() ?? []) : [...THINKING_LEVELS];
 		const apply = async (v: string) => {
+			const typed = this.input.getValue();
+			if (!(this.port ?? (await this.daemonPort("setting")))) return;
 			let ok = 0;
 			for (const r of pi) if (await this.sendSetting(r, which, v, true)) ok++;
-			this.input.setValue("");
+			if (this.input.getValue() === typed) this.input.setValue("");
 			this.say(`asked ${ok} of ${pi.length} sessions to use ${which} ${v}…`, ok === pi.length ? "muted" : "warning");
 		};
 		if (arg) {
