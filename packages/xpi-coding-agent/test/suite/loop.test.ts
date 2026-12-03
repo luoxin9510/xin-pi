@@ -589,6 +589,77 @@ describe("/loop: send results (B3)", () => {
 	});
 });
 
+describe("/loop: send backstop, template header, disabled, deferred restore", () => {
+	it("a start that stays busy past 60 s (an auto-compaction before the run) is not failed; the run is claimed", async () => {
+		const g = gate();
+		const t = await setup({
+			extra: (pi) =>
+				void pi.on("before_agent_start", async () => {
+					await g.opened;
+					return undefined;
+				}),
+		});
+		t.replies(3);
+		await t.harness.session.prompt("/loop 5m check");
+		await settle();
+		await t.clock.advance(150_000);
+		expect(t.notes.some((n) => n.includes("did not start"))).toBe(false);
+		g.open();
+		await t.idle();
+		expect(t.loops()[0]).toMatchObject({ iterations: 1, skipped: 0 });
+		expect(t.loops()[0].usage.runs).toBe(1);
+	});
+
+	it("a failed template tick leaves no header for the person's next message", async () => {
+		const t = await setup({ template: true });
+		const session = t.harness.session as unknown as { _prepareRun: () => Promise<unknown> };
+		const original = session._prepareRun.bind(session);
+		session._prepareRun = async () => {
+			throw new Error("no auth");
+		};
+		await t.harness.session.prompt("/loop 5m /status api");
+		await t.idle();
+		expect(t.notes.some((n) => n.includes("did not start"))).toBe(true);
+		session._prepareRun = original;
+		t.replies(2);
+		await t.harness.session.prompt("hello there");
+		await t.idle();
+		expect(t.seen[0]).toContain("hello there");
+		expect(t.seen[0]).not.toContain("[xpi loop");
+		expect(t.ticks()).toHaveLength(0);
+	});
+
+	it("loop.enabled false still allows /loop list and /loop stop", async () => {
+		const t = await setup({ settings: { loop: { enabled: false } } });
+		await t.harness.session.prompt("/loop list");
+		expect(t.notes.at(-1)).toBe("No loops in this session. /loop <interval> <prompt> starts one.");
+		await t.harness.session.prompt("/loop stop");
+		expect(t.notes.at(-1)).toBe("No loop is running.");
+	});
+
+	it("a restore tick deferred at open keeps its missed-slot note", async () => {
+		const first = await setup();
+		first.replies(1);
+		await first.harness.session.prompt("/loop 5m check");
+		await first.idle();
+		const clock = fakeClock(START + 17 * MIN);
+		const t = await setup({
+			sessionManager: reopened(first),
+			clock,
+			extra: (pi) =>
+				void pi.on("session_start", () => void pi.events.emit(SESSION_BLOCKED_EVENT, { blocked: true })),
+		});
+		t.replies(2);
+		await settle();
+		expect(t.calls()).toBe(0);
+		t.api.events.emit(SESSION_BLOCKED_EVENT, { blocked: false });
+		await settle();
+		await t.idle();
+		expect(t.calls()).toBe(1);
+		expect(String(t.ticks().at(-1)?.content)).toContain("2 runs were missed");
+	});
+});
+
 describe("/loop: stop and list", () => {
 	it("/loop stop ends it and lets the run finish", async () => {
 		const g = gate();
@@ -704,7 +775,7 @@ describe("/loop: caps", () => {
 	it("loop.enabled false turns /loop off", async () => {
 		const t = await setup({ settings: { loop: { enabled: false } } });
 		await t.harness.session.prompt("/loop 5m check");
-		expect(t.notes.at(-1)).toBe("/loop is turned off (loop.enabled is false).");
+		expect(t.notes.at(-1)).toBe("/loop is turned off (loop.enabled is false); /loop list and /loop stop still work.");
 		expect(t.loops()).toEqual([]);
 	});
 });

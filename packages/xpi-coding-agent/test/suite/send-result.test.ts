@@ -298,4 +298,31 @@ describe("SendResult: a send made while agent_settled handlers run", () => {
 		await new Promise((resolve) => setTimeout(resolve, 20));
 		await expect(pending).resolves.toMatchObject({ started: false, outcome: "failed", error: "deferred broke" });
 	});
+
+	it("a deferred action that throws does not keep the later ones from running", async () => {
+		let pending: Promise<SendResult> | undefined;
+		const t = await setup({
+			extra: (pi) =>
+				void pi.on("agent_settled", () => {
+					if (pending) return;
+					const session = t.harness.session as unknown as { _prepareRun: () => Promise<never> };
+					session._prepareRun = async () => {
+						throw new Error("deferred broke");
+					};
+					// a public send has no result to settle: its error is reported, and the next action still runs
+					void t.harness.session
+						.sendCustomMessage({ customType: "x.note", content: "a", display: true }, { triggerTurn: true })
+						.catch(() => {});
+					pending = pi.sendMessage({ customType: "x.note", content: "b", display: true }, { triggerTurn: true });
+				}),
+		});
+		const errors: string[] = [];
+		t.harness.session.extensionRunner.onError((e) => errors.push(e.event));
+		t.harness.setResponses([fauxAssistantMessage("one")]);
+		await t.api.sendUserMessage("go");
+		await idle(t.harness);
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		await expect(pending).resolves.toMatchObject({ started: false, outcome: "failed" });
+		expect(errors).toContain("agent_settled_deferred");
+	});
 });

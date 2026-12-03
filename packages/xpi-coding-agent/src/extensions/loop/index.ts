@@ -91,11 +91,13 @@ export function createLoopExtension(clock: LoopClock = realClock) {
 		/** The retry of a deferred tick. */
 		let retry: unknown;
 		/** Loops whose tick found the session busy: they go at the next settle (or the retry). */
-		const deferred = new Set<string>();
+		const deferred = new Map<string, "start" | "due" | "restore">();
 		/** A tick handed to pi whose send has not said how it went. */
 		let sending: { id: string; n: number; startLen: number; watch: unknown } | undefined;
 		/** The tick whose run is going (claimed when its send says `started`). `counted` is how far its usage is summed. */
 		let running: { id: string; n: number; startLen: number; counted: number } | undefined;
+		/** The header of a template tick that is being sent, put after its user message by `before_agent_start`. */
+		let pendingHeader: { customType: string; content: string; display: boolean; details: unknown } | undefined;
 		/** Starts that failed in a row. */
 		let failures = 0;
 		/** Slots skipped since the last tick sent (said in its note). */
@@ -296,6 +298,8 @@ export function createLoopExtension(clock: LoopClock = realClock) {
 			}
 			for (const l of due) fire(ctx, l, opening ? "restore" : "due");
 			if (soonest !== undefined) {
+				// fire() may have armed already (send() arms): one timer only
+				if (timer !== undefined) clock.clearTimeout(timer);
 				timer = clock.setTimeout(
 					() => guarded(gen, (latestCtx) => arm(latestCtx)),
 					Math.min(soonest - now, MAX_TIMER_MS),
@@ -307,8 +311,9 @@ export function createLoopExtension(clock: LoopClock = realClock) {
 		}
 
 		/** Try again at the next settle or after RETRY_MS, whichever comes first. */
-		const defer = (ctx: ExtensionContext, id: string) => {
-			deferred.add(id);
+		const defer = (ctx: ExtensionContext, id: string, why: "start" | "due" | "restore") => {
+			// a deferred restore tick keeps its missed-slot note
+			deferred.set(id, why === "due" ? (deferred.get(id) ?? why) : why);
 			if (retry !== undefined) clock.clearTimeout(retry);
 			const gen = generation;
 			retry = clock.setTimeout(() => guarded(gen, pump), RETRY_MS);
@@ -321,9 +326,9 @@ export function createLoopExtension(clock: LoopClock = realClock) {
 			retry = undefined;
 			const ids = [...deferred];
 			deferred.clear();
-			for (const id of ids) {
+			for (const [id, why] of ids) {
 				const l = latest(ctx, id);
-				if (l?.state === "active") fire(ctx, l, "due");
+				if (l?.state === "active") fire(ctx, l, why);
 			}
 			arm(ctx);
 		}
@@ -357,7 +362,7 @@ export function createLoopExtension(clock: LoopClock = realClock) {
 				handoff ||
 				pendingWait(ctx.sessionManager.getBranch(), entriesOf(ctx)) !== undefined
 			) {
-				defer(ctx, l.id);
+				defer(ctx, l.id, why);
 				return;
 			}
 			if (ctx.isIdle()) {
@@ -374,7 +379,30 @@ export function createLoopExtension(clock: LoopClock = realClock) {
 				return;
 			}
 			// The user's turn, a subagent wake, another extension's run: wait for its settle (never steer into it).
-			defer(ctx, l.id);
+			defer(ctx, l.id, why);
+		}
+
+		/**
+		 * The backstop of a send that never says how it went. While the session is busy (an auto-compaction in front of the
+		 * run can take minutes) the send is still in progress, so it waits on; only an idle session means it was lost.
+		 */
+		function watchSend(gen: number, id: string, n: number): unknown {
+			return clock.setTimeout(
+				() =>
+					guarded(gen, (latestCtx) => {
+						if (sending?.id !== id || sending.n !== n) return;
+						if (!latestCtx.isIdle()) {
+							sending.watch = watchSend(gen, id, n);
+							return;
+						}
+						sent(latestCtx, id, n, {
+							started: false,
+							outcome: "failed",
+							error: "the send never said how it went",
+						});
+					}),
+				SEND_BACKSTOP_MS,
+			);
 		}
 
 		/** The tick: count and next slot are written before the run starts (a crash cannot repeat it), then it is sent. */
@@ -406,18 +434,7 @@ export function createLoopExtension(clock: LoopClock = realClock) {
 			};
 			const startLen = ctx.sessionManager.getBranch().length;
 			const gen = generation;
-			const watch = clock.setTimeout(
-				() =>
-					guarded(gen, (latestCtx) =>
-						sent(latestCtx, l.id, n, {
-							started: false,
-							outcome: "failed",
-							error: "the send never said how it went",
-						}),
-					),
-				SEND_BACKSTOP_MS,
-			);
-			sending = { id: l.id, n, startLen, watch };
+			sending = { id: l.id, n, startLen, watch: watchSend(gen, l.id, n) };
 			updateStatus(ctx);
 
 			// No await between the idle check in fire() and these calls: a send while a run goes would steer into it.
@@ -431,11 +448,13 @@ export function createLoopExtension(clock: LoopClock = realClock) {
 			} else if (kind.kind === "skill") {
 				result = pi.sendUserMessage(skillTickText(info, kind.name, kind.rest), { expandPromptTemplates: true });
 			} else {
-				// The template is the user message; the header follows it in the same request.
-				void pi.sendMessage(
-					{ customType: LOOP_TICK_TYPE, content: tickHeader({ ...info, task: "above" }), display: true, details },
-					{ deliverAs: "nextTurn" },
-				);
+				// The template is the user message; the header follows it in the same request (`before_agent_start`).
+				pendingHeader = {
+					customType: LOOP_TICK_TYPE,
+					content: tickHeader({ ...info, task: "above" }),
+					display: true,
+					details,
+				};
 				result = pi.sendUserMessage(l.prompt, { expandPromptTemplates: true });
 			}
 			void result.then((r) => guarded(gen, (latestCtx) => sent(latestCtx, l.id, n, r)));
@@ -448,6 +467,7 @@ export function createLoopExtension(clock: LoopClock = realClock) {
 			const { startLen, watch } = sending;
 			clock.clearTimeout(watch);
 			sending = undefined;
+			pendingHeader = undefined;
 			if (result.started) {
 				failures = 0;
 				running = { id, n, startLen, counted: startLen };
@@ -569,12 +589,18 @@ export function createLoopExtension(clock: LoopClock = realClock) {
 			description: "Run a prompt again on an interval: /loop 5m <prompt>; /loop list; /loop stop",
 			handler: async (args, ctx) => {
 				current = ctx;
-				if (!settingsOf(ctx).enabled) return say(ctx, "/loop is turned off (loop.enabled is false).", "warning");
 				let cmd: ReturnType<typeof parseLoop>;
 				try {
 					cmd = parseLoop(args, limitsOf(ctx));
 				} catch (error) {
 					return say(ctx, (error as Error).message, "error");
+				}
+				if (cmd.kind === "start" && !settingsOf(ctx).enabled) {
+					return say(
+						ctx,
+						"/loop is turned off (loop.enabled is false); /loop list and /loop stop still work.",
+						"warning",
+					);
 				}
 				if (cmd.kind === "list") {
 					reap(ctx);
@@ -739,6 +765,13 @@ export function createLoopExtension(clock: LoopClock = realClock) {
 			// After the settle (a run cannot start inside it).
 			const gen = generation;
 			setImmediate(() => guarded(gen, pump));
+		});
+
+		pi.on("before_agent_start", (event) => {
+			const header = pendingHeader;
+			if (!header || !sending || event.messageType !== "user") return undefined;
+			pendingHeader = undefined;
+			return { message: header };
 		});
 
 		pi.on("ui_prompt_start", () => {

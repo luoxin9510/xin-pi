@@ -1874,7 +1874,7 @@ type SendResult = {
 - `handled`: not sent to the model: an `input` handler or an extension command consumed it (`sendUserMessage` only).
 - `failed`: no model or authentication, or something threw (`error`); the error also goes to the extension error listeners, as before.
 
-A send made while `agent_settled` handlers run is deferred to the end of that emission; its promise resolves when the deferred step runs. A call before the runtime is bound still throws synchronously. `ReplacedSessionContext.sendMessage()` and `sendUserMessage()` keep their `Promise<void>` signature. Implementers of `ExtensionAPI` (SDK mocks, test fakes) must return a `Promise<SendResult>`.
+A send made while `agent_settled` handlers run is deferred to the end of that emission; its promise resolves when the deferred step runs. Do not `await` the result (or return it) inside an `agent_settled` handler: the send waits for the handlers to finish, so the handler would wait for itself. Handle the result with `.then()` instead. A call before the runtime is bound still throws synchronously. `ReplacedSessionContext.sendMessage()` and `sendUserMessage()` keep their `Promise<void>` signature. Implementers of `ExtensionAPI` (SDK mocks, test fakes) must return a `Promise<SendResult>`.
 
 **Options:**
 - `deliverAs` - Delivery mode:

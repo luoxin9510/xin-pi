@@ -112,7 +112,7 @@ all reach `/loop` from any shell, a model's `bash` tool included. They therefore
 `XPI_SESSION_ID`, `ROOST_JOB_ID` or `ROOST_INSIDE` is set** (the bash tool puts `XPI_SESSION_ID` into the shell of every
 session; your own terminal and the `!` commands you type do not have it). `/loop stop` and `/loop list` pass. If the
 refusal fires in your own shell because the variable was inherited, `unset XPI_SESSION_ID` and run it again. This stops
-accidents and a model that tries; a model that deliberately unsets the variables, talks to the daemon's socket itself or runs
+accidents and a model that tries; a model that deliberately unsets the variables, edits `schedules.json` by hand, talks to the daemon's socket itself or runs
 its own rpc-mode xpi can still start one, as it can with schedules. The caps ([Loops](loop.md#caps)) bound what a loop can do:
 1 loop, 24 hours, 100 runs, nothing shorter than a minute by default.
 

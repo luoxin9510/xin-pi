@@ -355,7 +355,7 @@ with a warning. `/loop` flags (`--max`, `--for`) override the defaults, never th
 
 | Setting | Type | Default | Description |
 |---|---|---|---|
-| `loop.enabled` | boolean | `true` | Off: `/loop` says it is turned off and nothing is armed. |
+| `loop.enabled` | boolean | `true` | Off: `/loop <prompt>` says it is turned off and nothing is armed; `/loop list` and `/loop stop` still work. |
 | `loop.minIntervalSeconds` | number | `60` | Shortest fixed interval, 10 to 86400. A shorter interval is rejected. |
 | `loop.maxActive` | number | `1` | Loops running at one time in a session, 1 to 5. |
 | `loop.expiryHours` | number | `24` | A loop's default lifetime, 1 to 720. `--for` may ask for more, up to 720. |

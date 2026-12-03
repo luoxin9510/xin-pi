@@ -1371,7 +1371,18 @@ export class AgentSession {
 		const deferred = this._deferredSettledActions.splice(0);
 		if (deferred.length > 0) {
 			try {
-				for (const action of deferred) await action();
+				// One failing action must not keep the later ones (and their send results) from running.
+				for (const action of deferred) {
+					try {
+						await action();
+					} catch (error) {
+						this._extensionRunner.emitError({
+							extensionPath: "<runtime>",
+							event: "agent_settled_deferred",
+							error: sendErrorText(error),
+						});
+					}
+				}
 			} finally {
 				this._resolveIdleWaitIfIdle();
 			}
