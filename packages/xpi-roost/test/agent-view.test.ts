@@ -2729,3 +2729,69 @@ describe("spec 03: /restart in the hub", () => {
 		view.dispose();
 	});
 });
+
+describe("daemon-needing commands wait for the connection at startup", () => {
+	const scheduleLaunch = (input: ScheduleLaunchInput) => ({
+		cwd: input.cwd,
+		sessionFile: "/s/{{run}}.jsonl",
+		command: ["node", "xpi", "--", input.task ?? ""],
+		env: {},
+		name: input.name,
+		origin: "dispatch" as const,
+	});
+
+	it("/schedule typed while still connecting is added once connected; a second Enter does not add twice", async () => {
+		const client = new FakeClient([]);
+		const s = setup([], {
+			extra: { scheduleLaunch, connect: () => sleep(300).then(() => client as unknown as DaemonClient) },
+		});
+		const started = s.view.start();
+		type(s.view, "/schedule nightly cron 0 3 * * * check the build");
+		s.view.handleInput("\r");
+		await sleep(30);
+		s.view.handleInput("\r");
+		await sleep(30);
+		const screen = view0(s.view);
+		expect(screen).not.toContain("background service unavailable");
+		expect(screen).toContain("connecting to the background service");
+		await started;
+		const deadline = Date.now() + 3000;
+		while (!client.requests.some((r) => r.op === "schedule-add") && Date.now() < deadline) await sleep(20);
+		await sleep(100);
+		expect(client.requests.filter((r) => r.op === "schedule-add")).toHaveLength(1);
+		s.view.dispose();
+	});
+
+	it("/log typed while still connecting opens once connected", async () => {
+		const client = new FakeClient([]);
+		const s = setup([], { extra: { connect: () => sleep(300).then(() => client as unknown as DaemonClient) } });
+		const started = s.view.start();
+		type(s.view, "/log");
+		s.view.handleInput("\r");
+		await started;
+		const deadline = Date.now() + 3000;
+		while (!client.requests.some((r) => r.op === "events") && Date.now() < deadline) await sleep(20);
+		expect(client.requests.some((r) => r.op === "events")).toBe(true);
+		expect(view0(s.view)).not.toContain("background service unavailable");
+		s.view.dispose();
+	});
+
+	it("when it really cannot connect, says so with the reason and keeps the typed text", async () => {
+		const s = setup([], {
+			extra: {
+				scheduleLaunch,
+				connect: async () => {
+					throw new Error("ECONNREFUSED /run/roost.sock");
+				},
+			},
+		});
+		await s.view.start();
+		type(s.view, "/schedule nightly cron 0 3 * * * check");
+		s.view.handleInput("\r");
+		await sleep(10_800);
+		const screen = view0(s.view);
+		expect(screen).toContain("background service unavailable: ECONNREFUSED");
+		expect(screen).toContain("/schedule nightly cron 0 3 * * * check");
+		s.view.dispose();
+	}, 20_000);
+});
