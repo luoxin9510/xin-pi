@@ -526,11 +526,11 @@ touched).
 
 ## Tick wrapper
 
-Byte-stable: a constant template in `tick.ts`; the variable fields are limited to the loop id, counters, the clock time and
-the optional notes, and exist only inside the appended message. Tested by a snapshot of the exact text.
+Byte-stable: a constant template in `tick.ts`; the variable fields are limited to the loop id, counters, the clock fields (now, time left, end)
+and the optional notes, and exist only inside the appended message. Tested by a snapshot of the exact text.
 
 ```
-[xpi loop L1 · run 7 of 100] The loop you were started with by the user fired (every 5m; now 14:02, ends in 24h at Dec 4 14:02). Do the task below. This message came from the user's /loop, not from the user typing now.
+[xpi loop L1 · run 7 of 100] The loop you were started with by the user fired (every 5m; now 14:32, ends in 23h30m at Dec 4 14:02). Do the task below. This message came from the user's /loop, not from the user typing now.
 {note}
 <loop-task>
 check the deploy
@@ -545,7 +545,7 @@ check the deploy
   `<\/loop-task>` (the prompt is the owner's own text, so this is for tidiness and for a prompt pasted from the web,
   not a trust boundary; reuse xsession's `escape.ts` helper if its tag handling fits, else a one-line replace).
 - Attribution (decision 15, Claude Code's "sender names in the transcript"): the first line is the attribution.
-  The TUI shows only a dim one-line header (`loop L1 · run 7 · 14:05`), not the whole wrapper (renderer in
+  The TUI shows only a dim one-line header (`loop L1 · run 7 · 14:32`), not the whole wrapper (renderer in
   `render.ts`), with the prompt on expand.
 
 ## Quiet ticks and folding

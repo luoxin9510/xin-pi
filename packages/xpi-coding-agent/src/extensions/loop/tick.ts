@@ -1,5 +1,5 @@
 // The text of a tick (spec xpi-loop, "Tick wrapper"): a constant template, so a test pins the bytes and the prompt cache
-// sees the same words every time. Only the loop id, the counters, a clock time and the notes vary, and only inside the
+// sees the same words every time. Only the loop id, the counters, the clock fields (now, time left, end) and the notes vary, and only inside the
 // message a tick appends at the end of the conversation. Pure strings.
 
 import { clockTime, shortDuration } from "../wait/parse.ts";

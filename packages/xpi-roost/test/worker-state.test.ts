@@ -310,6 +310,10 @@ describe("spec 02: a session that waits", () => {
 		expect(wakeSummary({ at, next: at, every: 285_000, reason: "loop L1" }, today)).toBe(
 			"checks every 4m45s, until 14:20: loop L1",
 		);
+		// hours: the minutes round down, like the loop's own durations
+		expect(wakeSummary({ at, next: at, every: 3_690_000, reason: "x" }, today)).toBe(
+			"checks every 1h1m, until 14:20: x",
+		);
 		expect(wakeSummary({ at, next: at, reason: "" }, today)).toBe("waits until 14:20");
 		expect(wakeSummary({ at: at + 2 * 86_400_000, next: at, every: 90_000, reason: "x" }, today)).toBe(
 			"checks every 1m30s, until 2026-11-23 14:20: x",
