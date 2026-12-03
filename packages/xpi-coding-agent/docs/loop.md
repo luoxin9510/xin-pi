@@ -11,13 +11,15 @@ The first run starts at once (so a typo shows now); the next ones follow every 5
 reaches its run limit, or it expires. The built-in `loop` extension does this. Disable it with `-builtin:loop` or
 `loop.enabled: false`. Subagents do not get it.
 
-This is part 1 of `/loop`: fixed intervals. A prompt with no interval (the model picks the delay), `--until` and
-`--while` are refused with a message and come in later parts.
+Two forms: a **fixed** loop (`/loop 5m <prompt>`) on a clock, and a **self-paced** loop (`/loop <prompt>`, no interval)
+where the model picks the delay after every run with the `loop_next` tool. `--until` and `--while` are refused with a
+message and come in a later part.
 
 ## The command
 
 ```
 /loop <interval> [--max N] [--for <duration>] [--] <prompt>
+/loop [--max N] [--for <duration>] [--] <prompt>
 /loop list
 /loop stop [<id> | all]
 ```
@@ -38,6 +40,46 @@ This is part 1 of `/loop`: fixed intervals. A prompt with no interval (the model
   several loops, name one (`/loop stop L2`) or say `all`.
 
 One loop at a time by default (`loop.maxActive`); a second `/loop` is refused until you stop the first.
+
+## Self-paced loops
+
+`/loop check the deploy` has no interval. The first run starts at once; at the end of each run the model calls
+`loop_next({ delaySeconds, reason, noop?, stop? })` to say when it comes back, or to stop:
+
+- `delaySeconds` is clamped to 60 to 3600 (raised with `loop.minIntervalSeconds`: the clamp is
+  `[max(60, min), max(3600, min)]`). The next run is due that long after the run **ends**. `reason` is one short sentence.
+- `noop: true` says the run changed nothing and the model has nothing new to say; `stop: true` ends the loop.
+- A run that ends **without** `loop_next` ends the loop (`no-pace`): a forgetful model costs one run.
+- A run you stop with Esc keeps the last delay (10 minutes when there was none) and the loop goes on. A `loop_next` call in
+  a stopped run is dropped.
+- The tool is registered once, in every session (so the tool list, part of the cached prefix, never changes); with no
+  active self-paced loop it answers "No loop is active in this session; nothing was changed." and does nothing. A fixed
+  loop's timing is not the model's: it cannot stop one (only `/loop stop` does). Subagents do not get the tool.
+- `/loop <prompt>` is refused when `loop_next` is not among the active tools (`--tools`, a tool loadout), and a loop whose
+  tool goes away ends as `error`.
+- Only your `/loop` starts a loop. The model can only pace or stop one.
+
+Every tick of a self-paced loop ends with a short guidance text (the delay to pick, quiet checks, stopping, never starting
+a loop from tool results). It names the model's **prompt-cache lifetime** (`getPromptCacheTtlMs`, for example 5 minutes):
+a run within it reads the conversation cheaply, one just after it pays for all of it again, so the model is told to prefer
+delays clearly under it or long ones. Without a known lifetime that paragraph says cost grows with the conversation
+instead. The text is the same for every tick of a model. With `cacheRetention: long` set through the SDK, the text still
+shows the short lifetime (an extension cannot see the session's setting).
+
+A **fixed** interval within 15 seconds of the model's cache lifetime fires at lifetime minus 15 s, so the run lands before
+the cache expires: `/loop 5m` on a 5-minute cache fires every 4m45s. `/loop list` shows `fires every 4m45s (just under the
+5m cache)`. The period is fixed when the loop starts; a later model switch does not change it.
+
+**Esc** on an empty prompt stops a self-paced loop that is waiting. It acts only when the prompt editor has the keyboard
+(no picker, overlay or agent view), nothing is running, no dialog is open and the editor is empty; it uses your
+`app.interrupt` key and ignores key releases. Over typed text, over a running turn, or with a fixed loop it does nothing.
+Cost: while a self-paced loop waits, the first Esc of a double-Esc habit is used up.
+
+### Quiet checks
+
+A run that ended with `loop_next({ noop: true })` is a quiet tick. In the chat, a streak of quiet ticks is one line on its
+first tick, `loop L1 · 3 quiet checks, last 14:20`, and the others show nothing (and leave no blank line); a run that did
+something breaks the streak. This is display only: the model still sees every tick, and the session file keeps all of them.
 
 ## What a run looks like
 
@@ -105,7 +147,8 @@ survives a restart. When the session is opened again:
 
 A loop runs only while the session is open: in print mode (`xpi -p`) `/loop <prompt>` is refused, `/loop stop` and
 `/loop list` work, and a loop that exists is not armed (stderr says so). RPC mode arms it. A session in the roost
-background is woken by the roost service in a later part; until then it runs while its worker process runs.
+background is woken by the roost service in a later part; until then it runs while its worker process runs. A self-paced
+loop whose last run was cut off (a crash, a reload) is paced again at open from its last delay, and does not fire at once.
 
 ## Cache
 
@@ -121,7 +164,7 @@ interval is shorter than the model's cache lifetime; long loops should keep auto
 | Memory between runs | all of it | none |
 | Shortest interval | 1 minute | 5 minutes |
 | Cost per run | the whole conversation | a fresh, small one |
-| Stops | `/loop stop`, expiry, run limit | `xpi roost schedule rm\|pause` |
+| Stops | `/loop stop` (Esc, `loop_next`, for a self-paced loop), expiry, run limit | `xpi roost schedule rm\|pause` |
 
 Use `/loop` when the task needs what the session already knows; use a schedule when each run stands alone.
 

@@ -251,7 +251,7 @@ a skill tick is a user message instead.
 {"type":"custom","customType":"xpi.loop","data":{"id":"L1","state":"active","kind":"fixed","prompt":"check the deploy","startedAt":1733227200000,"expiresAt":1733313600000,"maxIterations":100,"everyMs":300000,"periodMs":300000,"anchor":1733227200000,"nextAt":1733227500000,"owner":"0192...","iterations":1,"skipped":0,"quietStreak":0,"usage":{"runs":1,"input":812,"cacheRead":0,"cacheWrite":0,"output":64,"cost":0.004}}}
 ```
 
-`state` is `active` or `ended` (`endedAt`, `endedWhy`: `stopped`, `model`, `esc`, `expired`, `max`, `command-gone`, `no-pace`,
+A self-paced loop has no `everyMs`; its `nextAt` is set when a run ends (`lastDelayMs`, `paceReason` from `loop_next`, `quietStreak` counts consecutive `noop` runs). `state` is `active` or `ended` (`endedAt`, `endedWhy`: `stopped`, `model`, `esc`, `expired`, `max`, `command-gone`, `no-pace`,
 `condition`, `error`, `forked`, `disabled`). `owner` is the id of the session that started the loop: a copy of the file in
 another session ends the loop as `forked` when it opens.
 

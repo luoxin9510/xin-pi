@@ -63,6 +63,15 @@ export class CustomMessageComponent extends Container {
 		}
 	}
 
+	/**
+	 * A renderer that shows nothing (a folded quiet tick of `/loop`) leaves no blank line: the spacer goes with it.
+	 */
+	override render(width: number): readonly string[] {
+		const lines = super.render(width);
+		if (this.customComponent && this.customComponent.render(width).length === 0) return [];
+		return lines;
+	}
+
 	override invalidate(): void {
 		super.invalidate();
 		this.rebuild();
