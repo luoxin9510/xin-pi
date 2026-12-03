@@ -77,3 +77,5 @@ The first draft's list of open choices is therefore settled; the spec's last sec
 
 Round 2: the B1 gate above; slow-start tolerant B3 check; stale markers. Round 3: extensions cannot see a send settle, so PR 1 adds a
 small core change (`sendUserMessage`/`sendMessage` return a never-rejecting `Promise<{ started, error? }>`); the B3 test uses it.
+
+Approved by the owner on 2026-12-03 (after four independent Opus reviews of the spec).
