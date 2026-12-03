@@ -436,6 +436,34 @@ describe("loop_next: failures and interruptions (review of part 2)", () => {
 		expect(t.notes.at(-1)).toContain("3 times in a row");
 	});
 
+	it("quiet runs, then a start that fails: the fold of the earlier streak does not change", async () => {
+		const t = await setup();
+		t.harness.setResponses([
+			call({ delaySeconds: 60, noop: true }),
+			t.reply(""),
+			call({ delaySeconds: 60, noop: true }),
+			t.reply(""),
+		]);
+		await t.harness.session.prompt("/loop watch");
+		await t.idle();
+		await t.clock.advance(60_000);
+		await t.idle();
+		const fold = () => quietTable(t.harness.sessionManager.getBranch()).get("L1");
+		expect(fold()?.get(1)).toMatchObject({ head: true, total: 2 });
+		const session = t.harness.session as unknown as { _prepareRun: () => Promise<unknown> };
+		const original = session._prepareRun.bind(session);
+		session._prepareRun = async () => {
+			throw new Error("no auth");
+		};
+		await t.clock.advance(60_000);
+		await t.idle();
+		expect(t.notes.some((n) => n.includes("run 3 did not start"))).toBe(true);
+		expect(t.loops()[0]).toMatchObject({ iterations: 2, quietStreak: 2 });
+		expect(fold()?.get(1)).toMatchObject({ head: true, total: 2 });
+		expect(fold()?.get(2)).toEqual({ head: false });
+		session._prepareRun = original;
+	});
+
 	it("Esc does not steal the abort of a `!` bash command", async () => {
 		const t = await setup();
 		t.harness.setResponses([call({ delaySeconds: 600 }), t.reply("ok")]);

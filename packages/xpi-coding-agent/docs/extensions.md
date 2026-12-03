@@ -1374,7 +1374,7 @@ pi.on("tool_result", async (event, ctx) => {
 });
 ```
 
-### ctx.isIdle() / ctx.abort() / ctx.hasPendingMessages()
+### ctx.isIdle() / ctx.isBashRunning() / ctx.abort() / ctx.hasPendingMessages()
 
 Control flow helpers. `ctx.isIdle()` is false while Pi is processing an agent run, automatic retry, auto-compaction retry, or queued continuation. It ignores a `!` bash command the user typed: `ctx.isBashRunning()` tells whether one runs (Esc aborts it, so an extension that acts on Esc should leave it alone).
 

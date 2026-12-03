@@ -536,13 +536,12 @@ export function createLoopExtension(clock: LoopClock = realClock, deps: LoopDeps
 						? "something handled it before the model saw it"
 						: "it joined a run that was already going";
 			failures++;
-			// A failed start is not a quiet run. A self-paced loop has no slot to come back to: it is paced again from its
+			// The snapshot is the one of run n-1 again, so it keeps that run's quiet streak. A self-paced loop has no slot to come back to: it is paced again from its
 			// last delay, or it would wait for a next time nobody sets and never reach the failure limit.
 			const back: LoopData = {
 				...l,
 				iterations: Math.max(0, l.iterations - 1),
 				skipped: l.skipped + 1,
-				quietStreak: 0,
 				...(l.kind === "self" && l.nextAt === undefined
 					? { nextAt: clock.now() + (l.lastDelayMs ?? DEFAULT_REPACE_MS) }
 					: {}),
