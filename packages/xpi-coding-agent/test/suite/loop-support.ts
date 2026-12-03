@@ -92,6 +92,8 @@ export interface SetupOptions {
 	tools?: string[];
 	excludedTools?: string[];
 	editorFocused?: boolean;
+	/** How long an until or while check may run (default 2 minutes). */
+	checkTimeoutMs?: number;
 	/** What the prompt editor holds (Esc acts only on an empty one). */
 	editorText?: string;
 	/** Faux model definitions (a model with a cache lifetime). */
@@ -115,7 +117,10 @@ export async function setup(options: SetupOptions = {}) {
 	let api!: ExtensionAPI;
 	const extensionsResult = await createTestExtensionsResult(
 		[
-			createLoopExtension(clock, { editorFocused: () => options.editorFocused ?? true }),
+			createLoopExtension(clock, {
+				editorFocused: () => options.editorFocused ?? true,
+				...(options.checkTimeoutMs ? { checkTimeoutMs: options.checkTimeoutMs } : {}),
+			}),
 			(pi: ExtensionAPI) => {
 				api = pi;
 				if (options.extension) pi.registerCommand("review", { description: "Review", handler: async () => {} });

@@ -67,8 +67,10 @@ export interface LoopData {
 	owner: string;
 	/** Self-paced: the model's reason for the current delay. */
 	paceReason?: string;
-	/** Until and while loops (PR 4). */
+	/** Until and while loops: the shell command judged after each run (`kind` says which way), and its time limit. */
 	condition?: { cmd: string; timeoutMs: number };
+	/** Until and while loops: the last check's exit code (null: none) and the last lines of its output, for the next tick. */
+	lastCheck?: { exit: number | null; output: string };
 	/** Ticks sent. */
 	iterations: number;
 	/** Slots skipped because the previous tick still ran (or its run did not start). */
@@ -139,7 +141,9 @@ export function pendingLoopWake(entries: readonly SessionEntry[], sessionId?: st
 		if (sessionId !== undefined && l.owner !== sessionId) continue;
 		if (l.nextAt === undefined || l.nextAt > l.expiresAt || l.iterations >= l.maxIterations) continue;
 		if (best && best.next <= l.nextAt) continue;
-		const every = l.kind === "fixed" ? (l.periodMs ?? l.everyMs) : (l.lastDelayMs ?? DEFAULT_REPACE_MS);
+		// a loop with an interval (fixed, or until/while with one) its period; a self-paced loop its last delay; an until or
+		// while loop with no interval has no next time between runs (the next run follows its check at once)
+		const every = l.kind === "self" ? (l.lastDelayMs ?? DEFAULT_REPACE_MS) : (l.periodMs ?? l.everyMs);
 		best = {
 			at: l.expiresAt,
 			next: l.nextAt,
@@ -191,13 +195,15 @@ export function periodFor(everyMs: number, ttlMs: number | undefined): number {
 // The command grammar (spec "Command grammar"). Pure.
 
 export const MAX_PROMPT_BYTES = 8 * 1024;
+/** The longest `--until` / `--while` command. */
+export const MAX_CONDITION_BYTES = 1024;
 /** Ceilings no flag and no setting may go above. */
 export const MAX_EXPIRY_MS = 720 * 60 * 60 * 1000;
 export const MAX_ITERATIONS = 1000;
 
 export const LOOP_USAGE =
 	"Usage: /loop <interval> <prompt>   e.g. /loop 5m check the deploy\n" +
-	"       /loop [<interval>] [--max N] [--for <duration>] [--] <prompt>\n" +
+	"       /loop [<interval>] [--max N] [--for <duration>] [--until '<cmd>' | --while '<cmd>'] [--] <prompt>\n" +
 	"       /loop list | /loop stop [<id>|all]";
 
 /** The defaults and limits the grammar validates against (from the `loop` settings). */
@@ -213,8 +219,11 @@ export type LoopCommand =
 	| { kind: "stop"; target?: string }
 	| {
 			kind: "start";
+			/** `fixed`: an interval; `self`: none. With a `condition`, none means the next run follows each check at once. */
 			pace: "fixed" | "self";
 			everyMs?: number;
+			/** `--until` (stop when it exits 0) or `--while` (stop when it exits 1), the shell command as one argument. */
+			condition?: { mode: "until" | "while"; cmd: string };
 			/** `--max`, else undefined (the default applies). */
 			max?: number;
 			/** `--for`, else undefined (the default applies). */
@@ -274,8 +283,35 @@ export function parseLoop(args: string, limits: LoopLimits): LoopCommand {
 		}
 	}
 
+	/** The next argument as a shell would read it: `'...'`, `"..."` (a backslash escapes `$`, a backtick, `"`, `\\` and a newline) or one word. */
+	const takeQuoted = (): string | undefined => {
+		const quote = rest[0];
+		if (quote !== "'" && quote !== '"') return take();
+		let value = "";
+		let i = 1;
+		for (; i < rest.length; i++) {
+			const c = rest[i] as string;
+			if (c === quote) break;
+			const next = rest[i + 1];
+			// in double quotes a backslash only escapes `$`, a backtick, `"`, `\` and a newline (which vanishes)
+			if (quote === '"' && c === "\\" && next !== undefined && '$`"\\\n'.includes(next)) {
+				if (next !== "\n") value += next;
+				i++;
+			} else {
+				value += c;
+			}
+		}
+		if (i >= rest.length) return undefined; // never closed
+		const after = rest.slice(i + 1);
+		// the closing quote must end the word: `'a'b` is more than one word to a shell
+		if (after !== "" && !/^\s/.test(after)) return undefined;
+		rest = after.trimStart();
+		return value;
+	};
+
 	let max: number | undefined;
 	let forMs: number | undefined;
+	let condition: { mode: "until" | "while"; cmd: string } | undefined;
 	for (;;) {
 		const word = /^(\S+)/.exec(rest)?.[1];
 		if (word === undefined || !word.startsWith("-")) break;
@@ -301,7 +337,15 @@ export function parseLoop(args: string, limits: LoopLimits): LoopCommand {
 			if (forMs > MAX_EXPIRY_MS)
 				throw err(`${word} ${value} is longer than the ceiling of ${durationText(MAX_EXPIRY_MS)}.`);
 		} else if (word === "--until" || word === "--while") {
-			throw err(`${word} is not available yet.`);
+			if (condition) throw err(`--until and --while cannot be used together.`);
+			const cmd = takeQuoted();
+			if (cmd === undefined)
+				throw err(`${word} takes a shell command as one argument: ${word} 'npm run lint' <prompt>.`);
+			if (cmd.trim() === "") throw err(`${word} needs a command.`);
+			if (Buffer.byteLength(cmd, "utf8") > MAX_CONDITION_BYTES) {
+				throw err(`the ${word} command is longer than ${MAX_CONDITION_BYTES} bytes.`);
+			}
+			condition = { mode: word === "--until" ? "until" : "while", cmd };
 		} else {
 			throw err(`unknown option ${word}. To loop a prompt that starts with "-", write it after "--".`);
 		}
@@ -312,7 +356,9 @@ export function parseLoop(args: string, limits: LoopLimits): LoopCommand {
 	const bytes = Buffer.byteLength(prompt, "utf8");
 	if (bytes > MAX_PROMPT_BYTES) throw err(`the prompt is ${bytes} bytes; the limit is ${MAX_PROMPT_BYTES}.`);
 
-	if (everyMs === undefined) return { kind: "start", pace: "self", max, forMs, prompt };
+	if (everyMs === undefined) {
+		return { kind: "start", pace: "self", max, forMs, prompt, ...(condition ? { condition } : {}) };
+	}
 	if (everyMs < limits.minIntervalMs) {
 		throw err(
 			`${durationText(everyMs)} is shorter than the minimum of ${durationText(limits.minIntervalMs)}. Use ${durationText(limits.minIntervalMs)} or more, or leave the interval out and let the model pace it.`,
@@ -324,7 +370,7 @@ export function parseLoop(args: string, limits: LoopLimits): LoopCommand {
 			`${durationText(everyMs)} is longer than this loop's expiry of ${durationText(expiry)} (raise it with --for ${durationText(everyMs * 2)}).`,
 		);
 	}
-	return { kind: "start", pace: "fixed", everyMs, max, forMs, prompt };
+	return { kind: "start", pace: "fixed", everyMs, max, forMs, prompt, ...(condition ? { condition } : {}) };
 }
 
 /**

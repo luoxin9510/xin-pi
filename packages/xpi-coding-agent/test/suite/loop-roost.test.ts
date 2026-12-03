@@ -114,6 +114,29 @@ describe("a loop in a roost worker", () => {
 		}
 	});
 
+	it("an until loop with an interval reports no wake while its check runs, and its next time after the verdict", async () => {
+		const daemon = await fakeDaemon();
+		const t = await setup({
+			extra: (pi) =>
+				void registerWorker(pi, { job: { id: "j1", token: "t", socket: daemon.socket }, reportIntervalMs: 10 }),
+		});
+		const reports = () => daemon.requests.filter((r) => r.op === "report").map((r) => r.args.report);
+		try {
+			t.replies(3);
+			await t.harness.session.prompt("/loop 10m --until 'sleep 1; exit 1' check");
+			await waitUntil(() => t.status.some((s) => s?.includes("checking")), 10_000);
+			await new Promise((r) => setTimeout(r, 300));
+			// from the start of the loop to here (its run and its check) no report carried a wake
+			expect(reports().every((r) => !r.wake)).toBe(true);
+			// the verdict (go on): the next slot is reported again
+			const after = await waitUntil(() => reports().findLast((r) => r.wake?.next === START + 10 * MIN), 10_000);
+			expect(after.wake).toMatchObject({ every: 10 * MIN, reason: "loop L1 · run 2 of 100" });
+		} finally {
+			await t.harness.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" } as never);
+			await daemon.close();
+		}
+	});
+
 	it("a loop that ends clears the wake", async () => {
 		const daemon = await fakeDaemon();
 		const t = await setup({

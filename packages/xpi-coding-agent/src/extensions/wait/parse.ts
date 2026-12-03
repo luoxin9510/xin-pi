@@ -79,10 +79,24 @@ export function parseWait(params: WaitParams, now: number): ParsedWait {
 	return { wakeAt, reason, check: { command, everyMs, timeoutMs: CHECK_TIMEOUT_MS } };
 }
 
-/** The last `lines` lines of `text`. */
+/** The last `maxBytes` bytes of `text` (whole characters), with `…` in front when something was cut. */
+export function clipBytes(text: string, maxBytes: number): string {
+	if (Buffer.byteLength(text, "utf8") <= maxBytes) return text;
+	let cut = text.slice(-maxBytes);
+	while (Buffer.byteLength(cut, "utf8") > maxBytes - 3) cut = cut.slice(1);
+	// a cut inside a surrogate pair leaves its low half in front: drop it
+	const first = cut.charCodeAt(0);
+	if (first >= 0xdc00 && first <= 0xdfff) cut = cut.slice(1);
+	return `…${cut}`;
+}
+
+/** The most bytes of a check's output that go into a note. */
+export const OUTPUT_BYTES = 4096;
+
+/** The last `lines` lines of `text`, and at most `OUTPUT_BYTES` of them (a check may print one enormous line). */
 export function tail(text: string, lines = OUTPUT_LINES): string {
 	const all = text.replace(/\s+$/, "").split("\n");
-	return all.slice(-lines).join("\n");
+	return clipBytes(all.slice(-lines).join("\n"), OUTPUT_BYTES);
 }
 
 /** A time for people: `14:20` today, else `Nov 22 14:20`. */

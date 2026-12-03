@@ -35,7 +35,7 @@ import { BUILTIN_SLASH_COMMANDS } from "../../core/slash-commands.ts";
 import { pendingWait, WAIT_EVENT } from "../../core/waits.ts";
 import { focusedOf, isPromptEditor } from "../roost/foreground.ts";
 import { agentViewOpen } from "../roost/view-state.ts";
-import { clockTime, shortDuration } from "../wait/parse.ts";
+import { CHECK_TIMEOUT_MS, clockTime, shortDuration, tail } from "../wait/parse.ts";
 import { type LoopLimits, parseLoop } from "./parse.ts";
 import { type QuietTable, quietTable } from "./quiet.ts";
 import { createTickRenderer, nothing } from "./render.ts";
@@ -97,6 +97,8 @@ const money = (cost: number): string => `$${cost.toFixed(cost < 1 ? 3 : 2)}`;
 export interface LoopDeps {
 	/** Whether the prompt editor (not a picker, an overlay or the agent view) has the keyboard. Default: asks the TUI. */
 	editorFocused?: (ctx: ExtensionContext) => boolean;
+	/** How long an until or while check may run (default 2 minutes, wait's check limit). */
+	checkTimeoutMs?: number;
 }
 
 const UNAVAILABLE = "No loop is active in this session; nothing was changed.";
@@ -123,6 +125,9 @@ export function createLoopExtension(clock: LoopClock = realClock, deps: LoopDeps
 			}
 			return isPromptEditor(focusedOf(tui));
 		};
+		/** The check of an until or while loop that is running (aborted by Esc, by `/loop stop`, by a shutdown). */
+		let checking: { id: string; controller: AbortController } | undefined;
+		let checkCount = 0;
 		/** The pace the model asked for with `loop_next` in the run that is going; written at its end. */
 		let requested: { id: string; stop?: true; delayMs?: number; reason?: string; noop?: boolean } | undefined;
 		/** The quiet-tick view of the session's loops, read by the tick renderer on every frame. */
@@ -201,6 +206,12 @@ export function createLoopExtension(clock: LoopClock = realClock, deps: LoopDeps
 			retry = undefined;
 		};
 
+		const isCondition = (l: LoopData): boolean => l.kind === "until" || l.kind === "while";
+		/** Whether the loop has slots (an interval); an until or while loop without one runs again right after its check. */
+		const slotted = (l: LoopData): boolean => l.everyMs !== undefined;
+		/** The last lines of a check's output (the note of the next tick). */
+		const lastLines = (text: string): string => tail(text, 20);
+
 		// ------------------------------------------------------------------------------------------------ footer
 
 		const statusText = (ctx: ExtensionContext): string | undefined => {
@@ -211,6 +222,7 @@ export function createLoopExtension(clock: LoopClock = realClock, deps: LoopDeps
 				.map((l) => {
 					const head = `loop ${l.id} · ${l.iterations}/${l.maxIterations}`;
 					if (sending?.id === l.id || running?.id === l.id) return `${head} · running`;
+					if (checking?.id === l.id) return `${head} · checking`;
 					if (deferred.has(l.id)) return `${head} · paused behind your turn`;
 					if (l.nextAt === undefined) return head;
 					const left = l.nextAt - now;
@@ -255,6 +267,10 @@ export function createLoopExtension(clock: LoopClock = realClock, deps: LoopDeps
 		const end = (ctx: ExtensionContext, loop: LoopData, why: LoopEndWhy, text?: string) => {
 			const ended: LoopData = { ...loop, state: "ended", endedAt: clock.now(), endedWhy: why, nextAt: undefined };
 			write(ended);
+			if (checking?.id === loop.id) {
+				checking.controller.abort();
+				checking = undefined;
+			}
 			deferred.delete(loop.id);
 			pi.events.emit(LOOP_EVENT, { id: loop.id, ended: true } satisfies LoopEvent);
 			say(
@@ -285,7 +301,11 @@ export function createLoopExtension(clock: LoopClock = realClock, deps: LoopDeps
 		// ------------------------------------------------------------------------------------------ describing
 
 		const intervalText = (l: LoopData): string =>
-			l.kind === "fixed" && l.everyMs !== undefined ? `fixed ${shortDuration(l.everyMs)}` : "self-paced";
+			isCondition(l)
+				? `${l.kind}${l.everyMs !== undefined ? ` ${shortDuration(l.everyMs)}` : ""}`
+				: l.kind === "fixed" && l.everyMs !== undefined
+					? `fixed ${shortDuration(l.everyMs)}`
+					: "self-paced";
 
 		/** `fires every 4m45s (just under the 5m cache)` for an interval shortened to the cache lifetime. */
 		const cacheNote = (l: LoopData): string =>
@@ -307,14 +327,18 @@ export function createLoopExtension(clock: LoopClock = realClock, deps: LoopDeps
 			const next =
 				sending?.id === l.id || running?.id === l.id
 					? "running"
-					: l.nextAt === undefined
-						? "not paced yet"
-						: `next ${clockTime(l.nextAt, now)}`;
-			return `${head} run ${l.iterations}/${l.maxIterations}  ${next}  skipped ${l.skipped}   cost ${money(l.usage.cost)}  (until ${clockTime(l.expiresAt, now)})${cacheNote(l) ? `  ${cacheNote(l)}` : ""}`;
+					: checking?.id === l.id
+						? "checking"
+						: l.nextAt === undefined
+							? isCondition(l)
+								? "waiting for /loop stop"
+								: "not paced yet"
+							: `next ${clockTime(l.nextAt, now)}`;
+			return `${head} run ${l.iterations}/${l.maxIterations}  ${next}  skipped ${l.skipped}   cost ${money(l.usage.cost)}  (until ${clockTime(l.expiresAt, now)})${cacheNote(l) ? `  ${cacheNote(l)}` : ""}${l.condition ? `  ${l.kind} ${quote(l.condition.cmd)}` : ""}`;
 		};
 
 		const startedText = (l: LoopData, now: number): string =>
-			`Loop ${l.id} started: ${l.kind === "self" ? "self-paced (the model picks the delay)" : `every ${shortDuration(l.everyMs ?? 0)}${cacheNote(l) ? ` (${cacheNote(l)})` : ""}`}, until ${clockTime(l.expiresAt, now)} or ${l.maxIterations} runs. First run now. /loop stop to end it.`;
+			`Loop ${l.id} started: ${l.condition ? `${l.kind === "until" ? "until" : "while"} \`${l.condition.cmd}\` ${l.kind === "until" ? "succeeds" : "keeps succeeding"} (checked after each run; ${l.everyMs !== undefined ? `every ${shortDuration(l.everyMs)}` : "the next run follows each check"})` : l.kind === "self" ? "self-paced (the model picks the delay)" : `every ${shortDuration(l.everyMs ?? 0)}${cacheNote(l) ? ` (${cacheNote(l)})` : ""}`}, until ${clockTime(l.expiresAt, now)} or ${l.maxIterations} runs. First run now. /loop stop to end it.`;
 
 		// ------------------------------------------------------------------------------------------------ ticks
 
@@ -325,7 +349,7 @@ export function createLoopExtension(clock: LoopClock = realClock, deps: LoopDeps
 		const reap = (ctx: ExtensionContext): void => {
 			const now = clock.now();
 			for (const l of activeLoops(entriesOf(ctx))) {
-				const busy = sending?.id === l.id || running?.id === l.id;
+				const busy = sending?.id === l.id || running?.id === l.id || checking?.id === l.id;
 				if (now >= l.expiresAt) end(ctx, l, "expired");
 				else if (l.iterations >= l.maxIterations && !busy) end(ctx, l, "max");
 				else if (l.nextAt !== undefined && l.nextAt > l.expiresAt && !busy) end(ctx, l, "expired");
@@ -343,6 +367,11 @@ export function createLoopExtension(clock: LoopClock = realClock, deps: LoopDeps
 			let soonest: number | undefined;
 			const due: LoopData[] = [];
 			for (const l of activeLoops(entriesOf(ctx))) {
+				// a loop paused with Esc has no next time, but it must still expire
+				if (l.nextAt === undefined && isCondition(l) && l.lastCheck?.exit === null) {
+					soonest = Math.min(soonest ?? Infinity, l.expiresAt);
+					continue;
+				}
 				if (l.nextAt === undefined || l.iterations >= l.maxIterations) continue;
 				if (now >= l.nextAt) due.push(l);
 				else soonest = Math.min(soonest ?? Infinity, l.nextAt);
@@ -358,7 +387,7 @@ export function createLoopExtension(clock: LoopClock = realClock, deps: LoopDeps
 				// not while its tick is in flight: the worker would report a wake, and the daemon end a process that is about
 				// to run (the next arm after the tick's settle says it)
 				for (const l of activeLoops(entriesOf(ctx)))
-					if (l.nextAt !== undefined && sending?.id !== l.id && running?.id !== l.id) {
+					if (l.nextAt !== undefined && sending?.id !== l.id && running?.id !== l.id && checking?.id !== l.id) {
 						pi.events.emit(LOOP_EVENT, { id: l.id, next: l.nextAt } satisfies LoopEvent);
 					}
 			}
@@ -413,6 +442,7 @@ export function createLoopExtension(clock: LoopClock = realClock, deps: LoopDeps
 			}
 			if (
 				sending ||
+				checking ||
 				dialogs > 0 ||
 				handoff ||
 				pendingWait(ctx.sessionManager.getBranch(), entriesOf(ctx)) !== undefined
@@ -464,10 +494,10 @@ export function createLoopExtension(clock: LoopClock = realClock, deps: LoopDeps
 		function send(ctx: ExtensionContext, l: LoopData, kind: Classified, why: "start" | "due" | "restore"): void {
 			const now = clock.now();
 			const n = l.iterations + 1;
-			const nextAt = l.kind === "fixed" ? nextSlot(l, now) : undefined;
+			const nextAt = slotted(l) ? nextSlot(l, now) : undefined;
 			const notes: string[] = [];
 			if (why === "restore" && l.nextAt !== undefined) {
-				if (l.kind === "fixed") {
+				if (slotted(l)) {
 					const missed = Math.floor((now - l.nextAt) / Math.max(1, l.periodMs ?? l.everyMs ?? 1));
 					if (missed >= 1) notes.push(noteMissed(missed));
 				} else if (now - l.nextAt > LATE_MS) notes.push(noteLate(l.nextAt, now));
@@ -483,7 +513,16 @@ export function createLoopExtension(clock: LoopClock = realClock, deps: LoopDeps
 				loopId: l.id,
 				n,
 				max: l.maxIterations,
-				everyMs: l.kind === "fixed" ? l.everyMs : undefined,
+				everyMs: l.kind === "self" ? undefined : l.everyMs,
+				...(l.condition
+					? {
+							condition: {
+								mode: l.kind === "while" ? ("while" as const) : ("until" as const),
+								cmd: l.condition.cmd,
+							},
+						}
+					: {}),
+				...(l.lastCheck ? { check: l.lastCheck } : {}),
 				expiresAt: l.expiresAt,
 				now,
 				notes,
@@ -520,6 +559,98 @@ export function createLoopExtension(clock: LoopClock = realClock, deps: LoopDeps
 			}
 			void result.then((r) => guarded(gen, (latestCtx) => sent(latestCtx, l.id, n, r)));
 			arm(ctx);
+		}
+
+		// ------------------------------------------------------------------------------------ until and while
+
+		/** Run the check of an until or while loop after its run settled (spec "Until loops"). */
+		function startCheck(ctx: ExtensionContext, id: string): void {
+			const l = latest(ctx, id);
+			const condition = l?.condition;
+			if (!l || l.state !== "active" || !condition || checking || sending || running) return;
+			const controller = new AbortController();
+			checking = { id, controller };
+			// no wake while it runs: the process must stay (spec B1 reasoning, as for a tick in flight)
+			pi.events.emit(LOOP_EVENT, { id, running: true } satisfies LoopEvent);
+			updateStatus(ctx);
+			const gen = generation;
+			void (async () => {
+				let outcome: Awaited<ReturnType<ExtensionContext["runTool"]>> | undefined;
+				try {
+					outcome = await ctx.runTool(
+						"bash",
+						{ command: condition.cmd, timeout: Math.max(1, Math.ceil(condition.timeoutMs / 1000)) },
+						{ id: `loop:${id}:${++checkCount}`, signal: controller.signal },
+					);
+				} catch {
+					outcome = undefined;
+				}
+				guarded(gen, (latestCtx) => afterCheck(latestCtx, id, controller, outcome));
+			})();
+		}
+
+		/** The verdict: until, exit 0 ends and 1 goes on; while, 0 goes on and 1 ends; anything else is an error. */
+		function afterCheck(
+			ctx: ExtensionContext,
+			id: string,
+			controller: AbortController,
+			outcome: Awaited<ReturnType<ExtensionContext["runTool"]>> | undefined,
+		): void {
+			// stopped (Esc, /loop stop, a shutdown): no verdict
+			if (checking?.controller !== controller || controller.signal.aborted) return;
+			checking = undefined;
+			const l = latest(ctx, id);
+			const condition = l?.condition;
+			if (!l || l.state !== "active" || !condition) {
+				updateStatus(ctx);
+				return;
+			}
+			const text = outcome ? outcome.result.content.map((b) => (b.type === "text" ? b.text : "")).join("\n") : "";
+			const structured = outcome?.result.structuredContent as { exit_code?: number; output?: string } | undefined;
+			const output = lastLines(structured?.output ?? text);
+			const cmd = condition.cmd;
+			const fail = (why: string) =>
+				end(
+					ctx,
+					l,
+					"error",
+					`Loop ${l.id} ended after ${l.iterations} run${l.iterations === 1 ? "" : "s"}: ${why}${output ? `\n${output}` : ""}`,
+				);
+			if (!outcome) return void fail(`the check could not run (${cmd}).`);
+			if (outcome.blocked)
+				return void end(
+					ctx,
+					l,
+					"error",
+					`Loop ${l.id} ended: the check was blocked (${cmd}): ${text.trim() || "a protection refused it"}`,
+				);
+			if (outcome.isError && text.startsWith("Tool bash not found")) {
+				return void end(
+					ctx,
+					l,
+					"error",
+					`Loop ${l.id} ended: this session has no bash tool to run the check (${cmd}).`,
+				);
+			}
+			const exit = structured?.exit_code;
+			if (typeof exit !== "number") {
+				return void fail(`the check failed or timed out after ${shortDuration(condition.timeoutMs)} (${cmd}).`);
+			}
+			const stop = l.kind === "until" ? exit === 0 : exit === 1;
+			const goOn = l.kind === "until" ? exit === 1 : exit === 0;
+			if (stop) {
+				return void end(
+					ctx,
+					{ ...l, lastCheck: { exit, output } },
+					"condition",
+					`Loop ${l.id} ended after ${l.iterations} run${l.iterations === 1 ? "" : "s"}: ${l.kind === "until" ? `${cmd} exited 0` : `${cmd} exited 1`} (the condition was met).`,
+				);
+			}
+			if (!goOn) return void fail(`the check exited with code ${exit} (${cmd}): not a verdict.`);
+			// goes on: the output is in the next run's header; with no interval that run follows at once
+			write({ ...l, lastCheck: { exit, output }, ...(slotted(l) ? {} : { nextAt: clock.now() }) });
+			updateStatus(ctx);
+			pump(ctx);
 		}
 
 		/** The send said how it went: claim the run, or count a failure and carry on (B3). */
@@ -582,7 +713,7 @@ export function createLoopExtension(clock: LoopClock = realClock, deps: LoopDeps
 					"error",
 				);
 			}
-			if (cmd.pace === "self" && !pi.getActiveTools().includes(LOOP_NEXT_TOOL)) {
+			if (cmd.pace === "self" && !cmd.condition && !pi.getActiveTools().includes(LOOP_NEXT_TOOL)) {
 				return say(
 					ctx,
 					"/loop: the loop_next tool is not active in this session, so a self-paced loop could never pace itself. Use an interval, or turn the tool on.",
@@ -612,12 +743,15 @@ export function createLoopExtension(clock: LoopClock = realClock, deps: LoopDeps
 			const l: LoopData = {
 				id: `L${loopsOf(entriesOf(ctx)).length + 1}`,
 				state: "active",
-				kind: fixed ? "fixed" : "self",
+				kind: cmd.condition ? cmd.condition.mode : fixed ? "fixed" : "self",
 				prompt: cmd.prompt,
 				startedAt: now,
 				expiresAt: now + (cmd.forMs ?? settings.expiryHours * 3_600_000),
 				maxIterations: cmd.max ?? settings.maxIterations,
 				...(fixed ? { everyMs: every, periodMs: period, anchor: now } : {}),
+				...(cmd.condition
+					? { condition: { cmd: cmd.condition.cmd, timeoutMs: deps.checkTimeoutMs ?? CHECK_TIMEOUT_MS } }
+					: {}),
 				nextAt: now,
 				owner: ctx.sessionManager.getSessionId(),
 				iterations: 0,
@@ -749,7 +883,9 @@ export function createLoopExtension(clock: LoopClock = realClock, deps: LoopDeps
 				if (l.kind !== "self") {
 					return fail(
 						params.stop
-							? `Loop ${l.id} is on a fixed schedule; only the user can stop it (/loop stop).`
+							? isCondition(l)
+								? `Loop ${l.id} is judged by its check; only the user can stop it (/loop stop).`
+								: `Loop ${l.id} is on a fixed schedule; only the user can stop it (/loop stop).`
 							: UNAVAILABLE,
 					);
 				}
@@ -816,6 +952,8 @@ export function createLoopExtension(clock: LoopClock = realClock, deps: LoopDeps
 			skippedSinceTick = 0;
 			dialogs = 0;
 			requested = undefined;
+			checking?.controller.abort();
+			checking = undefined;
 			quiet = quietTable(ctx.sessionManager.getBranch());
 			stopEsc?.();
 			stopEsc = undefined;
@@ -827,6 +965,20 @@ export function createLoopExtension(clock: LoopClock = realClock, deps: LoopDeps
 					if (isKeyRelease(data) || !getKeybindings().matches(data, "app.interrupt")) return undefined;
 					const c = current;
 					if (!c) return undefined;
+					// Esc while a check runs stops the check: no verdict, the loop waits for /loop stop (spec "Until loops")
+					if (checking && dialogs === 0 && c.isIdle() && !c.isBashRunning() && focused(c)) {
+						const stopped = checking;
+						checking = undefined;
+						stopped.controller.abort();
+						const waiting = latest(c, stopped.id);
+						if (waiting?.state === "active") {
+							// the marker `lastCheck.exit === null` says "stopped with Esc": a reopen does not run it again
+							write({ ...waiting, nextAt: undefined, lastCheck: { exit: null, output: "" } });
+							say(c, `Loop ${waiting.id}: the check was stopped; the loop waits for /loop stop.`);
+						}
+						updateStatus(c);
+						return { consume: true };
+					}
 					const l = activeLoops(entriesOf(c)).find((x) => x.kind === "self" && x.nextAt !== undefined);
 					if (!l || running || sending || deferred.has(l.id) || dialogs > 0) return undefined;
 					if (!c.isIdle() || c.isBashRunning() || !focused(c) || c.ui.getEditorText() !== "") return undefined;
@@ -858,10 +1010,21 @@ export function createLoopExtension(clock: LoopClock = realClock, deps: LoopDeps
 					l = { ...l, nextAt: now + (l.lastDelayMs ?? DEFAULT_REPACE_MS) };
 					write(l);
 					say(ctx, `Loop ${l.id}: its last run was cut off; next run ${clockTime(l.nextAt ?? now, now)}.`);
+				} else if (isCondition(l) && l.nextAt === undefined && l.lastCheck?.exit === null) {
+					// stopped with Esc during a check: it waits for /loop stop, however the session was opened again
+					if (event.reason !== "reload") say(ctx, `Loop ${l.id} is paused after Esc; /loop stop to end it.`);
+				} else if (isCondition(l) && l.nextAt === undefined) {
+					// its run or check was cut off: it goes on
+					l = { ...l, nextAt: slotted(l) ? nextSlot(l, now) : now };
+					write(l);
+					say(
+						ctx,
+						`Loop ${l.id}: its last run or check was cut off; next run ${clockTime(l.nextAt ?? now, now)}.`,
+					);
 				} else if (l.nextAt !== undefined && l.nextAt > now && event.reason !== "reload") {
 					say(
 						ctx,
-						`Loop ${l.id} resumes: ${l.kind === "fixed" ? `every ${shortDuration(l.everyMs ?? 0)}` : "self-paced"}, next run ${clockTime(l.nextAt, now)}, run ${l.iterations} of ${l.maxIterations}. (/loop stop to end it.)`,
+						`Loop ${l.id} resumes: ${l.kind === "self" ? "self-paced" : l.condition ? `${l.kind} \`${l.condition.cmd}\`` : `every ${shortDuration(l.everyMs ?? 0)}`}, next run ${clockTime(l.nextAt, now)}, run ${l.iterations} of ${l.maxIterations}. (/loop stop to end it.)`,
 					);
 				}
 			}
@@ -872,6 +1035,8 @@ export function createLoopExtension(clock: LoopClock = realClock, deps: LoopDeps
 
 		pi.on("session_shutdown", () => {
 			generation++;
+			checking?.controller.abort();
+			checking = undefined;
 			stopEsc?.();
 			stopEsc = undefined;
 			stopTimers();
@@ -977,6 +1142,20 @@ export function createLoopExtension(clock: LoopClock = realClock, deps: LoopDeps
 						// a quiet one (the person may have interrupted it: it must stay visible).
 						const next = clock.now() + (l.lastDelayMs ?? DEFAULT_REPACE_MS);
 						write({ ...l, nextAt: next, quietStreak: 0 });
+						say(
+							ctx,
+							`Loop ${l.id}: the run did not complete (stopped or failed); next run ${clockTime(next, clock.now())}.`,
+						);
+					}
+				} else if (l?.state === "active" && isCondition(l)) {
+					if (tick.completed && !event.aborted) {
+						// the run is over: judge it (after this settle, so the worker's own settled handler has run)
+						const gen = generation;
+						setImmediate(() => guarded(gen, (latestCtx) => startCheck(latestCtx, tick.id)));
+					} else if (!slotted(l)) {
+						// a stopped or failed run is not judged; with no interval it tries again after the shortest interval
+						const next = clock.now() + settingsOf(ctx).minIntervalSeconds * 1000;
+						write({ ...l, nextAt: next });
 						say(
 							ctx,
 							`Loop ${l.id}: the run did not complete (stopped or failed); next run ${clockTime(next, clock.now())}.`,
