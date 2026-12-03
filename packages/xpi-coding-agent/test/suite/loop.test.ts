@@ -897,6 +897,46 @@ describe("/loop: restore", () => {
 	});
 });
 
+describe("/loop: compaction", () => {
+	it("a session holding 20 ticks keeps its loop state when it is compacted (state is entries, not messages)", async () => {
+		const usage = {
+			input: 1,
+			output: 1,
+			cacheRead: 0,
+			cacheWrite: 0,
+			totalTokens: 2,
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+		};
+		const t = await setup({
+			settings: { compaction: { keepRecentTokens: 1 } },
+			extra: (pi) =>
+				void pi.on("session_before_compact", async (event) => ({
+					compaction: {
+						summary: "summary",
+						firstKeptEntryId: event.preparation.firstKeptEntryId,
+						tokensBefore: event.preparation.tokensBefore,
+						usage,
+					},
+				})),
+		});
+		t.replies(30);
+		await t.harness.session.prompt("/loop 5m check");
+		await t.idle();
+		for (let i = 0; i < 19; i++) {
+			await t.clock.advance(5 * MIN);
+			await t.idle();
+		}
+		expect(t.ticks()).toHaveLength(20);
+		const before = t.loops()[0];
+		await t.harness.session.compact();
+		expect(t.harness.sessionManager.getEntries().some((e) => e.type === "compaction")).toBe(true);
+		expect(t.loops()[0]).toEqual(before);
+		await t.clock.advance(5 * MIN);
+		await t.idle();
+		expect(t.loops()[0]).toMatchObject({ state: "active", iterations: 21 });
+	});
+});
+
 describe("/session lines and cache safety", () => {
 	it("registers a Loops section for /session with the per-loop usage", async () => {
 		const t = await setup();
