@@ -26,6 +26,7 @@ import {
 	waitForRawStdoutBackpressure,
 	writeRawStdout,
 } from "../../core/output-guard.ts";
+import { skillCommandDescription } from "../../core/skills.ts";
 import { killTrackedDetachedChildren } from "../../utils/shell.ts";
 import { writeDiagnosticsToStderr } from "../diagnostics-stderr.ts";
 import { type Theme, theme } from "../interactive/theme/theme.ts";
@@ -731,9 +732,10 @@ export async function runRpcMode(runtimeHost: AgentSessionRuntime): Promise<neve
 				}
 
 				for (const skill of session.resourceLoader.getSkills().skills) {
+					if (skill.userInvocable === false) continue;
 					commands.push({
 						name: `skill:${skill.name}`,
-						description: skill.description,
+						description: skillCommandDescription(skill),
 						source: "skill",
 						sourceInfo: skill.sourceInfo,
 					});

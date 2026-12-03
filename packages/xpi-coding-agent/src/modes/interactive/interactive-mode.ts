@@ -124,6 +124,7 @@ import {
 	type UsageEntry,
 } from "../../core/session-manager.ts";
 import type { FullscreenExitOutput, TuiMode } from "../../core/settings-manager.ts";
+import { skillCommandDescription } from "../../core/skills.ts";
 import { BUILTIN_SLASH_COMMANDS } from "../../core/slash-commands.ts";
 import { getSourcePackageKey, type SourceInfo } from "../../core/source-info.ts";
 import { withBuiltInRenderers } from "../../core/tools/renderers/index.ts";
@@ -812,6 +813,10 @@ export class InteractiveMode {
 			return scopePrefix;
 		}
 
+		if (source === "claude-user" || source === "claude-plugin") {
+			return `${scopePrefix}:${source}`;
+		}
+
 		if (source.startsWith("npm:")) {
 			return `${scopePrefix}:${source}`;
 		}
@@ -932,11 +937,12 @@ export class InteractiveMode {
 		const skillCommandList: SlashCommand[] = [];
 		if (this.settingsManager.getEnableSkillCommands()) {
 			for (const skill of this.session.resourceLoader.getSkills().skills) {
+				if (skill.userInvocable === false) continue;
 				const commandName = `skill:${skill.name}`;
 				this.skillCommands.set(commandName, skill.filePath);
 				skillCommandList.push({
 					name: commandName,
-					description: this.prefixAutocompleteDescription(skill.description, skill.sourceInfo),
+					description: this.prefixAutocompleteDescription(skillCommandDescription(skill), skill.sourceInfo),
 				});
 			}
 		}

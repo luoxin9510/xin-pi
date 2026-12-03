@@ -70,6 +70,7 @@ import { formatNoApiKeyFoundMessage, formatNoModelSelectedMessage } from "./auth
 import { type BashResult, executeBashWithOperations } from "./bash-executor.ts";
 import { generateBugReportSummary } from "./bug-report.ts";
 import type { CacheWarmer, CacheWarmingStatus, HeldPrefixStatus } from "./cache-warmer.ts";
+import { resolveClaudeProjectDir, substituteClaudeSkillBody } from "./claude-skills.ts";
 import {
 	type CompactionPreparation,
 	type CompactionResult,
@@ -167,6 +168,7 @@ import {
 	type SettingsManager,
 } from "./settings-manager.ts";
 import { type CompleteOptions, type CompleteResult, runSideCall } from "./side-call.ts";
+import { skillCommandDescription } from "./skills.ts";
 import type { SlashCommandInfo } from "./slash-commands.ts";
 import { BUILTIN_PATH_PREFIX, createSyntheticSourceInfo, isSyntheticPath, type SourceInfo } from "./source-info.ts";
 import {
@@ -2856,12 +2858,29 @@ export class AgentSession {
 
 		const skill = this.resourceLoader.getSkills().skills.find((s) => s.name === skillName);
 		if (!skill) return text; // Unknown skill, pass through
+		if (skill.userInvocable === false) {
+			throw new Error(
+				`Skill "${skill.name}" cannot be run as a command (user-invocable: false). The model loads it itself.`,
+			);
+		}
 
 		try {
 			const content = readFileSync(skill.filePath, "utf-8");
-			const body = stripFrontmatter(content).trim();
+			let body = stripFrontmatter(content).trim();
+			let argsConsumed = false;
+			if (skill.claude) {
+				const substituted = substituteClaudeSkillBody(body, {
+					args,
+					skillDir: skill.baseDir,
+					sessionId: this.sessionId,
+					projectDir: resolveClaudeProjectDir(this._cwd),
+					pluginRoot: skill.claude.pluginRoot,
+				});
+				body = substituted.text;
+				argsConsumed = substituted.usedArguments;
+			}
 			const skillBlock = `<skill name="${skill.name}" location="${skill.filePath}">\nReferences are relative to ${skill.baseDir}.\n\n${body}\n</skill>`;
-			return args ? `${skillBlock}\n\n${args}` : skillBlock;
+			return args && !argsConsumed ? `${skillBlock}\n\n${args}` : skillBlock;
 		} catch (err) {
 			// Emit error like extension commands do
 			this._extensionRunner.emitError({
@@ -4196,7 +4215,7 @@ export class AgentSession {
 
 			const skills: SlashCommandInfo[] = this._resourceLoader.getSkills().skills.map((skill) => ({
 				name: `skill:${skill.name}`,
-				description: skill.description,
+				description: skillCommandDescription(skill),
 				source: "skill",
 				sourceInfo: skill.sourceInfo,
 			}));

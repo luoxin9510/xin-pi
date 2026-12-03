@@ -842,6 +842,33 @@ const RoostSettingsSchema = Type.Object(
 	{ additionalProperties: true, description: "Settings of xpi roost (background sessions and the hub)." },
 );
 
+// The `claudeSkills` block (skills of Claude Code, read from `~/.claude`). Default off; in a project's settings
+// only `false` for a source and extra `exclude` names take effect.
+const ClaudeSkillsSettingsSchema = Type.Object(
+	{
+		user: Type.Optional(
+			Type.Boolean({
+				description:
+					"Read the personal skills of Claude Code (`<claude dir>/skills`, direct children). A project can switch it off, never on.",
+				default: SETTINGS_DEFAULTS.claudeSkills.user,
+			}),
+		),
+		plugins: Type.Optional(
+			Type.Boolean({
+				description: "Read the skills of the enabled Claude Code plugins. A project can switch it off, never on.",
+				default: SETTINGS_DEFAULTS.claudeSkills.plugins,
+			}),
+		),
+		exclude: Type.Optional(
+			Type.Array(Type.String(), {
+				description:
+					"Names of Claude skills to leave out: the name xpi gives the skill, its plain name, or `plugin:name`. A project's list is added to the user's.",
+			}),
+		),
+	},
+	{ additionalProperties: false, description: "Skills read from Claude Code's directories." },
+);
+
 // The `xsession` block (messages between this user's xpi sessions, `builtin:xsession`). `inbound` and `enabled` are
 // the user's, and a project's value can only tighten them (the stricter wins); `printInbox`, `holdHours` and
 // `mailboxDays` are read from the user's settings only (the daemon reads the last two from the user's file).
@@ -1133,6 +1160,7 @@ export const SettingsSchema = Type.Object(
 				default: SETTINGS_DEFAULTS.enableSkillCommands,
 			}),
 		),
+		claudeSkills: Type.Optional(ClaudeSkillsSettingsSchema),
 		terminal: Type.Optional(TerminalSettingsSchema),
 		images: Type.Optional(ImageSettingsSchema),
 		enabledModels: Type.Optional(

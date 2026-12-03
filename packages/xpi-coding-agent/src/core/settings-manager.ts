@@ -8,6 +8,7 @@ import type { ScrollViewScrollbar, TerminalCapabilities, WheelScrollLines } from
 import { CONFIG_DIR_NAME, getAgentDir } from "../config.ts";
 import { normalizePath, resolvePath } from "../utils/paths.ts";
 import { stripBom } from "../utils/text.ts";
+import { type ClaudeSkillsSetting, readClaudeSkillsSettings } from "./claude-skills.ts";
 import { DEFAULT_HTTP_IDLE_TIMEOUT_MS, parseHttpIdleTimeoutMs } from "./http-dispatcher.ts";
 import { SETTINGS_DEFAULTS } from "./settings-defaults.ts";
 import type {
@@ -1236,6 +1237,11 @@ export class SettingsManager {
 
 	getEnableSkillCommands(): boolean {
 		return this.settings.enableSkillCommands ?? SETTINGS_DEFAULTS.enableSkillCommands;
+	}
+
+	/** The `claudeSkills` setting: the user's switches narrowed by the project's, `exclude` the union. */
+	getClaudeSkills(): ClaudeSkillsSetting {
+		return readClaudeSkillsSettings(this.globalSettings.claudeSkills, this.settings.claudeSkills);
 	}
 
 	setEnableSkillCommands(enabled: boolean): void {

@@ -74,6 +74,8 @@ export const SETTINGS_DEFAULTS = {
 	collapseChangelog: false,
 	enableAnalytics: false,
 	enableSkillCommands: true,
+	// Claude Code skills (spec xpi-claude-skills/01): off by default; a project can only switch a source off and add to `exclude`.
+	claudeSkills: { user: false, plugins: false, exclude: [] as string[] },
 	terminal: {
 		showImages: true,
 		imageWidthCells: 60,

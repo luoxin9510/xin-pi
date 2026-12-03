@@ -10,6 +10,7 @@ export type { ResourceCollision, ResourceDiagnostic } from "./diagnostics.ts";
 
 import { canonicalizePath, isLocalPath, isPathWithin, pathsEqual, resolvePath } from "../utils/paths.ts";
 import { stripBom } from "../utils/text.ts";
+import { resolveClaudeDir } from "./claude-skills.ts";
 import { createEventBus, type EventBus } from "./event-bus.ts";
 import {
 	clearExtensionCache,
@@ -935,6 +936,10 @@ export class DefaultResourceLoader implements ResourceLoader {
 				agentDir: this.agentDir,
 				skillPaths,
 				includeDefaults: false,
+				// Gated here, not on the call: `--no-skills --skill X` still loads the paths but no Claude skills.
+				claudeSkills: this.noSkills
+					? undefined
+					: { setting: this.settingsManager.getClaudeSkills(), claudeDir: resolveClaudeDir() },
 			});
 		}
 		const resolvedSkills = this.skillsOverride ? this.skillsOverride(skillsResult) : skillsResult;

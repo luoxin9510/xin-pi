@@ -418,6 +418,30 @@
       "description": "Register skills as /skill:name commands.",
       "default": true
     },
+    "claudeSkills": {
+      "type": "object",
+      "properties": {
+        "user": {
+          "type": "boolean",
+          "description": "Read the personal skills of Claude Code (`<claude dir>/skills`, direct children). A project can switch it off, never on.",
+          "default": false
+        },
+        "plugins": {
+          "type": "boolean",
+          "description": "Read the skills of the enabled Claude Code plugins. A project can switch it off, never on.",
+          "default": false
+        },
+        "exclude": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Names of Claude skills to leave out: the name xpi gives the skill, its plain name, or `plugin:name`. A project's list is added to the user's."
+        }
+      },
+      "additionalProperties": false,
+      "description": "Skills read from Claude Code's directories."
+    },
     "terminal": {
       "type": "object",
       "properties": {
