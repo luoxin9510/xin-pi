@@ -1,7 +1,7 @@
 # 01: read Claude Code skills
 
 Status: draft v2, written 2026-12-03 from the 15 decisions of `decisions.md` (Grill 1). Not built. Where a decision leaves a
-detail open the spec proposes one and marks it **Proposed, for review**; they are collected in
+detail open the spec proposed one; the re-review accepted them all, see
 [Open points for review](#open-points-for-review). "Decision N" is the numbering of `decisions.md`.
 
 Research this rests on: `research/01-claude-skills.md` (what Claude Code does, what xpi does, what is on the owner's
@@ -89,7 +89,7 @@ paragraph and the listing note appear only then.
 Order of the Claude sources:
 
 1. User: `claudeSkills.user`.
-2. Plugins: `claudeSkills.plugins`, plugins in the order of `installed_plugins.json`.
+2. Plugins: `claudeSkills.plugins`. One order rule: plugins sorted by registry key (`name@marketplace`); within a plugin, roots in the order `skills/` first, then the `plugin.json` entries in manifest order; within a root, skills by name.
 
 Both are sorted explicitly: the user children by name (byte order of the name), the skills of one plugin directory by name, plugins by registry key. The existing walk does not sort (`readdir` order, `skills.ts:190`), so relying on it would make the prompt depend on the file system. Sorting is the cache-stability rule of this feature (see Cache safety).
 
@@ -115,13 +115,13 @@ Rule shape from omp, whose files are the reference: `packages/coding-agent/src/d
 3. `installPath` (a string) is authoritative, the cache is never globbed; missing or non-existent directory: skip with a warning. `enabled === false` in the entry: skip.
 4. `enabledPlugins` in `<claudeDir>/settings.json` (`{ "<id>": boolean }`): `false` skips; missing or `true` loads. Only the user's file is read (settled; project/local files are project sources, decision 1).
 5. Only entries of scope `user` (settled with open point 5).
-6. **Skill roots of one plugin** (blocker B1). Claude scans `<installPath>/skills` one level deep (`<name>/SKILL.md`) and, when `<installPath>/.claude-plugin/plugin.json` has a `skills` entry, each listed path. Manifest value: a string or an array of strings; each entry is a directory that holds `<name>/SKILL.md` children, or a directory that itself holds `SKILL.md` (a single skill; `"./"` style). Implementation mirrors omp: `resolvePluginRoots` collects `[<installPath>/skills, ...manifest entries resolved against <installPath>]`, deduped by resolved path, and each is scanned like omp's `scanSkillsFromDir({ includeSelf: true })`: a `SKILL.md` directly in the directory is one skill (name from frontmatter, directory basename as fallback), plus every `<dir>/<name>/SKILL.md`. **One level only, no recursion.**
+6. **Skill roots of one plugin** (blocker B1). Claude scans `<installPath>/skills` one level deep (`<name>/SKILL.md`) and, when `<installPath>/.claude-plugin/plugin.json` has a `skills` entry, each listed path. Manifest value: a string or an array of strings; each entry is a directory that holds `<name>/SKILL.md` children, or a directory that itself holds `SKILL.md` (a single skill; `"./"` style). Implementation mirrors omp: `resolvePluginRoots` collects `[<installPath>/skills, ...manifest entries resolved against <installPath>]`, deduped by resolved path, and each is scanned like omp's `scanSkillsFromDir({ includeSelf: true })`: a `SKILL.md` directly in the directory is one skill (name from frontmatter, directory basename as fallback), plus every `<dir>/<name>/SKILL.md`. **One level only, no recursion.** v1 reads `plugin.json` only, not `marketplace.json`: omp (`claude-plugins.ts:104-133`, `:174-176`) also reads a marketplace entry with `source: "./"` and its listed skills, and then drops the default `skills/`; that is a follow-up (below). If `plugin.json` is unreadable or unparsable, or `skills` is not a string or array of strings, give one warning (`Claude plugin <id>: plugin.json skills ignored: <reason>`) and scan `skills/` only, like the registry rule.
 7. **Path containment.** A manifest path that resolves (after `path.resolve`, and after `realpath` when it exists) outside `<installPath>` is ignored with the warning `Claude plugin <id>: skills path outside the plugin root ignored: <entry>` (omp `isWithinPluginRoot`). Absolute manifest paths are resolved the same way and so rejected unless inside the root.
 8. **Why this matters here** (research was wrong to say `skills/` scanning with recursion): the mattpocock plugin's tree has `skills/engineering/<skill>/`, `skills/in-progress/...`, `skills/misc/...`. Its `plugin.json` lists the skills Claude actually loads (29 of the 41 `SKILL.md` files across the four cached plugins); the unlisted nested ones are not loaded by Claude and must not be by xpi. A fixture test pins this: a plugin whose manifest lists `./skills/engineering/tdd` loads `tdd`; `skills/in-progress/x/SKILL.md` and `skills/misc/y/SKILL.md` (nested, unlisted) do not load; and with no manifest `skills` entry only `skills/<name>/SKILL.md` loads.
-9. **`defaultEnabled: false`** (plugin manifest or marketplace entry): **Proposed, for review:** ignored in v1 and stated in the docs. Claude Code applies it to plugins not yet decided by the user; once a plugin is installed and listed in `installed_plugins.json` the user's `enabledPlugins` is the authority, which this feature honours. (If the implementer finds the registry lacks the decision, treat as enabled.)
-10. The plugin name for naming (below) is the part of the id before `@`. **Proposed, for review:** not the manifest `name`; the two normally agree, and the id is what the user's settings use, so it is stable for `exclude` matching.
+9. **`defaultEnabled: false`** (plugin manifest or marketplace entry): Ignored in v1 and stated in the docs. Claude Code applies it to plugins not yet decided by the user; once a plugin is installed and listed in `installed_plugins.json` the user's `enabledPlugins` is the authority, which this feature honours. (If the implementer finds the registry lacks the decision, treat as enabled.)
+10. The plugin name for naming (below) is the part of the id before `@`. Not the manifest `name`; the two normally agree, and the id is what the user's settings use, so it is stable for `exclude` matching.
 
-A plugin with several user-scope entries loads each entry's roots; real-path dedupe removes repeats. Loop safety for plugins: the one-level scan bounds depth; a realpath seen-set drops repeats and a symlink back to an ancestor is never followed (nothing recurses).
+A plugin with several user-scope entries loads each entry's roots (entries in registry order); real-path dedupe removes repeats. Loop safety for plugins: the one-level scan bounds depth; a realpath seen-set drops repeats and a symlink back to an ancestor is never followed (nothing recurses).
 
 ### Collisions and names (decisions 3, 4)
 
@@ -166,7 +166,7 @@ collision check, so an excluded plugin skill does not rename a later one.
 | `argument-hint` | honoured (new) | shown in the `/skill:` command description in the autocomplete list (`SlashCommandInfo.description`, `agent-session.ts:4197`) as `<hint> - <description>` |
 | `metadata`, `license`, `compatibility` | ignored, silent | Agent Skills spec fields, no behaviour |
 | `agent`, `background` | ignored, silent | only meaningful with `context: fork`, which already warns |
-| `arguments` | warned | **Proposed, for review:** not implemented; `$name` placeholders stay literal and one warning is given |
+| `arguments` | warned | not implemented; `$name` placeholders stay literal and one warning is given |
 | `context` (`fork`), `hooks`, `model`, `paths`, `shell`, `disallowed-tools`, `effort` | warned (once per skill) | skill loads, field has no effect; see Diagnostics |
 | any other key | ignored, silent | Claude Code does the same |
 
@@ -193,7 +193,7 @@ bodies are unchanged: no new behaviour for them): `substituteClaudeSkillBody(bod
 
 Rules:
 
-- **Argument splitting** for `$N` and `$ARGUMENTS[N]`: shell-style quoting (settled): double and single quotes group words, the quotes are removed, unquoted text splits on whitespace; `$ARGUMENTS` is the full string exactly as typed (quotes kept). Proposed detail, for review: backslash escapes inside double quotes, and an unterminated quote takes the rest of the text.
+- **Argument splitting** for `$N` and `$ARGUMENTS[N]`: shell-style quoting (settled): double and single quotes group words, the quotes are removed, unquoted text splits on whitespace; `$ARGUMENTS` is the full string exactly as typed (quotes kept). backslash escapes inside double quotes, and an unterminated quote takes the rest of the text.
 - **Single pass, no rescan.** Substituted text is never scanned again, so an argument containing `$ARGUMENTS` or
   `${CLAUDE_SKILL_DIR}` stays as typed.
 - **Escaping.** `\$` produces a literal `$` (Claude: `\$1.00`); `\\` stays two characters. Only the tokens above are
@@ -220,7 +220,7 @@ true it adds one element after `<location>`:
 is a pure function of the file contents at load time, so it is stable for the session. `usesSkillDir` is computed when the
 skill is loaded (the file is already read there, `loadSkillFromFile`, `skills.ts:382`); other variables
 (`$ARGUMENTS`, `${CLAUDE_SESSION_ID}`...) get no note, since they only make sense in `/skill:` expansion
-(**Proposed, for review**: a skill read by the model that says `$ARGUMENTS` is rare and ambiguous).
+(a skill read by the model that says `$ARGUMENTS` is rare and ambiguous).
 
 ### System prompt additions (decision 8)
 
@@ -236,13 +236,13 @@ Generation, in `src/core/claude-tool-names.ts`: a new `claudeToolNamesParagraph(
 `BUILTIN_TOOL_MAP` (iteration order of the object, so adding a tool to the map changes the text and a unit test pins the
 exact output). A second exported constant `CLAUDE_ONLY_TOOLS = ["AskUserQuestion", "TaskCreate", "TaskUpdate",
 "TaskList", "TaskOutput", "TaskStop", "TodoWrite", "BashOutput", "KillShell", "Skill", "NotebookEdit", "ExitPlanMode"]` lists names with no xpi equivalent; a test asserts none of them is a key of
-`BUILTIN_TOOL_MAP`, so the two cannot drift. **Proposed, for review:** the exact wording and list of "no equivalent" names. xpi has `Agent` (`docs/porting.md:203`) and `SendMessage` (xsession), but the subagent and xsession extensions can be off and the web tools exist only with `builtin:web`; whether they are on is a runtime fact and the text must stay static, so the wording says "when they are available" and the model checks its own tool list.
+`BUILTIN_TOOL_MAP`, so the two cannot drift. The exact wording and list of "no equivalent" names. xpi has `Agent` (`docs/porting.md:203`) and `SendMessage` (xsession), but the subagent and xsession extensions can be off and the web tools exist only with `builtin:web`; whether they are on is a runtime fact and the text must stay static, so the wording says "when they are available" and the model checks its own tool list.
 
 The paragraph contains no date, no path, no session value, so it is byte-identical for every session with the switch on.
 
 ### Cache safety
 
-The skill list is built in `ResourceLoader.reload()` (`resource-loader.ts:568`) and `getSkills()` returns that snapshot. No code path re-scans the Claude sources outside `reload()` and `extendResources`. The main walk does not sort (`readdir` order, `skills.ts:190`), so the Claude sources sort explicitly (children by name, plugins by registry key, skills of a plugin directory by name; see Sources and discovery order) and a test asserts the order with a mocked, shuffled `readdir`. `installed_plugins.json` and `settings.json` are read once per reload; collision renames depend only on the discovered set. The prompt therefore changes only on `/reload` or a new session. The listing note and the paragraph are pure functions of load-time data.
+The skill list is built in `ResourceLoader.reload()` (`resource-loader.ts:568`) and `getSkills()` returns that snapshot. No code path re-scans the Claude sources outside `reload()` and `extendResources`. The main walk does not sort (`readdir` order, `skills.ts:190`), so the Claude sources sort explicitly (children by name, plugins by registry key, roots of a plugin as above, skills of a root by name; see Sources and discovery order) and a test asserts the order with a mocked, shuffled `readdir`. `installed_plugins.json` and `settings.json` are read once per reload; collision renames depend only on the discovered set. The prompt therefore changes only on `/reload` or a new session. The listing note and the paragraph are pure functions of load-time data.
 
 ### Diagnostics (decision 10)
 
@@ -259,7 +259,7 @@ All go through the existing `ResourceDiagnostic` list returned by `loadSkills` a
   that is the existing behaviour for all diagnostics).
 - **Unsupported fields, once per skill:** `Claude skill "<name>": field "context: fork" is not supported here, the skill runs inline.` One per skill,
   all unsupported keys of that skill in one message: `Claude skill "<name>" (plugin <p>): not supported here and ignored: context, hooks.` These are **not** folded into the per-source aggregate, so the user knows
-  which skill behaves differently (decision 6 says "per skill"). Text for `` !`cmd` `` found in a body: `Claude skill "<name>": !`cmd` injection is never run; the line is shown to the model as written.` **Proposed, for review** (decision 6 says never implement it; the warning is the proposal).
+  which skill behaves differently (decision 6 says "per skill"). Text for `` !`cmd` `` found in a body: `Claude skill "<name>": !`cmd` injection is never run; the line is shown to the model as written.` (decision 6 says never implement it).
 - **Setting problems.** `claudeSkills.user is on but ~/.claude/skills does not exist` is silent (a fresh machine);
   plugin registry unreadable or an entry without `installPath`: `warning` with the path.
 
@@ -271,7 +271,7 @@ Foreign-skill loading failures never abort startup.
 
 - `src/modes/interactive/interactive-mode.ts:933` (autocomplete list) and `src/modes/rpc/rpc-mode.ts:735` (`get_commands`): skip skills with `userInvocable === false`; show `argument-hint` as `<hint> - <description>`; `enableSkillCommands: false` hides them as today.
 - `src/core/agent-session.ts:4197` (extension `getCommands`) is **not** filtered: codemode's `loadSkill` builds its skill list from `pi.getCommands()` (`src/extensions/codemode/template-session.ts:81-87`), so filtering there would make a `user-invocable: false` skill vanish from `loadSkill`. A test asserts such a skill still loads through `loadSkill`.
-- `_expandSkillCommand` (`agent-session.ts:2850`) today expands any known name and passes unknown names through as plain text. New explicit gate (S3): a known skill with `userInvocable === false` is **not expanded and not passed through as text**: the input is rejected with the message `Skill "<name>" cannot be run as a command (user-invocable: false). The model loads it itself.` (an error notice to the user, nothing sent to the model). Unknown names keep today's pass-through. Proposed detail, for review: the exact message; a test covers both outcomes.
+- `_expandSkillCommand` (`agent-session.ts:2850`) today expands any known name and passes unknown names through as plain text. New explicit gate (S3): a known skill with `userInvocable === false` is **not expanded and not passed through as text**: the input is rejected with the message `Skill "<name>" cannot be run as a command (user-invocable: false). The model loads it itself.` (an error notice to the user, nothing sent to the model). Unknown names keep today's pass-through. the exact message; a test covers both outcomes.
 
 A skill renamed `<plugin>-<name>` is invoked by the new name.
 
@@ -355,20 +355,15 @@ new code, so no real `~/.claude` is touched). No test executes a test command or
 
 Settled by the review of 2026-12-03 and now part of the design (no longer proposed): project settings tighten only, merged as in `readXsSettings` (v1 point 1); `--no-skills` mechanism (2); `CLAUDE_CONFIG_DIR` (3); only the user's `settings.json` for `enabledPlugins` (4); only `scope: user` installs (5); `exclude` matching forms (7); `user-invocable` for all skills (8); `when_to_use` cap (9); `arguments` not implemented (10); `$N` zero-based and shell-style quoting, from the skills doc (11); native skills' expansion unchanged (12); listing note limited to `${CLAUDE_SKILL_DIR}` (13); diagnostics wording as a proposal that stays reviewable (15); load order, with the difference from Claude documented (16): xpi puts every native source, project `.pi/skills` included, before Claude's user skills, whereas Claude Code's order is personal over project; this is decision 3 read literally and the docs state it.
 
-Still **Proposed, for review**:
+All remaining proposals were accepted by the re-review of 3ac9b06a7 and are settled in the design: `defaultEnabled: false` ignored (Plugin source 9); plugin name from the id before `@` (10); argument tokenizer details (Substitution); the `/skill:` refusal message (Command); the paragraph wording, `CLAUDE_ONLY_TOOLS` and the static "when available" phrasing (System prompt additions); diagnostics wording (Diagnostics); source labels `claude-user` / `claude-plugin` (Frontmatter handling). Nothing is open.
 
-1. `defaultEnabled: false` (manifest or marketplace) is ignored; `enabledPlugins` and the registry decide.
-2. Plugin name for renames and `exclude` is the id before `@`, not the manifest `name`.
-3. Argument tokenizer details beyond shell-style quoting: backslash escapes in double quotes, unterminated quote takes the rest.
-4. The refusal message for `/skill:<name>` of a `user-invocable: false` skill.
-5. The system-prompt paragraph wording, the `CLAUDE_ONLY_TOOLS` list, and its static "when available" phrasing for `Agent`, `SendMessage` and the web tools.
-6. Diagnostics wording, including the `` !`cmd` `` warning and one line per skill for unsupported fields.
-7. Source labels `claude-user` / `claude-plugin` and their listing format.
+Implementation note: check that `prefixAutocompleteDescription` (`interactive-mode.ts`) shows the custom source labels; if it only knows the existing source kinds, extend it in the same PR.
 
 ### Follow-ups, not in this PR
 
 - The subagent extension's preload search (`src/extensions/subagent/skills.ts:20-27`) already reads `~/.claude/skills` and every ancestor's `.claude/skills`: ungated by project trust and by `claudeSkills`, recursive, so it also finds `~/.claude/skills/synced/`. A child session can thus preload a claude.ai-account skill or an untrusted repo's skill. Proposed fix (small, separate PR, or in the implementation PR if the reviewer prefers): drop project `.claude/skills` unless the project is trusted, and skip `synced/` under the user directory. Not done here because it changes subagent behaviour independently of this switch.
 - Project `.claude/skills` behind project trust (decision 1).
+- Reading `marketplace.json` skill entries for plugins (see Plugin source 6).
 
 Risks: the prompt grows by up to about 60 skills and 2 KB of paragraph and notes on first opt-in (one-time cache miss, then stable);
 the model may still call a nonexistent `Skill` tool (acceptance 2c measures it); `$N` indexing mistakes would silently
