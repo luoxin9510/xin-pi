@@ -60,12 +60,16 @@ loop is active).
 - `getPromptCacheTtlMs(model, options)` is in `packages/xpi-ai/src/cache-warming.ts`; with no `options` it reads
   `XPI_CACHE_RETENTION` and answers `model.promptCache.short|long` in ms, or undefined.
 
-## Proposed, for review (not decided by the owner; collected in the spec)
+## Spec review 1 (independent Opus on PR #207, 2026-12-03): not ready, all taken
 
-P1 the grammar details (flags before the prompt, `--` ends flags, `--for` and `--max` ceilings, `1h30m` accepted);
-P2 `--while` ships with `--until` in PR 4; P3 a self-paced run that ends without `loop_next` ends the loop; P4 an
-aborted tick; P5 the fixed-interval early-fire window; P6 the guidance sent in every tick; P7 a core hook for the
-`/session` loop section; P8 a fork closes a copied loop; P9 print mode refuses `/loop`; P10 settings: names, ranges,
-project can only tighten; P11 `/loop stop` argument forms; P12 attribution message for skill and template ticks;
-P13 how noop folding renders; P14 expiry is checked when arming, no wake just to expire; P15 acceptance uses the real
-1-minute minimum and no test-only setting; P16 Esc consumes only the first press while a self-paced loop waits.
+Blocking: B1 `xpi roost reply|start` could arm a loop from a model's shell (guard in the roost CLI, same check as schedules,
+roost decision 8; stop/list allowed; docs/security.md says who counts as the person); B2 a self-paced loop stuck after a cut-off
+run (re-paced at open from `lastDelayMs`); B3 `runningTick` set only on `agent_start`, 5 s start deadline.
+Should-fix: S1 skill/template ticks fire `input` (one rule: no tick while a wait is pending); S2 skill header in the user text,
+template header `nextTurn` or none; S3 `at = expiresAt` in the wake; S4 self-paced reports `every = lastDelayMs`; S5 restore note
+only for a real miss; S6 ownership by session id; S7 `/bg` hand-off hold; S8 no compacting branch, no await before send, preflight
+limit; S9 Esc: key releases, editor focus, no picker; S10 self-paced refused without `loop_next`; S11 `nextAt` rule; S12 roost tests
+in seconds; S13 clamp `[max(60,min), max(3600,min)]`. Nits: no `--no-loop`; stop/list in print mode; schema comment on optional
+fields; usage includes the person's follow-ups; "two entries per tick"; OAuth-copy rule in acceptance.
+Verdicts: P1-P7, P9-P11, P13-P15 accepted (P13 with the spacer check), P8, P12, P16 and self-paced let-go changed as above.
+The "Proposed" list of the first draft is therefore settled; the spec's last section records each verdict.
