@@ -1,0 +1,71 @@
+# xpi-loop: decisions
+
+`/loop` for xpi: run a prompt again and again inside one session. Research: `research/01-loop.md` (Claude Code's
+`/loop`, `ScheduleWakeup`, `CronCreate`; oh-my-pi's `/loop`; what xpi already has). Spec: `01-loop.md`.
+
+## Grill 1 (2026-12-03). The owner's answers
+
+1. **One command, two forms.** `/loop <interval> <prompt>` (clock) and `/loop --until '<cmd>' <prompt>` (omp-style:
+   resubmit right after each run until the command exits 0; also `--while`?) share state, stop and caps. The clock loop
+   is built first, `--until` follows.
+2. **Clock engines in v1: fixed interval and self-paced.** With no interval the model picks the next delay each tick
+   through a tool.
+3. **Home.** A new `builtin:loop` extension in xpi-coding-agent, reusing wait's persistence. Roost schedules stay "a new
+   session per run".
+4. **Persistence.** A session entry, re-armed on `session_start`. On restore it fires at most once for missed slots and
+   says so.
+5. **What may be looped.** A plain prompt, `/skill:` and prompt templates. Extension commands (`/review`, `/commit`) and
+   built-ins are refused with a one-line reason.
+6. **Roost background sessions.** The loop continues after the worker is reaped: the daemon wakes it at the stored time
+   (like wait).
+7. **Busy policy.** A tick waits for the current turn to end, never steers into it, no catch-up. A tick is skipped if
+   the previous tick's run is still going. User messages do not cancel the loop.
+8. **Stopping.** `/loop stop`, `/loop list`. Esc on an empty prompt stops a self-paced loop. The model can `stop` a
+   self-paced loop. A fixed loop stops only by command.
+9. **Default caps** (apply even when not given; overridable by command flags and settings): minimum interval 1 min, 1
+   loop at a time, expiry 24 h, at most 100 iterations. The footer shows the count; `/session` shows per-loop usage. No
+   token budget (that is `/goal`).
+10. **Cache.** Tell the model the active model's cache TTL (`getPromptCacheTtlMs`) in the self-paced guidance so it
+    avoids delays just past the TTL. Fixed intervals near the TTL fire slightly early (like Claude Code's `*/5` rule).
+    No extra warming requests.
+11. **Self-paced tool.** A new `loop_next({delaySeconds, reason, noop?, stop?})` on `builtin:loop`, clamped 60-3600 s;
+    not given to subagents.
+12. **Noop folding.** Consecutive noop ticks fold into one TUI line ("N quiet checks"); the entries stay in the session
+    file.
+13. **A prompt is required in v1.** No empty `/loop`, no `loop.md`.
+14. **Who arms.** Only the person's `/loop` creates a loop. The model can only pace or stop one. Text in tool results
+    cannot arm a loop.
+15. **Visibility.** Footer (next tick, count), one attributed custom message per tick (like wait's note), a `/session`
+    line, roost row state.
+16. **Name.** `/loop` in sessions (wakes this session); the hub's `/schedule` is unchanged (starts a new session).
+    Document the difference.
+17. **PRs.** Spec PR, then (1) command + state + timer + `/loop list|stop`; (2) `loop_next` + cache guidance + noop
+    folding; (3) roost wake integration; (4) `--until`. Real-Haiku acceptance at the end, one release.
+
+Cache safety is a requirement of every PR: each tick appends one user turn at the end (byte-stable wrapper); the system
+prompt and the tool list never change mid-session (`loop_next` is registered once; an unavailable fallback text when no
+loop is active).
+
+## Facts found while writing the spec (author, 2026-12-03)
+
+- `pi.sendUserMessage` does go through `prompt()`, but with `expandPromptTemplates` defaulting to `false`
+  (`agent-session.ts` `sendUserMessage`); passing `true` dispatches extension commands and expands skills and templates
+  (the research note's open fact in section 7 is settled).
+- `/session` is built in interactive mode (`interactive-mode.ts`, `renderInfo`); an extension has no hook to add a line.
+- The roost worker reports one wake per session (`wakeNow()` in `extensions/roost/worker.ts`, only from the pending
+  wait, and only when the `wait` tool exists); the daemon already lets a process go when `every` is absent or at least
+  `LET_GO_EVERY_MS` (2 min) and wakes it at `next` (`noteWake`, `armWake`, `fireWake` in `xpi-roost/src/daemon/main.ts`).
+  A loop can ride on this with no protocol change.
+- `session_start` carries `reason` (`startup|reload|new|resume|fork`), which is how a fork can close a loop it copied.
+- `getPromptCacheTtlMs(model, options)` is in `packages/xpi-ai/src/cache-warming.ts`; with no `options` it reads
+  `XPI_CACHE_RETENTION` and answers `model.promptCache.short|long` in ms, or undefined.
+
+## Proposed, for review (not decided by the owner; collected in the spec)
+
+P1 the grammar details (flags before the prompt, `--` ends flags, `--for` and `--max` ceilings, `1h30m` accepted);
+P2 `--while` ships with `--until` in PR 4; P3 a self-paced run that ends without `loop_next` ends the loop; P4 an
+aborted tick; P5 the fixed-interval early-fire window; P6 the guidance sent in every tick; P7 a core hook for the
+`/session` loop section; P8 a fork closes a copied loop; P9 print mode refuses `/loop`; P10 settings: names, ranges,
+project can only tighten; P11 `/loop stop` argument forms; P12 attribution message for skill and template ticks;
+P13 how noop folding renders; P14 expiry is checked when arming, no wake just to expire; P15 acceptance uses the real
+1-minute minimum and no test-only setting; P16 Esc consumes only the first press while a self-paced loop waits.
