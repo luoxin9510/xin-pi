@@ -129,12 +129,14 @@ attach, or `xpi roost respawn` it to start it again from its session file.
 schedule starts a **new** background session per run. The hub's `/schedule` is unchanged and still not registered in an
 ordinary session. `xpi roost reply`, `xpi --bg` and a schedule's task refuse a `/loop` start from inside an xpi session
 (`XPI_SESSION_ID`, `ROOST_JOB_ID` or `ROOST_INSIDE` set): loops are started by a person ([Security](security.md#loops)).
-Waking a loop's reaped background session from the daemon comes in a later part; until then a loop in a background session
-runs while its worker process runs.
+A loop in a background session is a **waiting row** like a wait (below): its worker is let go between runs and the daemon
+starts it again when the next run is due. See [Loops](loop.md#roost-sessions).
 
 ## A session that waits
 
-A session whose run ended with a wait (`tools.wait`, see [Waits](wait.md)) is a **waiting row**: it stays "working",
+A session with a `/loop` waiting for its next run is shown the same way, with `loop L1 · run 8 of 100` as the reason
+(`checks every 5m, until 14:02 tomorrow: loop L1 · run 8 of 100`); the rules below apply to it, with the loop's period (a
+self-paced loop's last delay) as the interval. A session whose run ended with a wait (`tools.wait`, see [Waits](wait.md)) is a **waiting row**: it stays "working",
 its row says `waits until 14:20: wait for CI` (or `checks every 2m, until 15:00: ...`), and `xpi roost ls` shows it
 waiting for a wake. Nothing runs and nothing is spent meanwhile.
 

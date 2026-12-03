@@ -32,6 +32,7 @@ import {
 import { getKeybindings } from "xpi-tui";
 import { VERSION } from "../../config.ts";
 import type { ExtensionAPI, ExtensionContext } from "../../core/extensions/types.ts";
+import { LOOP_EVENT, LOOP_NEXT_TOOL, type LoopWake, pendingLoopWake } from "../../core/loops.ts";
 import { pendingWait, WAIT_EVENT, type WaitEvent } from "../../core/waits.ts";
 import { slot } from "../xsession/slot.ts";
 import { detachKeyHandler } from "./detach-keys.ts";
@@ -267,26 +268,43 @@ export function registerWorker(pi: ExtensionAPI, opts: WorkerOptions = {}): bool
 	// attachSignal: the host sends SIGUSR2 on attach and detach only to a session that handles it (decision 11)
 	// Spec 02: when the wait extension next looks at the pending wait (it says so on WAIT_EVENT once it has armed)
 	let waitNext: { id: string; next: number } | undefined;
+	const waitWake = (ctx: ExtensionContext | undefined): WakeInfo | null => {
+		// without builtin:wait (-builtin:wait) nothing would wake it: an old wait in the file is not reported
+		if (!pi.getAllTools().some((tool) => tool.name === "wait")) return null;
+		const wait = ctx ? pendingWait(ctx.sessionManager.getBranch(), ctx.sessionManager.getEntries()) : undefined;
+		if (!wait) return null;
+		// before it says: the first check (or the time); one already passed means it acts now, and is not let go
+		const next =
+			waitNext?.id === wait.id
+				? waitNext.next
+				: wait.check
+					? Math.min(wait.at + wait.check.everyMs, wait.wakeAt)
+					: wait.wakeAt;
+		return {
+			at: wait.wakeAt,
+			next,
+			...(wait.check ? { every: wait.check.everyMs } : {}),
+			reason: wait.reason,
+		};
+	};
+	/**
+	 * The loop's wake (spec xpi-loop, "Roost wake integration"). Not while a run goes: the daemon would end a process
+	 * that is working (a fixed loop's next slot is known during its tick). Without the `loop_next` tool (the extension
+	 * is off) nothing would wake it.
+	 */
+	const loopWake = (ctx: ExtensionContext | undefined): LoopWake | undefined => {
+		if (!ctx || tracker.isRunning()) return undefined;
+		if (!pi.getAllTools().some((tool) => tool.name === LOOP_NEXT_TOOL)) return undefined;
+		return pendingLoopWake(ctx.sessionManager.getEntries(), ctx.sessionManager.getSessionId());
+	};
+	/** The wait's wake or the loop's, whichever is due first; the other is reported when it comes due or ends. */
 	const wakeNow = (): WakeInfo | null => {
 		try {
 			const ctx = current;
-			// without builtin:wait (-builtin:wait) nothing would wake it: an old wait in the file is not reported
-			if (!pi.getAllTools().some((tool) => tool.name === "wait")) return null;
-			const wait = ctx ? pendingWait(ctx.sessionManager.getBranch(), ctx.sessionManager.getEntries()) : undefined;
-			if (!wait) return null;
-			// before it says: the first check (or the time); one already passed means it acts now, and is not let go
-			const next =
-				waitNext?.id === wait.id
-					? waitNext.next
-					: wait.check
-						? Math.min(wait.at + wait.check.everyMs, wait.wakeAt)
-						: wait.wakeAt;
-			return {
-				at: wait.wakeAt,
-				next,
-				...(wait.check ? { every: wait.check.everyMs } : {}),
-				reason: wait.reason,
-			};
+			const wait = waitWake(ctx);
+			const loop = loopWake(ctx);
+			if (wait && (!loop || wait.next <= loop.next)) return wait;
+			return loop ?? null;
 		} catch {
 			return null; // a stale ctx after a session switch
 		}
@@ -295,6 +313,8 @@ export function registerWorker(pi: ExtensionAPI, opts: WorkerOptions = {}): bool
 		tracker.setWake(wakeNow());
 		reporter?.update({ ...tracker.report(), attachSignal: sigusr2Handled() }, urgent);
 	};
+	// the loop extension says when it armed, started a tick or ended a loop: report again
+	pi.events.on(LOOP_EVENT, () => send());
 	pi.events.on(WAIT_EVENT, (data) => {
 		const e = data as WaitEvent;
 		waitNext = "next" in e ? { id: e.id, next: e.next } : undefined;

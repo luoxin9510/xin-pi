@@ -122,7 +122,7 @@ relative to the repo root; `coding-agent/` stands for `packages/xpi-coding-agent
     `/loop stop`, self-paced loops through the `loop_next` tool (Esc stops a waiting one; `quiet.ts` folds quiet checks). State is `xpi.loop` snapshots in the session file (`src/core/loops.ts`, which also holds the grammar the
     roost command line uses to refuse a loop start from inside a session); a timer in the open session sends one message per
     run (`xpi.loop.tick`), through the busy rules in `loop/index.ts` (never steered, one catch-up, skip while the previous run
-    goes). Core changes it needed: `pi.sendMessage`/`pi.sendUserMessage` return a `Promise<SendResult>`
+    goes). Roost: `LOOP_EVENT` and `pendingLoopWake()` (`core/loops.ts`) feed `wakeNow()` in `roost/worker.ts`, which reports the loop's wake like a wait's (no daemon change). Core changes it needed: `pi.sendMessage`/`pi.sendUserMessage` return a `Promise<SendResult>`
     (`agent-session.ts` `_sendForExtension`, `core/extensions/types.ts`), `pi.registerSessionInfo` for a `/session` section
     (`runner.ts` `getSessionInfo`, `interactive-mode.ts`), the `xpi.session.blocked` event from `roost/foreground.ts`, and
     `RoostCliOptions.refuseText` (`xpi-roost/src/cli.ts`) wired in `roost/cli.ts` and `roost/background.ts`. Spec:

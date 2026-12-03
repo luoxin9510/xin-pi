@@ -22,6 +22,7 @@ import {
 	LOOP_TICK_TYPE,
 	type LoopData,
 	type LoopEndWhy,
+	type LoopEvent,
 	type LoopUsage,
 	loopsOf,
 	nextSlot,
@@ -255,6 +256,7 @@ export function createLoopExtension(clock: LoopClock = realClock, deps: LoopDeps
 			const ended: LoopData = { ...loop, state: "ended", endedAt: clock.now(), endedWhy: why, nextAt: undefined };
 			write(ended);
 			deferred.delete(loop.id);
+			pi.events.emit(LOOP_EVENT, { id: loop.id, ended: true } satisfies LoopEvent);
 			say(
 				ctx,
 				text ??
@@ -354,7 +356,7 @@ export function createLoopExtension(clock: LoopClock = realClock, deps: LoopDeps
 					Math.min(soonest - now, MAX_TIMER_MS),
 				);
 				for (const l of activeLoops(entriesOf(ctx)))
-					if (l.nextAt !== undefined) pi.events.emit(LOOP_EVENT, { id: l.id, next: l.nextAt });
+					if (l.nextAt !== undefined) pi.events.emit(LOOP_EVENT, { id: l.id, next: l.nextAt } satisfies LoopEvent);
 			}
 			updateStatus(ctx);
 		}
