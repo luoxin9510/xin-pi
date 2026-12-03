@@ -62,8 +62,7 @@ loop is active).
 
 ## Spec review 1 (independent Opus on PR #207, 2026-12-03): not ready, all taken
 
-Blocking: B1 `xpi roost reply|start` could arm a loop from a model's shell (guard in the roost CLI, same check as schedules,
-roost decision 8; stop/list allowed; docs/security.md says who counts as the person); B2 a self-paced loop stuck after a cut-off
+Blocking: B1 a model's shell could arm a loop through `xpi roost reply`, `xpi --bg` or `schedule add|edit` (gate `insideSession(env) || XPI_SESSION_ID`, a hook in `RoostCliOptions` since xpi-roost cannot import xpi code; stop/list allowed; docs/security.md says who counts as the person and what still bypasses); B2 a self-paced loop stuck after a cut-off
 run (re-paced at open from `lastDelayMs`); B3 `runningTick` set only on `agent_start`, 5 s start deadline.
 Should-fix: S1 skill/template ticks fire `input` (one rule: no tick while a wait is pending); S2 skill header in the user text,
 template header `nextTurn` or none; S3 `at = expiresAt` in the wake; S4 self-paced reports `every = lastDelayMs`; S5 restore note
@@ -72,4 +71,9 @@ limit; S9 Esc: key releases, editor focus, no picker; S10 self-paced refused wit
 in seconds; S13 clamp `[max(60,min), max(3600,min)]`. Nits: no `--no-loop`; stop/list in print mode; schema comment on optional
 fields; usage includes the person's follow-ups; "two entries per tick"; OAuth-copy rule in acceptance.
 Verdicts: P1-P7, P9-P11, P13-P15 accepted (P13 with the spacer check), P8, P12, P16 and self-paced let-go changed as above.
-The "Proposed" list of the first draft is therefore settled; the spec's last section records each verdict.
+The first draft's list of open choices is therefore settled; the spec's last section records each verdict.
+
+## Spec review 2 and 3 (same day)
+
+Round 2: the B1 gate above; slow-start tolerant B3 check; stale markers. Round 3: extensions cannot see a send settle, so PR 1 adds a
+small core change (`sendUserMessage`/`sendMessage` return a never-rejecting `Promise<{ started, error? }>`); the B3 test uses it.

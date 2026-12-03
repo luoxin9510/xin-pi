@@ -145,8 +145,7 @@ Decisions 1, 5, 13. One parser (`parse.ts`), one result type, for all forms.
 ```
 
 - **`<interval>`**: the first token, when it starts with a digit. A number and a unit, `s m h d` (fractions allowed),
-  or several (`1h30m`), by `parseDuration`. Examples: `5m`, `2h`, `1d`, `90m`, `1h30m`.
-  (P1): one spelling only; `every 5m` is not accepted.
+  or several (`1h30m`), by `parseDuration`. Examples: `5m`, `2h`, `1d`, `90m`, `1h30m`. One spelling only; `every 5m` is not accepted.
 - Less than the minimum interval (default 1 minute, setting `loop.minIntervalSeconds`) is **rejected**, not rounded:
   `/loop 30s ...` ->  `/loop: 30s is shorter than the minimum of 1m. Use 1m or more, or leave the interval out and let the model pace it.`
   (Claude Code rounds up; the owner chose to reject, decision 9 and the grill note "30s? reject <1m".)
@@ -155,8 +154,7 @@ Decisions 1, 5, 13. One parser (`parse.ts`), one result type, for all forms.
 - A first token that starts with a digit but does not parse (`/loop 5 minutes check`, `/loop 5x ...`) is a hard error
   naming the token and the accepted form, never silently the start of a prompt (omp's rule, `loop-limit.ts`). A prompt
   that must start with a digit is written after `--`: `/loop 5m -- 3 retries left, check again`.
-- **Flags** come before the prompt. The first token that is not a flag (or `--`) starts the prompt. **Proposed, for
-  review** (P1): flags are not read after the prompt starts, so a prompt may contain `--max` as text.
+- **Flags** come before the prompt. The first token that is not a flag (or `--`) starts the prompt. Flags are not read after the prompt starts, so a prompt may contain `--max` as text.
   - `--max N`: at most N ticks (an integer, 1 to 1000). Default `loop.maxIterations` (100). Skips do not count.
   - `--for <duration>` (alias `--expires`): the loop ends this long after it starts. Default `loop.expiryHours` (24 h),
     at most 30 days. A longer value is refused with the ceiling in the message.
@@ -371,9 +369,9 @@ fire(loop, why):
   `agent_settled` (aborted or not). At the send the loop sets `sending = { id, sentAt }`; a late `agent_start` with `sending` set is **claimed** by the tick
   (it becomes `runningTick`, whenever it comes). Slow starts are normal: `prompt()` preflight (`checkAuth`, an OAuth refresh)
   keeps `isIdle()` true and `agent_start` comes only after the `before_agent_start` handlers. So at 5 s after the send
-  the loop **keeps waiting while `!ctx.isIdle()`**, and counts a failure only when the send promise settled or rejected
-  **without** an `agent_start` (no model or auth, `_prepareRun` throws, an input handler consumed it, `prompt()` threw);
-  ~60 s with nothing is the backstop for a send that never settles. A failure writes `Loop L1: run 8 did not start
+  the loop **keeps waiting while `!ctx.isIdle()`**, and counts a failure only when the send **result** says it did not start (below) without an `agent_start`
+  (no model or auth, `_prepareRun` throws, an input handler consumed it, `prompt()` threw);
+  ~60 s with no result and no `agent_start` is the backstop for a send that never settles. A failure writes `Loop L1: run 8 did not start
   (<reason if known>); next run <time>`, clears `sending`, counts a skip with that reason (`iterations` is given back)
   and re-arms; `runningTick` was never set, so later slots are not skipped forever. Three in a row end the loop (`error`). For a fixed loop it is
   how a long tick (30 minutes of work on a 5-minute loop) turns into skips, not into a growing queue. For a self-paced
@@ -386,6 +384,16 @@ fire(loop, why):
   not apply to an aborted run).
 
 ### Tick delivery
+
+**A small core change in PR 1 (the send result).** An extension cannot see a send settle today: `pi.sendUserMessage` and
+`pi.sendMessage` return `void` (`core/extensions/types.ts` near 2006), and `agent-session.ts` (near 4209, 4218) catches their errors and routes
+them to `runner.emitError`. PR 1 makes the bound actions return a `Promise<SendResult>` that **never rejects**:
+`type SendResult = { started: boolean; error?: string }`, resolving after the run has started (`started: true`, the
+`agent_start` was seen) or the send failed or was consumed (`started: false`, with `error` when there is a message). Chosen over
+a settle-only `Promise<void>` because the loop needs to tell "failed" from "done" without a second signal. Existing callers that ignore
+the return value are unaffected and the type change is backward compatible (`void` -> `Promise<SendResult>`); the doc comment says
+`started` is false for a consumed input too. Files: `core/extensions/types.ts` (`ExtensionAPI`, the handler types near 2562),
+`core/extensions/runner.ts`, `core/agent-session.ts` (the bindings near 4209 and 4218), `docs/extensions.md`.
 
 - **Plain**: `pi.sendMessage({ customType: LOOP_TICK_TYPE, content: wrapper(loop, n, ...), display: true, details }, { triggerTurn: true })` when idle. One appended custom message, nothing else (cache rules below).
 - **Skill** (S2, replaces P12): the text is `pi.sendUserMessage("/skill:<name> [xpi loop L1 · run 7 of 100] <args>", { expandPromptTemplates: true })`:
@@ -578,8 +586,7 @@ Decision 8.
 
 ## Caps and settings
 
-Decision 9. Defaults apply even when nothing is given. All in the `loop` settings block (user and project; **Proposed,
-for review** P10: like `xsession.inbound`, a project can only tighten: its `minIntervalSeconds` can only be higher, its
+Decision 9. Defaults apply even when nothing is given. All in the `loop` settings block (user and project; like `xsession.inbound`, a project can only tighten: its `minIntervalSeconds` can only be higher, its
 `maxActive`, `expiryHours`, `maxIterations` only lower; a project's `enabled: true` does not override a user's `false`).
 
 | Key | Type | Default | Meaning |
@@ -674,7 +681,7 @@ are set only inside daemon sessions, so they miss the most common case: a **fore
 the bash tool injects `XPI_SESSION_ID` into the tool shell of every xpi session by default (`core/tools/bash.ts` 226-236,
 `exposeSessionEnvironment`), while the person's own `!` commands (`executeBash` / `createLocalBashOperations`) and a plain
 terminal do not have it. When the gate holds, `reply`, `--bg` and `schedule add|edit` **refuse a prompt that starts a loop**
-(anything that parses as `/loop` but not `stop` or `list`): `loop start is refused inside a session (XPI_SESSION_ID, ROOST_JOB_ID or ROOST_INSIDE is set): loops are started by a person; run it from your own terminal or the hub`.
+(anything that parses as `/loop` but not `stop` or `list`): `loop start is refused inside a session (XPI_SESSION_ID, ROOST_JOB_ID or ROOST_INSIDE is set): loops are started by a person; run it from your own terminal or the hub (if this is your own shell, `unset XPI_SESSION_ID` first)`.
 `/loop stop` and `/loop list` pass.
 
 **Placement** (S1): `xpi-roost` does not depend on `xpi-coding-agent`, so `xpi-roost/src/cli.ts` cannot import `parseLoop`.
@@ -799,7 +806,7 @@ details are the PR's, with a short addendum to this spec if they change.
 | PR | New | Changed |
 |---|---|---|
 | spec | `.scratch/xpi-loop/01-loop.md`, `decisions.md`, `research/01-loop.md` | none |
-| 1 | `core/loops.ts`, `extensions/loop/{index,parse,tick,render,settings}.ts` | `extensions/index.ts` (the built-in, after wait), `core/settings-defaults.ts`, `core/settings-schema.ts`, `schemas/*.schema.json`, `extensions/wait/parse.ts` (export `parseDuration` if not yet), core `ExtensionAPI.registerSessionInfo` (`core/extensions/types.ts`, `runner.ts`, `agent-session.ts`, `interactive-mode.ts` `renderInfo`), `extensions/roost/commands.ts` row (`/loop`), `xpi-roost/src/cli.ts` (`RoostCliOptions.refuseText`), `extensions/roost/cli.ts` and `extensions/roost/background.ts` (the B1 guard, wired with `parseLoop`), `extensions/roost/foreground.ts` and `xsession/slot.ts` (the S7 hand-off signal, S9 helpers exported), the built-in names list in `docs/settings.md`, docs |
+| 1 | `core/loops.ts`, `extensions/loop/{index,parse,tick,render,settings}.ts` | `extensions/index.ts` (the built-in, after wait), the core send-result change (`core/extensions/types.ts`, `runner.ts`, `agent-session.ts`, `docs/extensions.md`), `core/settings-defaults.ts`, `core/settings-schema.ts`, `schemas/*.schema.json`, `extensions/wait/parse.ts` (export `parseDuration` if not yet), core `ExtensionAPI.registerSessionInfo` (`core/extensions/types.ts`, `runner.ts`, `agent-session.ts`, `interactive-mode.ts` `renderInfo`), `extensions/roost/commands.ts` row (`/loop`), `xpi-roost/src/cli.ts` (`RoostCliOptions.refuseText`), `extensions/roost/cli.ts` and `extensions/roost/background.ts` (the B1 guard, wired with `parseLoop`), `extensions/roost/foreground.ts` and `xsession/slot.ts` (the S7 hand-off signal, S9 helpers exported), the built-in names list in `docs/settings.md`, docs |
 | 2 | `extensions/loop/quiet.ts` | `extensions/loop/{index,tick,render}.ts` (`loop_next`, guidance, folding), possibly one core renderer-invalidate hook, docs |
 | 3 | none | `core/loops.ts` (`pendingLoopWake`), `extensions/roost/worker.ts` (`wakeNow`, `LOOP_EVENT`), `extensions/loop/index.ts` (emit), `docs/roost.md`, roost tests |
 | 4 | `extensions/loop/until.ts` | `extensions/loop/{parse,index}.ts`, docs |
@@ -832,8 +839,8 @@ side effects, not model wording; **no test starts a test runner**, and no test r
 - Stop: `/loop stop` ends and lets the run finish; `/loop list` text.
 - **B2**: a self-paced loop with no `nextAt` at `session_start` (an interrupted run) gets `now + lastDelayMs` (10 min
   default) and a notice, and does not fire at once.
-- **B3**: a tick whose send never starts a run (a faux provider/`prompt()` that throws; an `input` handler that consumes it)
-  leaves `runningTick` unset: once the send has settled without an `agent_start` the notice appears (and a deliberately slow start, a faux preflight of a few seconds, is **not** a failure and its late `agent_start` is claimed), the loop re-arms, and later slots are **not** skipped;
+- **B3**: a tick whose send result is `{ started: false }` (a faux provider/`prompt()` that throws; an `input` handler that consumes it; no auth)
+  leaves `runningTick` unset: once the send has settled without an `agent_start` the notice appears (and a deliberately slow start, a faux preflight of a few seconds, resolves `started: true` late, is **not** a failure and its late `agent_start` is claimed), the loop re-arms, and later slots are **not** skipped;
   three in a row end the loop.
 - **S1**: a skill tick (faux skill) and a template tick pass through `input` with source `"extension"` and the header survives
   xsession's escape; while a `wait` is pending no tick is sent of either class and the wait is **not** ended by the tick; the
@@ -903,7 +910,7 @@ Updated in the PR that changes what they describe (AGENTS.md); grep before each 
 - `docs/slash-commands.md` rows: `/loop`, `/loop list`, `/loop stop`.
 - `docs/settings.md`: the `loop.*` rows and `builtin:loop` in the built-in names list (line about `builtin:wait`).
 - **`docs/porting.md` menu entry "loops"** (every new portable feature): Gives; Depends on (nothing required; the roost wake needs
-  roost's `WAIT_EVENT`-style `LOOP_EVENT` listener); Copy: `extensions/loop/`, `core/loops.ts`; Copy (core change): `ExtensionAPI.registerSessionInfo`,
+  roost's `WAIT_EVENT`-style `LOOP_EVENT` listener); Copy: `extensions/loop/`, `core/loops.ts`; Copy (core changes): `ExtensionAPI.registerSessionInfo`, `sendUserMessage`/`sendMessage` returning `Promise<SendResult>`,
   the renderer invalidate hook if PR 2 adds it; Rewrite: the wiring line in `extensions/index.ts`, `roost/commands.ts` row; With
   roost: `LOOP_EVENT`, `wakeNow()`; Verify: `test/suite/loop*.test.ts` (vitest, singly) and the acceptance list; Linux first,
   macOS the same; Known limits (one process per session; compaction and long loops; the TTL guess); Guide: `loop.md`. Also the
@@ -914,7 +921,7 @@ Updated in the PR that changes what they describe (AGENTS.md); grep before each 
 - `docs/message-types.md` (`xpi.loop.tick`) and `docs/session-format.md` (`xpi.loop` entries); `docs/security.md` (who may arm a loop);
   `docs/cli.md` (print mode refuses `/loop`); `docs/sessions.md` if it lists custom entry types.
 - `docs/xin-pi.md`, `README.md`, `packages/xpi-coding-agent/README.md`: the feature in the lists; no changelog (AGENTS.md).
-- `.scratch/xpi-loop/decisions.md`: updated when a "Proposed" item is settled.
+- `.scratch/xpi-loop/decisions.md`: updated when a choice changes.
 
 ## The PRs
 
