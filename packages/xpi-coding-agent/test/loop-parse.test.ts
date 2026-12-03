@@ -69,9 +69,43 @@ describe("parseLoop", () => {
 		expect(parse("5m stop the deploy")).toMatchObject({ kind: "start", prompt: "stop the deploy" });
 	});
 
-	it("--until and --while are not available yet", () => {
-		expect(() => parse("--until 'true' fix it")).toThrow("--until is not available yet");
-		expect(() => parse("5m --while 'true' fix it")).toThrow("--while is not available yet");
+	it("reads --until and --while with the command as one shell-quoted argument", () => {
+		expect(parse("--until 'exit 0' fix it")).toEqual({
+			kind: "start",
+			pace: "self",
+			prompt: "fix it",
+			max: undefined,
+			forMs: undefined,
+			condition: { mode: "until", cmd: "exit 0" },
+		});
+		expect(parse('--while "test -f /tmp/x && echo \\"hi\\"" keep going')).toMatchObject({
+			condition: { mode: "while", cmd: 'test -f /tmp/x && echo "hi"' },
+			prompt: "keep going",
+		});
+		expect(parse("--until true fix it")).toMatchObject({
+			condition: { mode: "until", cmd: "true" },
+			prompt: "fix it",
+		});
+		// with an interval it is a loop with slots whose ticks also stop on the condition
+		expect(parse("10m --max 3 --until 'npm run lint' fix lint")).toMatchObject({
+			pace: "fixed",
+			everyMs: 600_000,
+			max: 3,
+			condition: { mode: "until", cmd: "npm run lint" },
+			prompt: "fix lint",
+		});
+		expect(parse("--until 'a b' -- --until is text")).toMatchObject({ prompt: "--until is text" });
+	});
+
+	it("rejects a missing, empty, unclosed or doubled condition", () => {
+		expect(() => parse("--until")).toThrow("--until takes a shell command as one argument");
+		expect(() => parse("--until 'unclosed fix")).toThrow("takes a shell command as one argument");
+		expect(() => parse("--until 'a'b fix")).toThrow("takes a shell command as one argument");
+		expect(() => parse("--until '  ' fix")).toThrow("--until needs a command");
+		expect(() => parse("--until true --while true fix")).toThrow("cannot be used together");
+		expect(() => parse(`--until '${"x".repeat(1100)}' fix`)).toThrow("longer than 1024 bytes");
+		expect(() => parse("--until true")).toThrow("a prompt is required");
+		expect(() => parse("30s --until true fix")).toThrow("shorter than the minimum");
 	});
 
 	it("refuses a prompt over 8 KB", () => {

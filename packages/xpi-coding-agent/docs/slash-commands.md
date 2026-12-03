@@ -102,6 +102,7 @@ Linux with the npm installation of xpi.
 | `/wait` | [Waits](wait.md): show the pending wait (until when, the check, its last output) |
 | `/wait cancel` | [Waits](wait.md): end the pending wait without starting a run |
 | `/loop <interval> <prompt>` | [Loops](loop.md): run a prompt again every interval in this session (`/loop 5m check the deploy`; `--max N`, `--for <duration>`) |
+| `/loop [<interval>] --until '<cmd>' <prompt>` | [Loops](loop.md): run again after each run until the shell command exits 0 (`--while`: until it exits 1) |
 | `/loop <prompt>` | [Loops](loop.md): no interval: the model picks the delay after each run with `loop_next` (Esc on an empty prompt stops it) |
 | `/loop list` | [Loops](loop.md): the loops of this session with run count, next time and cost |
 | `/loop stop [<id>\|all]` | [Loops](loop.md): end a loop; a run that is going finishes |

@@ -110,7 +110,7 @@ a loop: its reply saying `/loop` is text, and nothing reads tool results, web pa
 shell is the hole: `xpi roost reply <id> "/loop ..."`, `xpi --bg "/loop ..."` and the task of `xpi roost schedule add|edit`
 all reach `/loop` from any shell, a model's `bash` tool included. They therefore **refuse a `/loop` start when
 `XPI_SESSION_ID`, `ROOST_JOB_ID` or `ROOST_INSIDE` is set** (the bash tool puts `XPI_SESSION_ID` into the shell of every
-session; your own terminal and the `!` commands you type do not have it). `/loop stop` and `/loop list` pass. If the
+session; your own terminal and the `!` commands you type do not have it). `/loop stop` and `/loop list` pass. The shell command of `--until` or `--while` is the one the person typed; it runs through the session's bash tool, so protections and blockers apply to it, and a model cannot set or change it. If the
 refusal fires in your own shell because the variable was inherited, `unset XPI_SESSION_ID` and run it again. This stops
 accidents and a model that tries; a model that deliberately unsets the variables, edits `schedules.json` by hand, talks
 to the daemon's socket itself or runs its own rpc-mode xpi can still start one, as it can with schedules. The caps
