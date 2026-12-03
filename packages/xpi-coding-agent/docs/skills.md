@@ -64,6 +64,55 @@ Pi accepts some standalone Markdown skills, but a directory containing `SKILL.md
 
 Project skills can instruct the model to run scripts or modify files. Review unfamiliar skills and their supporting files before granting project trust.
 
+## Skills from Claude Code
+
+Off by default. With the `claudeSkills` [setting](settings.md#resources) on, xpi also reads the skills of [Claude Code](https://code.claude.com/docs/en/skills) from its configuration directory: `CLAUDE_CONFIG_DIR` when set, else `~/.claude`.
+
+```json
+{ "claudeSkills": { "user": true, "plugins": true, "exclude": ["docx"] } }
+```
+
+- **`user`**: the direct children of `<claude dir>/skills` that hold a `SKILL.md` (symlinks are followed). Nothing below that is read, so `skills/synced/<uuid>/` (skills of a claude.ai account, for tools xpi does not have) is never loaded, and loose `.md` files are not skills.
+- **`plugins`**: the skills of the Claude Code plugins that are installed for the user and enabled. The list comes from `<claude dir>/plugins/installed_plugins.json` (its `installPath` is used as is) and `enabledPlugins` in `<claude dir>/settings.json`. A plugin's skills are `skills/<name>/SKILL.md` one level deep, plus the paths listed under `skills` in its `.claude-plugin/plugin.json` (a directory of skills, or a directory that is itself a skill). Nested skills that the manifest does not list are not loaded, as in Claude Code. A manifest path outside the plugin directory is ignored with a warning. `defaultEnabled` is ignored: once a plugin is installed, `enabledPlugins` decides.
+- **`exclude`**: skill names to leave out. A name matches the name xpi gives the skill, its plain name, or `plugin:name`.
+- Project `.claude/skills` and `--add-dir` skills are not read. A project's settings can switch a source off and add to `exclude`, never switch one on, and these sources need no [project trust](security.md): they are user-level files that you installed into Claude Code.
+- `--no-skills` also turns them off for that run, including when `--skill` is given.
+- `/reload` reads them again. There is no file watcher; the list in the system prompt changes only on `/reload` or a new session, and is sorted so that it is the same on every run.
+
+**Collisions.** A native skill (`~/.pi/agent/skills`, `.pi/skills`, `~/.agents/skills`, packages, `--skill`) always wins, even over a Claude user skill and even when it is a project skill: this differs from Claude Code, where personal skills win over project ones. A Claude user skill wins over a plugin skill. A plugin skill keeps its plain name; when that is taken it becomes `<plugin>-<name>` with `[<plugin>:<name>]` in front of its description. The same file reached twice (for example a link you made by hand in `~/.pi/agent/skills`) is loaded once and reported nowhere, so you can delete those links once `claudeSkills.user` is on. Skipped and renamed skills are reported in one line each at startup.
+
+**Fields.**
+
+| Field | In xpi |
+|---|---|
+| `name`, `description`, `disable-model-invocation`, `allowed-tools` | as for any skill |
+| `user-invocable` | `false` keeps the skill out of the `/skill:` autocomplete and `get_commands`, and `/skill:<name>` is refused; the model still lists and loads it, and codemode `loadSkill` works. Applies to every skill, native ones included |
+| `when_to_use` | appended to the description in the listing (at most 1,536 characters in all); Claude skills only |
+| `argument-hint` | shown before the description in the `/skill:` autocomplete |
+| `arguments`, `context`, `hooks`, `model`, `paths`, `shell`, `disallowed-tools`, `effort` | not supported: the skill loads, the field does nothing, and one warning names the skill and the fields (a `context: fork` skill runs inline) |
+| `metadata`, `license`, `compatibility`, `agent`, `background`, any other key | ignored without a warning |
+
+**Variables in `/skill:<name> args`.** For Claude skills only (the text of a native skill is never touched), these are replaced in a single pass, so substituted text is not scanned again:
+
+| Token | Replaced by |
+|---|---|
+| `$ARGUMENTS` | the argument text as typed |
+| `$ARGUMENTS[N]`, `$N` | the Nth argument, counting from 0; empty when absent. Quotes group words (`"hello world"`), and the quotes are removed |
+| `${CLAUDE_SKILL_DIR}` | the skill's directory |
+| `${CLAUDE_SESSION_ID}` | the session id |
+| `${CLAUDE_PROJECT_DIR}` | the git root of the working directory, or the working directory outside a repository |
+| `${CLAUDE_PLUGIN_ROOT}` | the plugin's directory (plugin skills; left as is in user skills) |
+
+`\$` gives a literal `$` (`\$1.00`). Everything else stays as written: `${CLAUDE_EFFORT}`, `${CLAUDE_PLUGIN_DATA}`, `${user_config.KEY}`, `$name`, any other `${...}`. If no `$ARGUMENTS` or `$N` appears in the body, the arguments are added after the skill text, as for any skill. When the model reads `SKILL.md` itself nothing is replaced; the listing adds a note with the real path for a skill that uses `${CLAUDE_SKILL_DIR}`.
+
+**No shell injection.** `` !`cmd` `` and ```` ```! ```` blocks are never run. The text reaches the model as written, with one warning.
+
+**For the model.** When at least one model-visible Claude skill is listed, one paragraph follows the list: how to read such a skill, that "call the Skill tool" means loading the skill the same way, which Claude Code tool names map to xpi's (`Read` to `read`, `Glob` to `find`, ...), and which Claude tools do not exist here. It is static, so it does not change the prompt cache between sessions.
+
+**Source labels.** The autocomplete shows `[u:claude-user]` and `[u:claude-plugin]` before the description.
+
+Warnings of Claude skills are folded into one line per source (`Claude skills (user): 6 warnings, e.g. ...`), except the unsupported-field warnings, which name each skill.
+
 ## Write portable frontmatter
 
 The Agent Skills specification defines these fields:

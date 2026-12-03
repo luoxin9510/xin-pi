@@ -182,6 +182,7 @@ Resource paths in user settings resolve from the agent directory. Paths in proje
 | `prompts` | `string[]` | `[]` | Prompt-template files or directories. |
 | `themes` | `string[]` | `[]` | Theme files or directories. |
 | `enableSkillCommands` | boolean | `true` | Register skills as `/skill:name` commands. |
+| `claudeSkills` | object | `{ "user": false, "plugins": false, "exclude": [] }` | Read the skills of Claude Code from `CLAUDE_CONFIG_DIR` or `~/.claude`: `user` the personal skills, `plugins` those of enabled plugins, `exclude` names to leave out. See [Skills from Claude Code](skills.md#skills-from-claude-code). A project's settings can switch a source off and add to `exclude`, never switch one on. |
 
 Resource arrays support glob exclusions with `!pattern`, exact inclusion with `+path`, and exact exclusion with `-path`. Pi loads resources listed in both user-level and project settings.
 
