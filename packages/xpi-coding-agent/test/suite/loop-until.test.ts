@@ -258,13 +258,13 @@ describe("--until and --while: review fixes", () => {
 		await t.harness.session.prompt("/loop --max 2 --until 'exit 1' x");
 		await until(() => ended(t));
 		const text = String(t.ticks()[0].content);
-		expect(text).toContain("(until `exit 1` exits 0 (checked after each run); ends");
+		expect(text).toContain("(until `exit 1` exits 0 (checked after each run); now ");
 		expect(text).not.toContain("self-paced");
 		const u = await setup();
 		u.replies(4);
 		await u.harness.session.prompt("/loop 10m --max 1 --while 'exit 0' x");
 		await until(() => ended(u));
-		expect(String(u.ticks()[0].content)).toContain("(every 10m, while `exit 0` exits 0; ends");
+		expect(String(u.ticks()[0].content)).toContain("(every 10m, while `exit 0` exits 0; now ");
 	});
 
 	it("the header's check block escapes a closing tag in any spelling, and says no verdict for a null exit", () => {

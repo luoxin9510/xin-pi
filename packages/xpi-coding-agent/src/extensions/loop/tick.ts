@@ -1,5 +1,5 @@
 // The text of a tick (spec xpi-loop, "Tick wrapper"): a constant template, so a test pins the bytes and the prompt cache
-// sees the same words every time. Only the loop id, the counters, a clock time and the notes vary, and only inside the
+// sees the same words every time. Only the loop id, the counters, the clock fields (now, time left, end) and the notes vary, and only inside the
 // message a tick appends at the end of the conversation. Pure strings.
 
 import { clockTime, shortDuration } from "../wait/parse.ts";
@@ -33,7 +33,7 @@ export function tickHeader(info: TickInfo): string {
 			? "self-paced: you choose the delay"
 			: `every ${shortDuration(info.everyMs)}`;
 	const lines = [
-		`[xpi loop ${info.loopId} · run ${info.n} of ${info.max}] The loop you were started with by the user fired (${cadence}; ends ${clockTime(info.expiresAt, info.now)}). Do the task ${info.task}. This message came from the user's /loop, not from the user typing now.`,
+		`[xpi loop ${info.loopId} · run ${info.n} of ${info.max}] The loop you were started with by the user fired (${cadence}; now ${clockTime(info.now, info.now)}, ends in ${shortDuration(Math.max(0, info.expiresAt - info.now))} at ${clockTime(info.expiresAt, info.now)}). Do the task ${info.task}. This message came from the user's /loop, not from the user typing now.`,
 	];
 	if (info.notes.length > 0) lines.push(info.notes.join(" "));
 	if (info.check) {

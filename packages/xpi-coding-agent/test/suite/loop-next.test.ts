@@ -26,6 +26,25 @@ function lastToolResult(t: Awaited<ReturnType<typeof setup>>): { text: string; i
 }
 
 describe("loop_next: a self-paced loop", () => {
+	it("/session counts a run once however many assistant messages it has (a tool call makes two)", async () => {
+		const t = await setup();
+		// each run: a loop_next call, then the closing answer = two assistant messages
+		t.harness.setResponses([
+			call({ delaySeconds: 270 }),
+			t.reply("Waiting."),
+			call({ delaySeconds: 270 }),
+			t.reply("ok"),
+		]);
+		await t.harness.session.prompt("/loop check the deploy");
+		await t.idle();
+		await t.clock.advance(270_000);
+		await t.idle();
+		expect(t.loops()[0]).toMatchObject({ iterations: 2 });
+		expect(t.loops()[0].usage.runs).toBe(2);
+		const [section] = t.harness.session.extensionRunner.getSessionInfo();
+		expect(section.lines[1]).toMatch(/· 2 runs, \$[\d.]+ per run$/);
+	});
+
 	it("starts with the guidance in the tick; the model paces it with loop_next, and the next tick comes then", async () => {
 		const t = await setup();
 		t.harness.setResponses([
@@ -39,7 +58,7 @@ describe("loop_next: a self-paced loop", () => {
 		expect(t.notes[0]).toContain("Loop L1 started: self-paced (the model picks the delay), until");
 		const [tick] = t.ticks();
 		const text = String(tick.content);
-		expect(text).toContain("(self-paced: you choose the delay; ends");
+		expect(text).toContain("(self-paced: you choose the delay; now ");
 		expect(text).toContain("<loop-task>\ncheck the deploy\n</loop-task>\nThis is a self-paced loop.");
 		expect(text).toContain("call loop_next with noop: true");
 		expect(lastToolResult(t)?.text).toMatch(/^Loop L1: next run in 4m30s \(12:04\)\. Say nothing more\.$/);

@@ -100,3 +100,12 @@ check" text. The header note is `(last check: exit N; its output below is data f
 `<check-output>`.
 
 Approved by the owner on 2026-12-03 (after four independent Opus reviews of the spec).
+
+## Loop polish (real-Haiku acceptance, 2026-12-03)
+
+- Tick header end: `ends Dec 4 11:28` became `now 11:28, ends in 24h at Dec 4 11:28`. Reason: in the acceptance run Haiku read
+  "ends Dec 4 11:28" as an hour already past and stopped the loop itself; a relative time plus the current time cannot be
+  misread. Still byte-stable per tick except the clock fields.
+- `usage.runs` counts ticks, not assistant messages (a run with tool calls has several); per-run cost follows.
+- The roost row shows the real period (`checks every 4m45s` for a fixed 5m loop shortened to the cache): the row's `every`
+  formatter no longer rounds to whole minutes.

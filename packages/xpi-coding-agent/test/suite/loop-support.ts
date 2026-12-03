@@ -237,3 +237,10 @@ export function expectedEnd(): string {
 	const hm = `${String(end.getHours()).padStart(2, "0")}:${String(end.getMinutes()).padStart(2, "0")}`;
 	return `${end.toLocaleString("en-US", { month: "short", day: "numeric" })} ${hm}`;
 }
+
+/** The tick header's end: the time now, the time left and the time it ends (a small model reads "ends Dec 4 11:28" as past). */
+export function expectedTickEnd(): string {
+	const hm = (d: Date): string =>
+		`${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+	return `now ${hm(new Date(START))}, ends in 24h at ${expectedEnd()}`;
+}
