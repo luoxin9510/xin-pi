@@ -15,7 +15,7 @@ import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DaemonClient, type DaemonError } from "../src/lib/client.ts";
 import { FrameDecoder, FrameType, parseJsonPayload } from "../src/lib/framing.ts";
-import { connectHost } from "../src/lib/hostclient.ts";
+import { connectHost, hostControl } from "../src/lib/hostclient.ts";
 import { TEST_DIR_PREFIX } from "../src/lib/orphans.ts";
 import { daemonSocketPath, jobDir } from "../src/lib/paths.ts";
 import { isAlive, processStartToken } from "../src/lib/proc.ts";
@@ -63,18 +63,6 @@ async function waitFor<T>(
 		if (Date.now() - start > timeout) throw new Error("waitFor timed out");
 		await new Promise((r) => setTimeout(r, 25));
 	}
-}
-
-/** True when something listens on the socket (a connection is accepted). */
-function hostAccepts(path: string): Promise<boolean> {
-	return new Promise((resolve) => {
-		const c = createConnection(path);
-		c.once("connect", () => {
-			c.destroy();
-			resolve(true);
-		});
-		c.once("error", () => resolve(false));
-	});
 }
 
 beforeEach(() => {
@@ -365,10 +353,16 @@ describe("daemon", () => {
 		const { id } = await first.client.request("dispatch", args("sleep 30"));
 		const workerPid = await waitFor(async () => (await find(first.client, id))?.pid ?? undefined);
 		const hostPid = readState(id)!.hostPid!;
-		// a host that is up (listening), then answers nothing and handles no signal but SIGKILL. The socket file shows
-		// at bind, before the host listens and installs its SIGTERM handler: stopped then, a SIGTERM ends it (or is
-		// refused), and the daemon finds it gone instead of killing it. A connection that is accepted shows it is up.
-		await waitFor(() => hostAccepts(join(rt, `host-${id}.sock`)));
+		// a host that is up, then answers nothing and handles no signal but SIGKILL. The socket file shows at bind, and
+		// the kernel accepts connections from listen on, both before the host installs its SIGTERM handler: stopped
+		// then, a SIGTERM ends it and the daemon finds it gone instead of killing it. A control answer comes from the
+		// host's event loop, so the handler is in.
+		await waitFor(() =>
+			hostControl(join(rt, `host-${id}.sock`), "status").then(
+				() => true,
+				() => false,
+			),
+		);
 		process.kill(hostPid, "SIGSTOP");
 		try {
 			await first.client.request("shutdown", {});

@@ -2767,7 +2767,8 @@ export class AgentView implements Component {
 					: `group:${it!.section.key}:${targets.map((r) => r.id).join(",")}`;
 		const now = Date.now();
 		const armed = this.armedStop?.id === key && now - this.armedStop.at < DOUBLE_PRESS_MS;
-		this.armedStop = { id: key, at: now };
+		const mine = { id: key, at: now };
+		this.armedStop = mine;
 		try {
 			if (armed || targets.every((r) => r.pid === null)) {
 				if (!armed) return this.say("Ctrl+X again to delete", "warning");
@@ -2778,6 +2779,8 @@ export class AgentView implements Component {
 				else this.say(`deleted ${targets.length} sessions`);
 			} else {
 				for (const r of targets) if (r.pid !== null) await this.port.jobs.stop(r.id);
+				// a second Ctrl+X while the stop ran took over (it deletes): its state and notice stand
+				if (this.armedStop !== mine) return;
 				// the 2 s to confirm start when the prompt below shows, not when the key was pressed: a stop waits for the
 				// host to go (seconds on a busy machine), and the user cannot answer a prompt they have not seen
 				this.armedStop = { id: key, at: Date.now() };
