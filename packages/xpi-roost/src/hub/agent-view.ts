@@ -2778,6 +2778,9 @@ export class AgentView implements Component {
 				else this.say(`deleted ${targets.length} sessions`);
 			} else {
 				for (const r of targets) if (r.pid !== null) await this.port.jobs.stop(r.id);
+				// the 2 s to confirm start when the prompt below shows, not when the key was pressed: a stop waits for the
+				// host to go (seconds on a busy machine), and the user cannot answer a prompt they have not seen
+				this.armedStop = { id: key, at: Date.now() };
 				this.say(
 					`stopping${targets.length > 1 ? ` ${targets.length} sessions` : ""} · Ctrl+X again to delete`,
 					"warning",

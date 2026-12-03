@@ -65,6 +65,18 @@ async function waitFor<T>(
 	}
 }
 
+/** True when something listens on the socket (a connection is accepted). */
+function hostAccepts(path: string): Promise<boolean> {
+	return new Promise((resolve) => {
+		const c = createConnection(path);
+		c.once("connect", () => {
+			c.destroy();
+			resolve(true);
+		});
+		c.once("error", () => resolve(false));
+	});
+}
+
 beforeEach(() => {
 	// never the user's agent directory: its settings.json is this test's
 	agentDir = mkdtempSync(join(tmpdir(), `${TEST_DIR_PREFIX}a-`));
@@ -353,8 +365,10 @@ describe("daemon", () => {
 		const { id } = await first.client.request("dispatch", args("sleep 30"));
 		const workerPid = await waitFor(async () => (await find(first.client, id))?.pid ?? undefined);
 		const hostPid = readState(id)!.hostPid!;
-		// a host that is up (listening), then answers nothing and handles no signal but SIGKILL
-		await waitFor(() => existsSync(join(rt, `host-${id}.sock`)));
+		// a host that is up (listening), then answers nothing and handles no signal but SIGKILL. The socket file shows
+		// at bind, before the host listens and installs its SIGTERM handler: stopped then, a SIGTERM ends it (or is
+		// refused), and the daemon finds it gone instead of killing it. A connection that is accepted shows it is up.
+		await waitFor(() => hostAccepts(join(rt, `host-${id}.sock`)));
 		process.kill(hostPid, "SIGSTOP");
 		try {
 			await first.client.request("shutdown", {});
