@@ -142,6 +142,8 @@ export interface HubCore {
 	/** How long the first requests on a new connection (subscribe, list) may take before the hub gives up on it, shows
 	 * an error and tries again (default 10 s, the wait `live()` allows). */
 	requestTimeoutMs?: number;
+	/** How long a command may wait for the daemon connection (default 10 s, the wait `live()` allows). */
+	daemonWaitMs?: number;
 	/** Decision 11: the key that detaches an attached session (the user's `app.suspend`). */
 	isDetachKey: DetachKeyMatcher;
 	/** How that key is named in the help ("ctrl+z"). */
@@ -519,7 +521,7 @@ export class AgentView implements Component {
 
 	/** M51: the connection now, waiting a moment while it is being made again (the daemon restarted). */
 	private async live(deadline = Date.now() + 10_000): Promise<DaemonClient> {
-		const until = Math.min(deadline, Date.now() + 10_000);
+		const until = Math.min(deadline, Date.now() + (this.o.daemonWaitMs ?? 10_000));
 		for (;;) {
 			if (this.closed) throw new GiveUp("the hub is closed");
 			const c = this.client;
@@ -529,23 +531,25 @@ export class AgentView implements Component {
 		}
 	}
 
-	private waitingForDaemon = false;
+	/** The commands now waiting for the daemon (by name): a second try of the same one is dropped. */
+	private readonly waitingFor = new Set<string>();
 
 	/**
 	 * The daemon port for a command typed right after the hub opened: the connection may still be being made, so it
 	 * waits (as a new task does, up to `live()`'s 10 s) instead of failing at once. Undefined when it could not be had:
 	 * said here, accurately (the connection error when there is one, else "still connecting"), and the typed input is
-	 * left alone by the caller. A second try while one waits is dropped (no double submit).
+	 * left alone by the caller. A second try of the same command (`key`) while it waits is dropped (no double submit);
+	 * a different command waits on its own. The caller re-checks anything the user could change meanwhile.
 	 */
-	private async daemonPort(): Promise<RoostPort | undefined> {
+	private async daemonPort(key: string): Promise<RoostPort | undefined> {
 		const now = this.port;
 		if (now) return now;
 		if (this.closed) return undefined;
-		if (this.waitingForDaemon) {
+		if (this.waitingFor.has(key)) {
 			this.say("still connecting to the background service…");
 			return undefined;
 		}
-		this.waitingForDaemon = true;
+		this.waitingFor.add(key);
 		this.say("connecting to the background service…");
 		try {
 			await this.live();
@@ -559,7 +563,7 @@ export class AgentView implements Component {
 			);
 			return undefined;
 		} finally {
-			this.waitingForDaemon = false;
+			this.waitingFor.delete(key);
 		}
 		return this.port;
 	}
@@ -1375,7 +1379,7 @@ export class AgentView implements Component {
 		const typed = this.input.getValue();
 		const build = this.o.scheduleLaunch;
 		if (!build) return false;
-		const port = this.port ?? (await this.daemonPort());
+		const port = this.port ?? (await this.daemonPort("schedule"));
 		if (!port) return false;
 		const p = parseScheduleInput(arg);
 		if ("error" in p) {
@@ -1407,8 +1411,9 @@ export class AgentView implements Component {
 	private async showSchedules(): Promise<void> {
 		const build = this.o.scheduleLaunch;
 		if (!build) return;
-		const port = this.port ?? (await this.daemonPort());
-		if (!port) return;
+		const waited = !this.port;
+		const port = this.port ?? (await this.daemonPort("schedules"));
+		if (!port || (waited && this.layer)) return; // (a layer opened while it connected: the user went elsewhere)
 		const o = await createSchedulesOverlay(this.overlayHost(port), {
 			// decision 8: its directory, its stored task, model and thinking; the rest built again in this process
 			rebuild: (s) =>
@@ -1427,8 +1432,9 @@ export class AgentView implements Component {
 
 	/** M43 /log: what happened lately across the sessions (newest first); r reloads, Esc closes. */
 	private async showLog(only?: (e: RoostEvent) => boolean, title?: string): Promise<void> {
-		const port = this.port ?? (await this.daemonPort());
-		if (!port) return;
+		const waited = !this.port;
+		const port = this.port ?? (await this.daemonPort("log"));
+		if (!port || (waited && this.layer)) return; // (a layer opened while it connected: the user went elsewhere)
 		const o = await createLogOverlay(this.overlayHost(port), { only, title });
 		if (!o) return;
 		this.openLayer({ kind: "overlay", overlay: o });
@@ -1456,7 +1462,7 @@ export class AgentView implements Component {
 			this.restartAsk = { id: row.id, at: Date.now() };
 			return this.attachTo(row.id);
 		}
-		if (!(this.port ?? (await this.daemonPort()))) return;
+		if (!(this.port ?? (await this.daemonPort("adopt")))) return;
 		const args = this.o.launch("", {
 			cwd: s.cwd || this.dispatchCwd(),
 			sessionFile: s.path,
@@ -1858,9 +1864,18 @@ export class AgentView implements Component {
 	}
 
 	/** M48: a `/command` typed in a peek acts on that session (the keys' code, by name). */
-	private async peekCommand(row: JobRow, name: string, arg: string): Promise<void> {
-		const port = this.port ?? (await this.daemonPort());
-		if (!port) return;
+	private async peekCommand(row0: JobRow, name: string, arg: string): Promise<void> {
+		let row = row0;
+		let port = this.port;
+		if (!port) {
+			const typed = this.reply.getValue();
+			port = await this.daemonPort("peek");
+			if (!port) return;
+			// what was typed or peeked may have changed while it connected: act only on the same peek, text and row
+			const now = this.rows.get(row0.id);
+			if (!now || this.peekId !== row0.id || this.reply.getValue() !== typed) return;
+			row = now;
+		}
 		const done = () => {
 			this.reply.setValue("");
 			this.o.tui.requestRender();
@@ -2351,7 +2366,8 @@ export class AgentView implements Component {
 		const say = (text: string, tone?: Tone) => {
 			if (!quiet) this.say(text, tone);
 		};
-		if (!(this.port ?? (await this.daemonPort()))) return false;
+		// a batch (quiet) got the port once before its loop: it neither waits nor says anything per row
+		if (!(this.port ?? (quiet ? undefined : await this.daemonPort("setting")))) return false;
 		// the picker may have been open a while: act on the row as it is now
 		const row = this.rows.get(picked.id);
 		if (!row) {
@@ -2616,7 +2632,19 @@ export class AgentView implements Component {
 		const rows = this.markedRows();
 		const typed = this.input.getValue();
 		const text = typed.trim();
-		if (!(this.port ?? (await this.daemonPort()))) return;
+		if (!this.port) {
+			const ids = rows.map((r) => r.id).join();
+			if (!(await this.daemonPort("marked"))) return;
+			// the input or the marks changed while it connected: nothing is sent, nothing newer is wiped
+			if (
+				this.input.getValue() !== typed ||
+				this.markedRows()
+					.map((r) => r.id)
+					.join() !== ids
+			) {
+				return this.say("the input or the marks changed while connecting; press Enter again", "warning");
+			}
+		}
 		// a new task or a shell job is never sent as a reply by mistake: the input stays
 		if (/^[!@]/.test(text))
 			return this.say(
@@ -2675,6 +2703,7 @@ export class AgentView implements Component {
 		}
 		const values: string[] = which === "model" ? (this.o.models?.() ?? []) : [...THINKING_LEVELS];
 		const apply = async (v: string) => {
+			if (!(this.port ?? (await this.daemonPort("setting")))) return;
 			let ok = 0;
 			for (const r of pi) if (await this.sendSetting(r, which, v, true)) ok++;
 			this.input.setValue("");

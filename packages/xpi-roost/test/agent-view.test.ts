@@ -2780,6 +2780,7 @@ describe("daemon-needing commands wait for the connection at startup", () => {
 		const s = setup([], {
 			extra: {
 				scheduleLaunch,
+				daemonWaitMs: 400,
 				connect: async () => {
 					throw new Error("ECONNREFUSED /run/roost.sock");
 				},
@@ -2788,10 +2789,83 @@ describe("daemon-needing commands wait for the connection at startup", () => {
 		await s.view.start();
 		type(s.view, "/schedule nightly cron 0 3 * * * check");
 		s.view.handleInput("\r");
-		await sleep(10_800);
+		await sleep(700);
 		const screen = view0(s.view);
 		expect(screen).toContain("background service unavailable: ECONNREFUSED");
 		expect(screen).toContain("/schedule nightly cron 0 3 * * * check");
 		s.view.dispose();
-	}, 20_000);
+	});
+
+	/** Two rows, connected, then the connection drops and the next one takes ~400 ms (after the 500 ms retry). */
+	const dropped = async () => {
+		let n = 0;
+		const rows = [row({ id: "a", name: "alpha" }), row({ id: "b", name: "beta" })];
+		const s = setup(rows, {
+			extra: {
+				connect: async () => {
+					if (n++ > 0) await sleep(400);
+					return s.client as unknown as DaemonClient;
+				},
+			},
+		});
+		await s.view.start();
+		return s;
+	};
+	const drop = (s: { client: FakeClient }) => {
+		for (const l of s.client.closes) l();
+	};
+	const replies = (s: { client: FakeClient }) => s.client.requests.filter((r) => r.op === "reply");
+
+	it("marked: text typed after Enter while reconnecting is not sent and not wiped", async () => {
+		const s = await dropped();
+		s.view.handleInput("\x0f");
+		s.view.handleInput("\x0f"); // alpha and beta marked
+		drop(s);
+		type(s.view, "hello");
+		s.view.handleInput("\r");
+		type(s.view, "x"); // more typed while it waits
+		await sleep(1500);
+		expect(replies(s)).toHaveLength(0);
+		expect(view0(s.view)).toContain("hellox");
+		s.view.dispose();
+	});
+
+	it("marked: unchanged input is sent once it is connected", async () => {
+		const s = await dropped();
+		s.view.handleInput("\x0f");
+		s.view.handleInput("\x0f");
+		drop(s);
+		type(s.view, "hello");
+		s.view.handleInput("\r");
+		await sleep(1500);
+		expect(replies(s)).toHaveLength(2);
+		s.view.dispose();
+	});
+
+	it("peek command: changed reply text while reconnecting means nothing is done and nothing wiped", async () => {
+		const s = await dropped();
+		s.view.handleInput(" "); // peek the first row
+		drop(s);
+		type(s.view, "/rename gamma");
+		s.view.handleInput("\r");
+		type(s.view, "!"); // typed while it waits
+		await sleep(1500);
+		expect(s.client.requests.some((r) => r.op === "rename")).toBe(false);
+		expect(view0(s.view)).toContain("/rename gamma!");
+		s.view.dispose();
+	});
+
+	it("batch /thinking on marked rows while reconnecting waits once, not once per row", async () => {
+		const s = await dropped();
+		s.view.handleInput("\x0f");
+		s.view.handleInput("\x0f");
+		drop(s);
+		type(s.view, "/thinking high");
+		s.view.handleInput("\r");
+		await sleep(1500);
+		expect(replies(s).map((r) => (r.args as { text: string }).text)).toEqual(["/thinking high", "/thinking high"]);
+		expect(view0(s.view)).toContain("asked 2 of 2 sessions");
+		expect(view0(s.view).match(/connecting to the background service/g) ?? []).toHaveLength(0);
+		s.view.dispose();
+	});
 });
