@@ -2,9 +2,9 @@
 
 Status: draft, written 2026-12-03 from the 17 decisions of `decisions.md` (Grill 1), revised the same day after the
 independent Opus review of PR #207 (3 blocking, 13 should-fix; each is settled in the text, see `decisions.md`, "Spec
-review 1"). Not built. Where a decision leaves a
-detail open, the spec proposes one and marks it **Proposed, for review** (collected in
-[Open points for review](#open-points-for-review)). "Decision N" is the numbering of `decisions.md`; "roost decision N"
+review 1"). Not built. Where a decision left a
+detail open, the spec chose one; the review verdicts on those choices are in
+[Open points for review](#open-points-for-review). "Decision N" is the numbering of `decisions.md`; "roost decision N"
 and "W<N>" are `.scratch/xpi-roost/` spec 02 and `.scratch/xpi-durable/02-waits.md`.
 
 Research this rests on: `research/01-loop.md` (Claude Code's `/loop`, `ScheduleWakeup` and `CronCreate`; oh-my-pi's
@@ -145,7 +145,7 @@ Decisions 1, 5, 13. One parser (`parse.ts`), one result type, for all forms.
 ```
 
 - **`<interval>`**: the first token, when it starts with a digit. A number and a unit, `s m h d` (fractions allowed),
-  or several (`1h30m`), by `parseDuration`. Examples: `5m`, `2h`, `1d`, `90m`, `1h30m`. **Proposed, for review**
+  or several (`1h30m`), by `parseDuration`. Examples: `5m`, `2h`, `1d`, `90m`, `1h30m`.
   (P1): one spelling only; `every 5m` is not accepted.
 - Less than the minimum interval (default 1 minute, setting `loop.minIntervalSeconds`) is **rejected**, not rounded:
   `/loop 30s ...` ->  `/loop: 30s is shorter than the minimum of 1m. Use 1m or more, or leave the interval out and let the model pace it.`
@@ -165,7 +165,7 @@ Decisions 1, 5, 13. One parser (`parse.ts`), one result type, for all forms.
 - **Prompt**: required. `/loop` alone, `/loop 5m` and `/loop --max 3` with no prompt print the usage and the reason: `/loop: a prompt is required (an empty /loop and loop.md are not available).` (decision 13).
 - **`/loop list`** and **`/loop stop`**: reserved words only when they are the whole text (or `stop <id>|all`). A
   prompt that starts with the word `list` or `stop` followed by more words is a self-paced prompt: `/loop stop the
-  deploy watcher` ... is ambiguous to a person, so **Proposed, for review** (P11): `/loop stop` takes only `<id>`, `all`
+  deploy watcher` ... is ambiguous to a person, so (P11, settled): `/loop stop` takes only `<id>`, `all`
   or nothing; anything else after `stop` is the usage error (never a loop whose prompt is "stop ..."); to loop such a
   prompt write `/loop -- stop the ...`.
 - Parse result: `{ kind: "fixed", everyMs, ... } | { kind: "self", ... } | { kind: "until"|"while", cmd, ... }`, plus `max`,
@@ -203,7 +203,7 @@ export type LoopEndWhy =
   | "no-pace"      // a self-paced run ended without loop_next
   | "condition"    // --until passed / --while failed (PR 4)
   | "error"        // --until command broke (PR 4)
-  | "forked"       // the loop was copied into another session (a fork, /bg hand-off copy, hub fork)
+  | "forked"       // the loop was copied into another session (a fork, /bg-fork, hub fork)
   | "disabled";    // the extension is off, /loop list says so
 
 export interface LoopData {
@@ -296,7 +296,7 @@ cannot repeat the tick on restart.
 
 **Expiry.** `expiresAt = startedAt + forMs`. Checked at arm time (above) and at every fire. When a loop ends by
 `expired` or `max` the model gets no more ticks; the last tick of a `max` loop says "this is the last run" in its
-wrapper. **Proposed, for review** (P14): a loop does not wake a reaped session only to expire; it ends the next time
+wrapper. (P14, settled): a loop does not wake a reaped session only to expire; it ends the next time
 the session is looked at (any arm: open, resume, `/loop list`), writing `endedWhy: "expired"` with the real time it
 was found, and `/loop list` shows it as ended. Claude Code runs a recurring task once more after expiry; here the
 rule is that no tick ever runs after `expiresAt`.
@@ -368,11 +368,14 @@ fire(loop, why):
   show `1 skipped` style counts only for the "previous tick still running" case; a slot that waited behind the user's
   turn is not a skip, it is the same tick late.
 - **`runningTick`** (B3) is set on the `agent_start` that follows the send, **not** at the send, and cleared at
-  `agent_settled` (aborted or not). At the send the loop sets `sending = { id, deadline: now + 5 s }`. If no `agent_start`
-  comes by the deadline (no model or auth, `_prepareRun` throws, an input handler consumed it, `prompt()` / `sendUserMessage`
-  threw or rejected), the loop writes `Loop L1: run 8 did not start (<reason if known>); next run <time>`, clears `sending`,
-  counts the tick as a skip with that reason (`iterations` is given back) and re-arms; `runningTick` was never set, so
-  later slots are not skipped forever. Three such failures in a row end the loop (`error`). For a fixed loop it is
+  `agent_settled` (aborted or not). At the send the loop sets `sending = { id, sentAt }`; a late `agent_start` with `sending` set is **claimed** by the tick
+  (it becomes `runningTick`, whenever it comes). Slow starts are normal: `prompt()` preflight (`checkAuth`, an OAuth refresh)
+  keeps `isIdle()` true and `agent_start` comes only after the `before_agent_start` handlers. So at 5 s after the send
+  the loop **keeps waiting while `!ctx.isIdle()`**, and counts a failure only when the send promise settled or rejected
+  **without** an `agent_start` (no model or auth, `_prepareRun` throws, an input handler consumed it, `prompt()` threw);
+  ~60 s with nothing is the backstop for a send that never settles. A failure writes `Loop L1: run 8 did not start
+  (<reason if known>); next run <time>`, clears `sending`, counts a skip with that reason (`iterations` is given back)
+  and re-arms; `runningTick` was never set, so later slots are not skipped forever. Three in a row end the loop (`error`). For a fixed loop it is
   how a long tick (30 minutes of work on a 5-minute loop) turns into skips, not into a growing queue. For a self-paced
   loop there is no next slot while a run goes (`nextAt` is absent), so there is nothing to skip.
 - **A tick that starts the user's idle turn late**: if the user types while a tick is deferred, their message goes
@@ -460,14 +463,14 @@ Static tool description (identical for every session and every model; the TTL is
 - Several calls in one run: the last valid one wins.
 - Called from a tool result's text (decision 14): see [Who may arm](#who-may-arm-a-loop). The tool cannot create anything, so there is nothing to arm.
 
-**A self-paced run that ends without `loop_next`** (**Proposed, for review** P3): the loop ends (`endedWhy: "no-pace"`),
+**A self-paced run that ends without `loop_next`** (P3, settled): the loop ends (`endedWhy: "no-pace"`),
 with the line `Loop L1 ended: the run did not say when to come back. (/loop to start it again.)` This is Claude Code's
 rule since 2.1.319 (a turn without a reschedule ends the loop); it bounds a forgetful model to one tick. A setting
 `loop.keepalive` is **not** proposed (Claude Code's `CLAUDE_CODE_LOOP_KEEPALIVE` came from complaints; add on demand).
 
 ### Guidance text
 
-Sent with every tick of a self-paced loop (inside the tick message, after the task; **Proposed, for review** P6: every
+Sent with every tick of a self-paced loop (inside the tick message, after the task; (P6, settled): every
 tick, so the wrapper is one constant template and a resumed or model-switched session needs no state; the cost is about
 180 tokens a tick, cached). `{ttl}` is the active model's cache lifetime, see [Cache](#prompt-cache-rules).
 
@@ -519,7 +522,7 @@ check the deploy
 Decision 12. A run that ends with `loop_next({ noop: true })` sets `quietStreak++` (else 0) in its snapshot. Nothing is
 removed from the session file.
 
-Display, in the TUI only (**Proposed, for review** P13; the one part of the spec that may need a core change):
+Display, in the TUI only (P13, settled; the one part of the spec that may need a core change):
 
 - The tick message renderer (`registerMessageRenderer("xpi.loop.tick", ...)`) and the `loop_next` tool's
   `renderCall`/`renderResult` consult a small in-memory table `quiet: Map<loopId, Map<n, boolean>>` filled from the
@@ -605,7 +608,7 @@ Decision 15.
 - **Tick message**: one per tick, attributed (above). Custom type `xpi.loop.tick`.
 - **Notices** (`ctx.ui.notify`): started, resumed, stopped, ended with the reason, skipped. Without a UI (rpc), the same
   lines go through `pi.events`/the rpc notification path wait uses; print mode writes to stderr.
-- **`/session`**: a "Loops" section. **Proposed, for review** (P7): `/session` is built in `interactive-mode.ts`
+- **`/session`**: a "Loops" section. (P7, settled): `/session` is built in `interactive-mode.ts`
   (`renderInfo`); an extension cannot add to it. PR 1 adds the smallest hook: `pi.registerSessionInfo(key, (ctx) => string[])`
   (an `ExtensionAPI` method, the lines are appended under a heading), used only by the loop at first. Lines:
 
@@ -641,7 +644,7 @@ The user's decision: cache safety is explicit.
    `cacheRetention: long` through the SDK sees the `short` text (accepted, said in docs; the text then errs on the safe side).
 6. **Fixed intervals near the TTL fire slightly early** (decision 10; Claude Code's `*/5` rule, which runs 4 min 45 s after the
    previous run because five minutes later "would start after a five-minute prompt cache had expired"). With
-   `ttl = getPromptCacheTtlMs(...)` known at `/loop` time: **Proposed, for review** (P5): if `ttl - 15 s <= everyMs <= ttl + 15 s`, then `periodMs = ttl - 15 s`, else
+   `ttl = getPromptCacheTtlMs(...)` known at `/loop` time: (P5, settled): if `ttl - 15 s <= everyMs <= ttl + 15 s`, then `periodMs = ttl - 15 s`, else
    `periodMs = everyMs`. `/loop list` shows the interval as typed and `fires every 4m45s (just under the 5m cache)`. The
    loop does not look at the model again after it starts (a model switch changes the TTL: the `periodMs` is kept; said in docs).
    No jitter (decision 10 has none; Claude Code adds it for server load, which xpi has no equivalent of).
@@ -662,15 +665,27 @@ text, so "only the person" needs an explicit definition and one guard (B1).
 (a reply), and RPC clients (pi-web, pi-mobile). Extensions that call `sendUserMessage` with `expandPromptTemplates: true`
 also reach the command handler (that is how a tick runs a skill). `docs/security.md` says all of this in one paragraph.
 
-**The hole and the guard.** `xpi roost reply <id> "/loop 1m ..."` (and `xpi roost start`) delivers text to a session's
-`ReplyQueue`, which hands it to `sendUserMessage(..., expandPromptTemplates: true)`, so `/loop` would run. Any shell, a
-model's `bash` tool included, can run that CLI. The guard is the one roost decision 8 uses for schedules
-(`packages/xpi-roost/src/cli.ts`, `refuseInSession`, `insideSession(process.env)`): the CLI's `reply` and `start`
-**refuse a `/loop` that starts a loop** (anything but `stop`/`list`, parsed by the same `parseLoop` from `core/loops.ts`
-so the grammar is one) when `ROOST_JOB_ID` or `ROOST_INSIDE` is set in the CLI's environment: `loop start is refused inside a background session (ROOST_JOB_ID or ROOST_INSIDE is set): loops are started by a person; run it from your own terminal or the hub`.
-`/loop stop` and `/loop list` stay allowed (stopping is always safe). As for schedules this stops a model by accident, not on
-purpose (it can clear the variable), which the docs say. It goes in PR 1 (the command exists from PR 1).
-`parseLoop` moves to `core/loops.ts` for that reason; `extensions/loop/parse.ts` re-exports it.
+**The hole and the guard.** Text reaches a session's `ReplyQueue` (then `sendUserMessage(..., expandPromptTemplates: true)`,
+so `/loop` runs) by `xpi roost reply <id> "/loop 1m ..."`, by `xpi --bg "<prompt>"` (`extensions/roost/background.ts`; there is
+no `xpi roost start`), and as the prompt of `xpi roost schedule add|edit` (a schedule whose run starts with a `/loop` start). Any
+shell, a model's `bash` tool included, can run these. `ROOST_JOB_ID`/`ROOST_INSIDE` (roost decision 8's check, `cli.ts` 389)
+are set only inside daemon sessions, so they miss the most common case: a **foreground** session's model running
+`xpi roost reply <bg-id> "/loop ..."`. The gate is therefore `insideSession(env) || env.XPI_SESSION_ID`:
+the bash tool injects `XPI_SESSION_ID` into the tool shell of every xpi session by default (`core/tools/bash.ts` 226-236,
+`exposeSessionEnvironment`), while the person's own `!` commands (`executeBash` / `createLocalBashOperations`) and a plain
+terminal do not have it. When the gate holds, `reply`, `--bg` and `schedule add|edit` **refuse a prompt that starts a loop**
+(anything that parses as `/loop` but not `stop` or `list`): `loop start is refused inside a session (XPI_SESSION_ID, ROOST_JOB_ID or ROOST_INSIDE is set): loops are started by a person; run it from your own terminal or the hub`.
+`/loop stop` and `/loop list` pass.
+
+**Placement** (S1): `xpi-roost` does not depend on `xpi-coding-agent`, so `xpi-roost/src/cli.ts` cannot import `parseLoop`.
+`RoostCliOptions` gets a hook `refuseText?(text: string, env: NodeJS.ProcessEnv): string | undefined` that xpi passes in
+(returns the refusal message, or undefined), used by `reply` and `schedule add|edit`; xpi's own `extensions/roost/cli.ts` wires it
+with `parseLoop` from `core/loops.ts`, and `extensions/roost/background.ts` calls the same function for `--bg`. One grammar,
+no import across the package line. In PR 1.
+
+**Limit** (`docs/security.md` says it): this stops accidental or model-initiated arming. A model that deliberately unsets the
+variables, talks to the daemon socket directly, or runs its own rpc-mode xpi can still bypass it, as for schedules.
+`parseLoop` lives in `core/loops.ts`; `extensions/loop/parse.ts` re-exports it.
 
 Concretely, also:
 
@@ -705,10 +720,10 @@ PR 3 changes:
    `LOOP_EVENT` listener beside `WAIT_EVENT` (`{ id, next }`, `{ id, ended: true }`) triggers `send()`.
 3. `extensions/roost/commands.ts` row `loop: { how: "screen" }` (the table `npm run check` enforces; its description says the
    peek shows the notice). Also `/loop stop` typed in a peek reaches the worker as a reply the usual way.
-4. No daemon change: `waits()` is "has `wakeAt`", which now also means a loop wake. `every` makes a fixed loop with a
-   period under 2 minutes keep its worker (a 1-minute loop would otherwise start a process every minute). Longer periods
-   let go between ticks. **Proposed, for review**: that is the intended behaviour; if the owner prefers loops never
-   let go while active, set `every: 0` (the daemon then keeps the worker): one line.
+4. No daemon change: `waits()` is "has `wakeAt`", which now also means a loop wake. `every` (`periodMs` for a fixed loop,
+   `lastDelayMs` for a self-paced one) makes a loop with a period or delay under 2 minutes keep its worker (a 1-minute loop
+   would otherwise start a process every minute). Longer ones let go between ticks. This is the intended behaviour for
+   both kinds (S4); to keep workers always, `every: 0` is one line.
 5. The loop's `nextAt` also moves the row's "next" text: `reason` carries the loop.
 6. Expiry: the daemon is not asked to wake a session only to end a loop (P14).
 
@@ -766,8 +781,8 @@ details are the PR's, with a short addendum to this spec if they change.
   wait's check does, so protections and blockers apply) and decides: `--until`: exit 0 ends the loop (`condition`), exit 1
   continues; `--while`: exit 0 continues, exit 1 ends. Any other exit code, a timeout (default 2 min, the `wait` check
   limit) or a spawn or "no bash tool" failure ends the loop with `endedWhy: "error"` and the command's last output
-  (omp's `loop-condition.ts`: error verdict disables the loop; `blocked` ends it with the reason). **Proposed, for review**
-  (P2): `--while` ships with `--until`.
+  (omp's `loop-condition.ts`: error verdict disables the loop; `blocked` ends it with the reason). (P2, settled):
+  `--while` ships with `--until`.
 - **Timing**: no interval: the next tick is sent **right after** the check says continue, through the same busy rules
   (idle at that moment, so at once). With an interval (`/loop 10m --until ...`) it is a fixed loop whose ticks also stop when the
   condition holds: the check runs after every run. The caps (100 ticks, 24 h, 1 loop) apply unchanged, which is the "hard cap"
@@ -784,7 +799,7 @@ details are the PR's, with a short addendum to this spec if they change.
 | PR | New | Changed |
 |---|---|---|
 | spec | `.scratch/xpi-loop/01-loop.md`, `decisions.md`, `research/01-loop.md` | none |
-| 1 | `core/loops.ts`, `extensions/loop/{index,parse,tick,render,settings}.ts` | `extensions/index.ts` (the built-in, after wait), `core/settings-defaults.ts`, `core/settings-schema.ts`, `schemas/*.schema.json`, `extensions/wait/parse.ts` (export `parseDuration` if not yet), core `ExtensionAPI.registerSessionInfo` (`core/extensions/types.ts`, `runner.ts`, `agent-session.ts`, `interactive-mode.ts` `renderInfo`) if P7 stands, `extensions/roost/commands.ts` row (`/loop`), `xpi-roost/src/cli.ts` (the B1 guard), `extensions/roost/foreground.ts` and `xsession/slot.ts` (the S7 hand-off signal, S9 helpers exported), the built-in names list in `docs/settings.md`, docs |
+| 1 | `core/loops.ts`, `extensions/loop/{index,parse,tick,render,settings}.ts` | `extensions/index.ts` (the built-in, after wait), `core/settings-defaults.ts`, `core/settings-schema.ts`, `schemas/*.schema.json`, `extensions/wait/parse.ts` (export `parseDuration` if not yet), core `ExtensionAPI.registerSessionInfo` (`core/extensions/types.ts`, `runner.ts`, `agent-session.ts`, `interactive-mode.ts` `renderInfo`), `extensions/roost/commands.ts` row (`/loop`), `xpi-roost/src/cli.ts` (`RoostCliOptions.refuseText`), `extensions/roost/cli.ts` and `extensions/roost/background.ts` (the B1 guard, wired with `parseLoop`), `extensions/roost/foreground.ts` and `xsession/slot.ts` (the S7 hand-off signal, S9 helpers exported), the built-in names list in `docs/settings.md`, docs |
 | 2 | `extensions/loop/quiet.ts` | `extensions/loop/{index,tick,render}.ts` (`loop_next`, guidance, folding), possibly one core renderer-invalidate hook, docs |
 | 3 | none | `core/loops.ts` (`pendingLoopWake`), `extensions/roost/worker.ts` (`wakeNow`, `LOOP_EVENT`), `extensions/loop/index.ts` (emit), `docs/roost.md`, roost tests |
 | 4 | `extensions/loop/until.ts` | `extensions/loop/{parse,index}.ts`, docs |
@@ -818,7 +833,7 @@ side effects, not model wording; **no test starts a test runner**, and no test r
 - **B2**: a self-paced loop with no `nextAt` at `session_start` (an interrupted run) gets `now + lastDelayMs` (10 min
   default) and a notice, and does not fire at once.
 - **B3**: a tick whose send never starts a run (a faux provider/`prompt()` that throws; an `input` handler that consumes it)
-  leaves `runningTick` unset: after the 5 s deadline the notice appears, the loop re-arms, and later slots are **not** skipped;
+  leaves `runningTick` unset: once the send has settled without an `agent_start` the notice appears (and a deliberately slow start, a faux preflight of a few seconds, is **not** a failure and its late `agent_start` is claimed), the loop re-arms, and later slots are **not** skipped;
   three in a row end the loop.
 - **S1**: a skill tick (faux skill) and a template tick pass through `input` with source `"extension"` and the header survives
   xsession's escape; while a `wait` is pending no tick is sent of either class and the wait is **not** ended by the tick; the
@@ -826,7 +841,7 @@ side effects, not model wording; **no test starts a test runner**, and no test r
 - **S5/S6/S7/S10**: no restore note for an on-time wake tick; a copied loop (other `owner`) is ended as `forked` also when the
   copy opens with `startup`; ticks hold during a `/bg` hand-off; `/loop <prompt>` is refused without `loop_next` in
   `getActiveTools()`.
-- **B1**: the CLI refuses `reply`/`start` with a loop-start text when `ROOST_JOB_ID` or `ROOST_INSIDE` is set, and allows
+- **B1**: `reply`, `--bg` and `schedule add|edit` refuse a loop-start text when `XPI_SESSION_ID`, `ROOST_JOB_ID` or `ROOST_INSIDE` is set (a foreground session's `bash` has `XPI_SESSION_ID`), and allow
   `/loop stop` and `/loop list` (in `xpi-roost`'s CLI tests, no model).
 - Cache safety: the request after `/loop` has the same system prompt and tool list as the request before it (compare the
   faux provider's captured requests, with and without an active loop); tick wrapper snapshot test pins the exact bytes.
@@ -856,7 +871,7 @@ output in the next tick's note, the same caps, the check runs through `ctx.runTo
 ## Acceptance plan
 
 After PR 4, by hand, on **Claude Haiku 5.5** (cheap), in a sandbox (`XPI_CODING_AGENT_DIR` temp dir with auth copied, temp HOME; **before copying `auth.json`, check the OAuth token's expiry**: a copy that rotates the token invalidates the original; if it is near expiry, refresh it with the real xpi first, as the keepalive does),
-on a built `dist/bundle/cli.js` (`npm run build`). Real minutes, no test-only setting (**Proposed, for review** P15: the minimum
+on a built `dist/bundle/cli.js` (`npm run build`). Real minutes, no test-only setting (P15, settled: the minimum
 interval of 1 minute is cheap enough with Haiku and 3 to 4 ticks; a test-only clock scale would be code that exists only to be tested and
 would not exercise the real timer). Each scenario uses `--max 3` or stops itself.
 
@@ -925,8 +940,8 @@ starting loops; skipping the model for a shell-only tick.
 
 ## Open points for review
 
-Review of PR #207 (independent Opus, 2026-12-03) accepted every proposal below except three it changed. Text still marked
-**Proposed, for review** above is therefore **settled as written**, with these changes:
+Review of PR #207 (independent Opus, 2026-12-03) accepted every choice below except three it changed. The inline `(Pn, settled)`
+marks above are therefore settled as written, with these changes:
 
 | # | Verdict |
 |---|---|
@@ -938,8 +953,8 @@ Review of PR #207 (independent Opus, 2026-12-03) accepted every proposal below e
 | roost let-go | changed: a self-paced loop reports `every = lastDelayMs`, so the 2-minute let-go rule applies to it too (S4) |
 | `loop_next` in every session | accepted |
 
-Also settled by review (blocking and should-fix findings): B1 the `xpi roost reply`/`start` guard against arming a loop from
-inside a session; B2 an interrupted self-paced loop is re-paced at open; B3 `runningTick` is set on `agent_start`, with a 5 s
-start deadline; S1 one wait-vs-tick rule; S3 `at = expiresAt` in the wake; S5 restore notes only for real misses; S7 the `/bg`
+Also settled by review (blocking and should-fix findings): B1 the guard on `xpi roost reply`, `xpi --bg` and `schedule add|edit` (gate `XPI_SESSION_ID` too) against arming a loop from
+inside a session; B2 an interrupted self-paced loop is re-paced at open; B3 `runningTick` is set on `agent_start`, with a
+slow-start-tolerant start check; S1 one wait-vs-tick rule; S3 `at = expiresAt` in the wake; S5 restore notes only for real misses; S7 the `/bg`
 hand-off hold; S8 no "compacting" branch and no `await` before the send; S11 `nextAt` rules; S13 the `loop_next` clamp. The
 two smaller choices (`loop_next` in every session; let-go for periods of 2 minutes or more) stand.
