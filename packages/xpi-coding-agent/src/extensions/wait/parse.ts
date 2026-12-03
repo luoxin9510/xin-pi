@@ -84,6 +84,9 @@ export function clipBytes(text: string, maxBytes: number): string {
 	if (Buffer.byteLength(text, "utf8") <= maxBytes) return text;
 	let cut = text.slice(-maxBytes);
 	while (Buffer.byteLength(cut, "utf8") > maxBytes - 3) cut = cut.slice(1);
+	// a cut inside a surrogate pair leaves its low half in front: drop it
+	const first = cut.charCodeAt(0);
+	if (first >= 0xdc00 && first <= 0xdfff) cut = cut.slice(1);
 	return `…${cut}`;
 }
 

@@ -36,7 +36,7 @@ again. A message you send in the same run (a steer) drops the wait.
 | What happens | The note says | A run starts |
 |---|---|---|
 | its time comes (no check) | its time came | yes |
-| the check exits 0 | the check passed, with its output (last 50 lines) | yes |
+| the check exits 0 | the check passed, with its output (last 50 lines, at most 4 KB, cut from the front) | yes |
 | the deadline comes, the check never passed | the deadline came, with the last output | yes |
 | you send a message | a user message came in (the note comes before your message); a wait with no check whose time has already come says its time came | your run |
 | `/continue` | you woke it early (no check runs) | yes |

@@ -300,6 +300,12 @@ describe("--until and --while: review fixes", () => {
 		expect(clipBytes("é".repeat(5000), 100).startsWith("…")).toBe(true);
 		expect(Buffer.byteLength(clipBytes("é".repeat(5000), 100), "utf8")).toBeLessThanOrEqual(100);
 		expect(clipBytes("short", 100)).toBe("short");
+		// a cut through an emoji (a surrogate pair) does not leave a lone low half in front
+		for (const max of [60, 61, 62, 63, 64]) {
+			const clipped = clipBytes("😀".repeat(100), max);
+			expect(clipped.charCodeAt(1)).toBeLessThan(0xdc00);
+			expect(Buffer.byteLength(clipped, "utf8")).toBeLessThanOrEqual(max);
+		}
 	});
 
 	it("with an interval, no wake-making event arrives while the check runs: running is the last event, next follows the verdict (B1)", async () => {
@@ -326,6 +332,35 @@ describe("--until and --while: review fixes", () => {
 		expect(t.keys.map((h) => h("\x1b")).find((r) => r !== undefined)).toBeUndefined();
 		expect(t.notes.some((n) => n.includes("the check was stopped"))).toBe(false);
 		await t.harness.session.prompt("/loop stop");
+	});
+
+	it("Esc is not taken while the person's own turn runs (the session is not idle)", async () => {
+		setKeybindings(new KeybindingsManager({}));
+		const t = await setup();
+		let release!: () => void;
+		const held = new Promise<void>((r) => {
+			release = r;
+		});
+		t.harness.setResponses([
+			t.reply("one"),
+			async () => {
+				await held;
+				return fauxAssistantMessage("late");
+			},
+			t.reply("two"),
+		]);
+		await t.harness.session.prompt("/loop --until 'sleep 2; exit 1' do it");
+		await until(() => t.status.some((s) => s?.includes("checking")));
+		const turn = t.harness.session.prompt("a question of my own");
+		await settle();
+		expect(t.harness.session.isIdle).toBe(false);
+		expect(t.keys.map((h) => h("\x1b")).find((r) => r !== undefined)).toBeUndefined();
+		expect(t.status.at(-1)).toContain("checking");
+		expect(t.notes.some((n) => n.includes("the check was stopped"))).toBe(false);
+		release();
+		await turn;
+		await t.harness.session.prompt("/loop stop");
+		await t.idle();
 	});
 
 	it("a loop stopped with Esc stays paused when the session is opened again, and still expires", async () => {
