@@ -43,12 +43,14 @@ type Ctx = {
 		steer: ReturnType<typeof vi.fn>;
 		followUp: ReturnType<typeof vi.fn>;
 		clearQueue: ReturnType<typeof vi.fn>;
+		getSkillCommandRefusal: (text: string) => string | undefined;
 	};
 	flushPendingBashComponents: () => void;
 	onInputCallback?: (submission: { text: string; pastedSpans?: Spans }) => void;
 	pendingUserInputs: Array<{ text: string; pastedSpans?: Spans }>;
 	compactionQueuedMessages: Queued[];
 	isExtensionCommand: (text: string) => boolean;
+	promptWhileStreaming: (text: string, behavior: "steer" | "followUp", pastedSpans: Spans) => Promise<void>;
 	queueCompactionMessage: (text: string, mode: "steer" | "followUp", pastedSpans?: Spans) => void;
 	updatePendingMessagesDisplay: () => void;
 	showStatus: (message: string) => void;
@@ -61,6 +63,7 @@ const proto = InteractiveMode.prototype as unknown as {
 	handleFollowUp(this: Ctx): Promise<void>;
 	queueCompactionMessage(this: Ctx, text: string, mode: "steer" | "followUp", pastedSpans?: Spans): void;
 	flushCompactionQueue(this: Ctx, options?: { willRetry?: boolean }): Promise<void>;
+	promptWhileStreaming(this: Ctx, text: string, behavior: "steer" | "followUp", pastedSpans: Spans): Promise<void>;
 };
 
 function context(overrides: Partial<Ctx> = {}): Ctx {
@@ -79,11 +82,15 @@ function context(overrides: Partial<Ctx> = {}): Ctx {
 			steer: vi.fn(async () => "queued"),
 			followUp: vi.fn(async () => "queued"),
 			clearQueue: vi.fn(() => ({ steering: [], followUp: [] })),
+			getSkillCommandRefusal: () => undefined,
 		},
 		flushPendingBashComponents: vi.fn(),
 		pendingUserInputs: [],
 		compactionQueuedMessages: [],
 		isExtensionCommand: (text) => text.startsWith("/ext"),
+		promptWhileStreaming(text, behavior, pastedSpans) {
+			return proto.promptWhileStreaming.call(this, text, behavior, pastedSpans);
+		},
 		queueCompactionMessage(text, mode, pastedSpans) {
 			return proto.queueCompactionMessage.call(this, text, mode, pastedSpans);
 		},

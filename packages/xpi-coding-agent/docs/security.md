@@ -54,6 +54,8 @@ Granting project trust allows Pi to load:
 
 Declining project trust skips those protected resources, except for the initial `sessionDir` lookup described above.
 
+The `claudeSkills` setting reads Claude Code's skills from `CLAUDE_CONFIG_DIR` or `~/.claude`. These are user-level files you installed yourself, so they need no trust decision, like `~/.agents/skills`; project `.claude/skills` is not read. A project's settings can only switch these sources off, so a cloned repository cannot bring your `~/.claude` content into the prompt. See [Skills from Claude Code](skills.md#skills-from-claude-code).
+
 Context files such as `AGENTS.override.md`, `AGENTS.md`, and `CLAUDE.md` load regardless of project trust unless you disable context loading. Treat instructions in a folder as untrusted input even when you decline project trust.
 
 ### How Pi chooses a trust decision

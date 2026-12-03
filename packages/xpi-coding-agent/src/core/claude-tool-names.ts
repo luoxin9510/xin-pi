@@ -25,3 +25,30 @@ function mapTool(name: string, toolMap: Record<string, string>): string | undefi
 export function mapClaudeToolName(name: string, extraMap: Record<string, string> = {}): string | undefined {
 	return mapTool(name, { ...BUILTIN_TOOL_MAP, ...extraMap });
 }
+
+/** Claude Code tools that have no equivalent here. No key of `BUILTIN_TOOL_MAP`. */
+export const CLAUDE_ONLY_TOOLS: readonly string[] = [
+	"AskUserQuestion",
+	"TaskCreate",
+	"TaskUpdate",
+	"TaskList",
+	"TaskOutput",
+	"TaskStop",
+	"TodoWrite",
+	"BashOutput",
+	"KillShell",
+	"Skill",
+	"NotebookEdit",
+	"ExitPlanMode",
+];
+
+/**
+ * The part of the system-prompt paragraph for Claude Code skills that explains tool names, generated from
+ * `BUILTIN_TOOL_MAP` and `CLAUDE_ONLY_TOOLS`. Static: the same text in every session.
+ */
+export function claudeToolNamesParagraph(): string {
+	const mapping = Object.entries(BUILTIN_TOOL_MAP)
+		.map(([claude, pi]) => `${claude} = ${pi}`)
+		.join(", ");
+	return `Claude Code tool names in skills mean: ${mapping}. These Claude Code tools do not exist here: ${CLAUDE_ONLY_TOOLS.join(", ")}; do the step another way or ask the user in plain text. Task and Agent mean the Agent tool, and SendMessage the SendMessage tool, when they are available; WebSearch and WebFetch only when the web tools are on.`;
+}

@@ -4,6 +4,13 @@ import { basename, dirname, join, relative, resolve, sep } from "path";
 import { CONFIG_DIR_NAME, getAgentDir } from "../config.ts";
 import { parseFrontmatter } from "../utils/frontmatter.ts";
 import { isPathWithin, resolvePath } from "../utils/paths.ts";
+import {
+	CLAUDE_UNSUPPORTED_FIELDS,
+	type ClaudeSkillCandidate,
+	type ClaudeSkillsSetting,
+	discoverClaudeSkillFiles,
+	hasShellInjection,
+} from "./claude-skills.ts";
 import { mapClaudeToolName } from "./claude-tool-names.ts";
 import type { ResourceDiagnostic } from "./diagnostics.ts";
 import { createToolNameMatcher } from "./mcp-servers.ts";
@@ -14,6 +21,9 @@ const MAX_NAME_LENGTH = 64;
 
 /** Max description length per spec */
 const MAX_DESCRIPTION_LENGTH = 1024;
+
+/** Max length of `description` plus `when_to_use` of a Claude skill (Claude Code's cap). */
+const MAX_CLAUDE_DESCRIPTION_LENGTH = 1536;
 
 const IGNORE_FILE_NAMES = [".gitignore", ".ignore", ".fdignore"];
 
@@ -72,6 +82,12 @@ export interface SkillFrontmatter {
 	"disable-model-invocation"?: boolean;
 	/** Tools the skill uses (Claude Code spelling): a string split on whitespace and commas, or a list. */
 	"allowed-tools"?: string | string[];
+	/** Claude Code: `false` hides the skill from the user's command list. */
+	"user-invocable"?: boolean;
+	/** Claude Code: appended to the description for the listing. */
+	when_to_use?: string;
+	/** Claude Code: shown after `/skill:<name>` in the command list. */
+	"argument-hint"?: string;
 	[key: string]: unknown;
 }
 
@@ -84,6 +100,23 @@ export interface Skill {
 	disableModelInvocation: boolean;
 	/** Entries of the `allowed-tools` field (trimmed, unique); empty without the field. */
 	allowedTools: string[];
+	/** `false` when `user-invocable: false`: the skill is not offered to the user as a command (absent means true). */
+	userInvocable?: boolean;
+	/** From `argument-hint`. */
+	argumentHint?: string;
+	/** Set only for skills read from Claude Code's directories. */
+	claude?: ClaudeSkillInfo;
+}
+
+export interface ClaudeSkillInfo {
+	origin: "user" | "plugin";
+	plugin?: string;
+	/** The plugin's `installPath`. */
+	pluginRoot?: string;
+	/** The name before a collision rename. */
+	originalName?: string;
+	/** The body contains `${CLAUDE_SKILL_DIR}`. */
+	usesSkillDir: boolean;
 }
 
 export interface LoadSkillsResult {
@@ -132,6 +165,19 @@ function validateDescription(description: unknown): string[] {
 	return errors;
 }
 
+/** Cap the listing text of a Claude skill at 1,536 characters with `…`. */
+function capClaudeDescription(text: string): string {
+	const trimmed = text.trim();
+	return trimmed.length > MAX_CLAUDE_DESCRIPTION_LENGTH
+		? `${trimmed.slice(0, MAX_CLAUDE_DESCRIPTION_LENGTH - 1)}…`
+		: trimmed;
+}
+
+/** Description check for Claude skills: required, no 1,024 limit (the combined text is capped instead). */
+function validateClaudeDescription(description: unknown): string[] {
+	return typeof description !== "string" || description.trim() === "" ? ["description is required"] : [];
+}
+
 export interface LoadSkillsFromDirOptions {
 	/** Directory to scan for skills */
 	dir: string;
@@ -158,6 +204,9 @@ function createSkillSourceInfo(filePath: string, baseDir: string, source: string
 				source: "local",
 				baseDir,
 			});
+		case "claude-user":
+		case "claude-plugin":
+			return createSyntheticSourceInfo(filePath, { source, scope: "user", baseDir });
 		default:
 			return createSyntheticSourceInfo(filePath, { source, baseDir });
 	}
@@ -379,11 +428,19 @@ export function resolveSkillTools(allowedTools: string[], context: SkillToolsCon
 	return { tools, namespaces, missing };
 }
 
+interface ClaudeLoadInfo {
+	origin: "user" | "plugin";
+	plugin?: string;
+	pluginRoot?: string;
+}
+
 function loadSkillFromFile(
 	filePath: string,
 	source: string,
-): { skill: Skill | null; diagnostics: ResourceDiagnostic[] } {
+	claudeInfo?: ClaudeLoadInfo,
+): { skill: Skill | null; diagnostics: ResourceDiagnostic[]; notices: ResourceDiagnostic[] } {
 	const diagnostics: ResourceDiagnostic[] = [];
+	const notices: ResourceDiagnostic[] = [];
 	const isDeclaredSkill = basename(filePath) === "SKILL.md";
 
 	let rawContent: string;
@@ -392,31 +449,32 @@ function loadSkillFromFile(
 	} catch (error) {
 		const message = error instanceof Error ? error.message : "failed to read skill file";
 		diagnostics.push({ type: "warning", message, path: filePath });
-		return { skill: null, diagnostics };
+		return { skill: null, diagnostics, notices };
 	}
 
 	let frontmatter: SkillFrontmatter;
+	let body: string;
 	try {
-		({ frontmatter } = parseFrontmatter<SkillFrontmatter>(rawContent));
+		({ frontmatter, body } = parseFrontmatter<SkillFrontmatter>(rawContent));
 	} catch (error) {
 		if (isDeclaredSkill) {
 			const message = error instanceof Error ? error.message : "failed to parse skill file";
 			diagnostics.push({ type: "warning", message, path: filePath });
 		}
-		return { skill: null, diagnostics };
+		return { skill: null, diagnostics, notices };
 	}
 
 	const description = frontmatter.description;
 	const hasDescription = typeof description === "string" && description.trim() !== "";
 	if (!isDeclaredSkill && !hasDescription) {
-		return { skill: null, diagnostics };
+		return { skill: null, diagnostics, notices };
 	}
 
 	const skillDir = dirname(filePath);
 	const parentDirName = basename(skillDir);
 
 	// Validate description
-	const descErrors = validateDescription(description);
+	const descErrors = claudeInfo ? validateClaudeDescription(description) : validateDescription(description);
 	for (const error of descErrors) {
 		diagnostics.push({ type: "warning", message: error, path: filePath });
 	}
@@ -433,23 +491,61 @@ function loadSkillFromFile(
 
 	// Still load the skill even with warnings, unless description is missing or empty.
 	if (!hasDescription) {
-		return { skill: null, diagnostics };
+		return { skill: null, diagnostics, notices };
 	}
 
 	const allowedTools = parseAllowedTools(frontmatter["allowed-tools"], filePath, diagnostics);
+	const argumentHint =
+		typeof frontmatter["argument-hint"] === "string" && frontmatter["argument-hint"].trim() !== ""
+			? frontmatter["argument-hint"].trim()
+			: undefined;
 
-	return {
-		skill: {
-			name,
-			description,
-			filePath,
-			baseDir: skillDir,
-			sourceInfo: createSkillSourceInfo(filePath, skillDir, source),
-			disableModelInvocation: frontmatter["disable-model-invocation"] === true,
-			allowedTools,
-		},
-		diagnostics,
+	const skill: Skill = {
+		name,
+		description,
+		filePath,
+		baseDir: skillDir,
+		sourceInfo: createSkillSourceInfo(filePath, skillDir, source),
+		disableModelInvocation: frontmatter["disable-model-invocation"] === true,
+		allowedTools,
+		...(frontmatter["user-invocable"] === false ? { userInvocable: false } : {}),
+		...(argumentHint ? { argumentHint } : {}),
 	};
+
+	if (claudeInfo) {
+		const whenToUse = typeof frontmatter.when_to_use === "string" ? frontmatter.when_to_use.trim() : "";
+		const combined = whenToUse ? `${description.trim()} ${whenToUse}` : description;
+		skill.description = capClaudeDescription(combined);
+		skill.claude = {
+			origin: claudeInfo.origin,
+			...(claudeInfo.plugin ? { plugin: claudeInfo.plugin } : {}),
+			...(claudeInfo.pluginRoot ? { pluginRoot: claudeInfo.pluginRoot } : {}),
+			usesSkillDir: body.includes(`\${CLAUDE_SKILL_DIR}`),
+		};
+		const label = `Claude skill "${name}"${claudeInfo.plugin ? ` (plugin ${claudeInfo.plugin})` : ""}`;
+		const unsupported = CLAUDE_UNSUPPORTED_FIELDS.filter((key) => frontmatter[key] !== undefined);
+		if (unsupported.length > 0) {
+			notices.push({
+				type: "warning",
+				message: `${label}: not supported here and ignored: ${unsupported.join(", ")}.`,
+				path: filePath,
+			});
+		}
+		if (hasShellInjection(body)) {
+			notices.push({
+				type: "warning",
+				message: `${label}: !\`cmd\` injection is never run; the line is shown to the model as written.`,
+				path: filePath,
+			});
+		}
+	}
+
+	return { skill, diagnostics, notices };
+}
+
+/** The text of a skill's `/skill:` command in command lists: `<argument-hint> - <description>` with a hint. */
+export function skillCommandDescription(skill: Skill): string {
+	return skill.argumentHint ? `${skill.argumentHint} - ${skill.description}` : skill.description;
 }
 
 /**
@@ -492,6 +588,9 @@ export function formatSkillsForPrompt(
 		lines.push(`    <name>${escapeXml(skill.name)}</name>`);
 		lines.push(`    <description>${escapeXml(skill.description)}</description>`);
 		lines.push(`    <location>${escapeXml(skill.filePath)}</location>`);
+		if (skill.claude?.usesSkillDir) {
+			lines.push(`    <note>${escapeXml(`In this skill, \${CLAUDE_SKILL_DIR} means ${skill.baseDir}.`)}</note>`);
+		}
 		lines.push("  </skill>");
 	}
 
@@ -518,6 +617,8 @@ export interface LoadSkillsOptions {
 	skillPaths: string[];
 	/** Include default skills directories. */
 	includeDefaults: boolean;
+	/** Claude Code skill sources; absent or both sources off reads nothing. */
+	claudeSkills?: { setting: ClaudeSkillsSetting; claudeDir: string };
 }
 
 /**
@@ -611,8 +712,104 @@ export function loadSkills(options: LoadSkillsOptions): LoadSkillsResult {
 		}
 	}
 
+	const claudeDiagnostics: ResourceDiagnostic[] = [];
+	const claude = options.claudeSkills;
+	if (claude && (claude.setting.user || claude.setting.plugins)) {
+		claudeDiagnostics.push(...addClaudeSkills(claude.claudeDir, claude.setting));
+	}
+
 	return {
 		skills: Array.from(skillMap.values()),
-		diagnostics: [...allDiagnostics, ...collisionDiagnostics],
+		diagnostics: [...allDiagnostics, ...claudeDiagnostics, ...collisionDiagnostics],
 	};
+
+	/** Load the Claude sources after every native one, so a native skill always wins. Returns their diagnostics. */
+	function addClaudeSkills(claudeDir: string, setting: ClaudeSkillsSetting): ResourceDiagnostic[] {
+		const out: ResourceDiagnostic[] = [];
+		const found = discoverClaudeSkillFiles({ claudeDir, user: setting.user, plugins: setting.plugins });
+		out.push(...found.diagnostics);
+		const excluded = new Set(setting.exclude);
+		const warnings = new Map<string, ResourceDiagnostic[]>();
+		const skippedNative: string[] = [];
+		const skippedClaude: string[] = [];
+		const renamed = new Map<string, string[]>();
+		const addWarnings = (key: string, list: ResourceDiagnostic[]) => {
+			if (list.length > 0) warnings.set(key, [...(warnings.get(key) ?? []), ...list]);
+		};
+
+		for (const candidate of found.candidates) {
+			const result = loadClaudeCandidate(candidate);
+			const key = candidate.origin === "user" ? "user" : `plugin ${candidate.plugin}`;
+			const loaded = result.skill;
+			if (!loaded) {
+				addWarnings(key, result.diagnostics);
+				continue;
+			}
+			// Decide exclusion and duplicates first, so a skill that is left out produces no warnings.
+			const plugin = loaded.claude?.plugin;
+			if (excluded.has(loaded.name) || (plugin && excluded.has(`${plugin}:${loaded.name}`))) continue;
+			// Skip silently a file already loaded (the same skill through a symlink).
+			const realPath = getResourcePathKey(loaded.filePath);
+			if (realPathSet.has(realPath)) continue;
+			addWarnings(key, result.diagnostics);
+			out.push(...result.notices);
+
+			let skill = loaded;
+			if (skillMap.has(skill.name) && plugin && skill.claude) {
+				const newName = `${plugin}-${skill.name}`;
+				if (excluded.has(newName)) continue;
+				if (!skillMap.has(newName)) {
+					renamed.set(plugin, [...(renamed.get(plugin) ?? []), skill.name]);
+					skill = {
+						...skill,
+						name: newName,
+						description: capClaudeDescription(`[${plugin}:${skill.name}] ${skill.description}`),
+						claude: { ...skill.claude, originalName: skill.name },
+					};
+				}
+			}
+			const existing = skillMap.get(skill.name);
+			if (existing) {
+				(existing.claude ? skippedClaude : skippedNative).push(skill.name);
+				continue;
+			}
+			skillMap.set(skill.name, skill);
+			realPathSet.add(realPath);
+		}
+
+		for (const [key, list] of warnings) {
+			const first = list[0];
+			out.push({
+				type: "warning",
+				message: `Claude skills (${key}): ${list.length} warning${list.length === 1 ? "" : "s"}, e.g. ${first.message}${first.path ? ` (${first.path})` : ""}; /reload with claudeSkills.exclude to hide.`,
+			});
+		}
+		if (skippedNative.length > 0) {
+			out.push({
+				type: "warning",
+				message: `Claude skills: ${skippedNative.length} skipped because a native skill has the same name: ${skippedNative.join(", ")}. Native wins.`,
+			});
+		}
+		if (skippedClaude.length > 0) {
+			out.push({
+				type: "warning",
+				message: `Claude skills: ${skippedClaude.length} skipped because another Claude skill has the same name: ${skippedClaude.join(", ")}.`,
+			});
+		}
+		for (const [plugin, names] of renamed) {
+			out.push({
+				type: "warning",
+				message: `Claude skills: ${names.length} plugin skill${names.length === 1 ? "" : "s"} renamed to ${plugin}-<name>: ${names.join(", ")}.`,
+			});
+		}
+		return out;
+	}
+}
+
+function loadClaudeCandidate(candidate: ClaudeSkillCandidate) {
+	return loadSkillFromFile(candidate.filePath, candidate.origin === "user" ? "claude-user" : "claude-plugin", {
+		origin: candidate.origin,
+		plugin: candidate.plugin,
+		pluginRoot: candidate.pluginRoot,
+	});
 }

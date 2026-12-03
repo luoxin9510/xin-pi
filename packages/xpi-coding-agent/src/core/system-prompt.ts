@@ -6,6 +6,7 @@ import { homedir } from "node:os";
 import { relative, resolve, sep } from "node:path";
 import { getSystemMessageText } from "xpi-ai";
 import { getDocsPath, getExamplesPath, getReadmePath } from "../config.ts";
+import { claudeToolNamesParagraph } from "./claude-tool-names.ts";
 import { DEFAULT_TOOL_NAMES } from "./settings-manager.ts";
 import { formatSkillsForPrompt, type Skill } from "./skills.ts";
 
@@ -244,8 +245,12 @@ export function buildSystemPromptSections(input: BuildSystemPromptOptions): Syst
 			: readers.some((tool) => selectedTools.includes(tool))
 				? "indirect"
 				: undefined);
-	const skillsPrompt =
+	let skillsPrompt =
 		skillFileReadTool && skills.length > 0 ? formatSkillsForPrompt(skills, skillFileReadTool).trim() : "";
+	// One static paragraph after the list, only when the model can see a skill written for Claude Code.
+	if (skillsPrompt && skillFileReadTool && skills.some((skill) => skill.claude && !skill.disableModelInvocation)) {
+		skillsPrompt += `\n\n${claudeSkillsParagraph(skillFileReadTool)}`;
+	}
 	const cwdText = cwd.replace(/\\/g, "/");
 	if (tail === undefined) {
 		if (skillsPrompt) promptSections.skills = skillsPrompt;
@@ -272,6 +277,18 @@ export function buildSystemPromptSections(input: BuildSystemPromptOptions): Syst
 		if (name !== "preamble") sections[name] = `<${name}>\n${content}\n</${name}>`;
 	}
 	return sections;
+}
+
+const CLAUDE_SKILL_LOAD_HINTS = {
+	read: "read its SKILL.md with the read tool",
+	bash: "read its SKILL.md with bash",
+	codemode: "load it with `await loadSkill(name)` in a codemode script",
+	indirect: "load its SKILL.md",
+} as const;
+
+/** The paragraph that tells the model what a skill written for Claude Code means here. */
+function claudeSkillsParagraph(fileReadTool: keyof typeof CLAUDE_SKILL_LOAD_HINTS): string {
+	return `Some of these skills were written for Claude Code. To use one, ${CLAUDE_SKILL_LOAD_HINTS[fileReadTool]}; a user can also run /skill:<name>. Where a skill says to call the Skill tool, load that skill the same way instead. ${claudeToolNamesParagraph()}`;
 }
 
 /**
