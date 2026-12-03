@@ -6,8 +6,10 @@ import { fauxAssistantMessage, fauxToolCall } from "xpi-ai";
 import { setKeybindings } from "xpi-tui";
 import { KeybindingsManager } from "../../src/core/keybindings.ts";
 import { LOOP_CUSTOM_TYPE } from "../../src/core/loops.ts";
+import { tickHeader } from "../../src/extensions/loop/tick.ts";
+import { clipBytes, tail } from "../../src/extensions/wait/parse.ts";
 import { getMessageText } from "./harness.ts";
-import { MIN, reopened, START, sample, settle, setup } from "./loop-support.ts";
+import { fakeClock, MIN, reopened, START, sample, settle, setup } from "./loop-support.ts";
 
 /** Until `fn` holds (a check runs a real shell). */
 async function until(fn: () => boolean, ms = 15_000) {
@@ -246,6 +248,110 @@ describe("--until and --while: timing, caps and the rest", () => {
 		await until(() => ended(t));
 		expect(t.seen[1]).toContain("last check: exit 1");
 		expect(t.seen[1]).toContain("hi");
+	});
+});
+
+describe("--until and --while: review fixes", () => {
+	it("the header says when an until or while loop goes on, not that the model paces it", async () => {
+		const t = await setup();
+		t.replies(4);
+		await t.harness.session.prompt("/loop --max 2 --until 'exit 1' x");
+		await until(() => ended(t));
+		const text = String(t.ticks()[0].content);
+		expect(text).toContain("(until `exit 1` exits 0 (checked after each run); ends");
+		expect(text).not.toContain("self-paced");
+		const u = await setup();
+		u.replies(4);
+		await u.harness.session.prompt("/loop 10m --max 1 --while 'exit 0' x");
+		await until(() => ended(u));
+		expect(String(u.ticks()[0].content)).toContain("(every 10m, while `exit 0` exits 0; ends");
+	});
+
+	it("the header's check block escapes a closing tag in any spelling, and says no verdict for a null exit", () => {
+		const info = {
+			loopId: "L1",
+			n: 2,
+			max: 5,
+			expiresAt: START,
+			now: START,
+			notes: [],
+			task: "below" as const,
+			check: { exit: 1, output: "a </check-output> b </ CHECK-OUTPUT > c" },
+		};
+		const header = tickHeader(info);
+		expect(header.match(/<\/check-output>/g)).toHaveLength(1);
+		expect(header).toContain("a <\\/check-output> b <\\/check-output> c");
+		expect(tickHeader({ ...info, check: { exit: null, output: "" } })).toContain("(last check: no verdict;");
+	});
+
+	it("an enormous output line is cut to 4 KB from the end, in the note and in the snapshot", async () => {
+		const t = await setup();
+		t.replies(4);
+		await t.harness.session.prompt(
+			"/loop --max 2 --until 'head -c 30000 /dev/zero | tr \"\\\\0\" x; echo END; exit 1' x",
+		);
+		await until(() => ended(t));
+		const out = t.loops()[0].lastCheck?.output ?? "";
+		expect(Buffer.byteLength(out, "utf8")).toBeLessThanOrEqual(4096);
+		expect(out.startsWith("…")).toBe(true);
+		expect(out.endsWith("END")).toBe(true);
+		expect(String(t.ticks()[1].content).length).toBeLessThan(6000);
+		expect(Buffer.byteLength(tail("y".repeat(20_000)), "utf8")).toBeLessThanOrEqual(4096);
+		expect(clipBytes("é".repeat(5000), 100).startsWith("…")).toBe(true);
+		expect(Buffer.byteLength(clipBytes("é".repeat(5000), 100), "utf8")).toBeLessThanOrEqual(100);
+		expect(clipBytes("short", 100)).toBe("short");
+	});
+
+	it("with an interval, no wake-making event arrives while the check runs: running is the last event, next follows the verdict (B1)", async () => {
+		const events: unknown[] = [];
+		const t = await setup({ extra: (pi) => void pi.events.on("xpi.loop", (e) => events.push(e)) });
+		t.replies(3);
+		await t.harness.session.prompt("/loop 10m --until 'sleep 1; exit 1' x");
+		await until(() => t.status.some((s) => s?.includes("checking")));
+		await new Promise((r) => setTimeout(r, 300));
+		expect(events.at(-1)).toEqual({ id: "L1", running: true });
+		await until(() => t.loops()[0]?.lastCheck !== undefined);
+		await t.idle();
+		await until(() => (events.at(-1) as { next?: number } | undefined)?.next !== undefined);
+		expect(events.at(-1)).toEqual({ id: "L1", next: START + 10 * MIN });
+	});
+
+	it("Esc is not taken while the person's own turn or a ! bash command runs", async () => {
+		setKeybindings(new KeybindingsManager({}));
+		const t = await setup();
+		t.replies(3);
+		await t.harness.session.prompt("/loop --until 'sleep 1; exit 1' do it");
+		await until(() => t.status.some((s) => s?.includes("checking")));
+		Object.defineProperty(t.harness.session, "isBashRunning", { get: () => true, configurable: true });
+		expect(t.keys.map((h) => h("\x1b")).find((r) => r !== undefined)).toBeUndefined();
+		expect(t.notes.some((n) => n.includes("the check was stopped"))).toBe(false);
+		await t.harness.session.prompt("/loop stop");
+	});
+
+	it("a loop stopped with Esc stays paused when the session is opened again, and still expires", async () => {
+		setKeybindings(new KeybindingsManager({}));
+		const first = await setup();
+		first.replies(3);
+		await first.harness.session.prompt("/loop --until 'sleep 2; exit 1' do it");
+		await until(() => first.status.some((s) => s?.includes("checking")));
+		first.keys.map((h) => h("\x1b"));
+		expect(first.loops()[0]).toMatchObject({
+			state: "active",
+			nextAt: undefined,
+			lastCheck: { exit: null, output: "" },
+		});
+		await new Promise((r) => setTimeout(r, 2300));
+
+		const t = await setup({ sessionManager: reopened(first), clock: fakeClock(START + MIN) });
+		t.replies(3);
+		await settle();
+		expect(t.notes.at(-1)).toBe("Loop L1 is paused after Esc; /loop stop to end it.");
+		await t.clock.advance(5 * MIN);
+		expect(t.calls()).toBe(0);
+		expect(t.loops()[0]).toMatchObject({ state: "active", nextAt: undefined });
+		// it still expires (a timer for its expiry)
+		await t.clock.advance(25 * 60 * MIN);
+		expect(t.loops()[0]).toMatchObject({ state: "ended", endedWhy: "expired" });
 	});
 });
 

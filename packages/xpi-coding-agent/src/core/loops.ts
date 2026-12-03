@@ -283,7 +283,7 @@ export function parseLoop(args: string, limits: LoopLimits): LoopCommand {
 		}
 	}
 
-	/** The next argument as a shell would read it: `'...'`, `"..."` (a backslash escapes `"` and `\\`) or one word. */
+	/** The next argument as a shell would read it: `'...'`, `"..."` (a backslash escapes `$`, a backtick, `"`, `\\` and a newline) or one word. */
 	const takeQuoted = (): string | undefined => {
 		const quote = rest[0];
 		if (quote !== "'" && quote !== '"') return take();
@@ -293,8 +293,9 @@ export function parseLoop(args: string, limits: LoopLimits): LoopCommand {
 			const c = rest[i] as string;
 			if (c === quote) break;
 			const next = rest[i + 1];
-			if (quote === '"' && c === "\\" && (next === '"' || next === "\\")) {
-				value += next;
+			// in double quotes a backslash only escapes `$`, a backtick, `"`, `\` and a newline (which vanishes)
+			if (quote === '"' && c === "\\" && next !== undefined && '$`"\\\n'.includes(next)) {
+				if (next !== "\n") value += next;
 				i++;
 			} else {
 				value += c;

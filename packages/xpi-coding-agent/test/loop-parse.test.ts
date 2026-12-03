@@ -97,6 +97,17 @@ describe("parseLoop", () => {
 		expect(parse("--until 'a b' -- --until is text")).toMatchObject({ prompt: "--until is text" });
 	});
 
+	it("reads double quotes as a shell does: a backslash only escapes $, a backtick, a quote, a backslash and a newline", () => {
+		const cmd = (text: string) => (parse(`--until ${text} x`) as { condition: { cmd: string } }).condition.cmd;
+		expect(cmd('"echo \\$HOME"')).toBe("echo $HOME");
+		expect(cmd('"echo \\`date\\`"')).toBe("echo `date`");
+		expect(cmd('"a \\\\ b"')).toBe("a \\ b");
+		expect(cmd('"grep \\d file"')).toBe("grep \\d file");
+		expect(cmd('"one \\\ntwo"')).toBe("one two");
+		// single quotes take everything as it is
+		expect(cmd("'echo \\$HOME \\d'")).toBe("echo \\$HOME \\d");
+	});
+
 	it("rejects a missing, empty, unclosed or doubled condition", () => {
 		expect(() => parse("--until")).toThrow("--until takes a shell command as one argument");
 		expect(() => parse("--until 'unclosed fix")).toThrow("takes a shell command as one argument");

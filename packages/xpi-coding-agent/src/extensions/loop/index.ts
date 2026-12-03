@@ -35,7 +35,7 @@ import { BUILTIN_SLASH_COMMANDS } from "../../core/slash-commands.ts";
 import { pendingWait, WAIT_EVENT } from "../../core/waits.ts";
 import { focusedOf, isPromptEditor } from "../roost/foreground.ts";
 import { agentViewOpen } from "../roost/view-state.ts";
-import { CHECK_TIMEOUT_MS, clockTime, shortDuration } from "../wait/parse.ts";
+import { CHECK_TIMEOUT_MS, clockTime, shortDuration, tail } from "../wait/parse.ts";
 import { type LoopLimits, parseLoop } from "./parse.ts";
 import { type QuietTable, quietTable } from "./quiet.ts";
 import { createTickRenderer, nothing } from "./render.ts";
@@ -210,7 +210,7 @@ export function createLoopExtension(clock: LoopClock = realClock, deps: LoopDeps
 		/** Whether the loop has slots (an interval); an until or while loop without one runs again right after its check. */
 		const slotted = (l: LoopData): boolean => l.everyMs !== undefined;
 		/** The last lines of a check's output (the note of the next tick). */
-		const lastLines = (text: string, count = 20): string => text.trim().split("\n").slice(-count).join("\n");
+		const lastLines = (text: string): string => tail(text, 20);
 
 		// ------------------------------------------------------------------------------------------------ footer
 
@@ -367,6 +367,11 @@ export function createLoopExtension(clock: LoopClock = realClock, deps: LoopDeps
 			let soonest: number | undefined;
 			const due: LoopData[] = [];
 			for (const l of activeLoops(entriesOf(ctx))) {
+				// a loop paused with Esc has no next time, but it must still expire
+				if (l.nextAt === undefined && isCondition(l) && l.lastCheck?.exit === null) {
+					soonest = Math.min(soonest ?? Infinity, l.expiresAt);
+					continue;
+				}
 				if (l.nextAt === undefined || l.iterations >= l.maxIterations) continue;
 				if (now >= l.nextAt) due.push(l);
 				else soonest = Math.min(soonest ?? Infinity, l.nextAt);
@@ -382,7 +387,7 @@ export function createLoopExtension(clock: LoopClock = realClock, deps: LoopDeps
 				// not while its tick is in flight: the worker would report a wake, and the daemon end a process that is about
 				// to run (the next arm after the tick's settle says it)
 				for (const l of activeLoops(entriesOf(ctx)))
-					if (l.nextAt !== undefined && sending?.id !== l.id && running?.id !== l.id) {
+					if (l.nextAt !== undefined && sending?.id !== l.id && running?.id !== l.id && checking?.id !== l.id) {
 						pi.events.emit(LOOP_EVENT, { id: l.id, next: l.nextAt } satisfies LoopEvent);
 					}
 			}
@@ -509,6 +514,14 @@ export function createLoopExtension(clock: LoopClock = realClock, deps: LoopDeps
 				n,
 				max: l.maxIterations,
 				everyMs: l.kind === "self" ? undefined : l.everyMs,
+				...(l.condition
+					? {
+							condition: {
+								mode: l.kind === "while" ? ("while" as const) : ("until" as const),
+								cmd: l.condition.cmd,
+							},
+						}
+					: {}),
 				...(l.lastCheck ? { check: l.lastCheck } : {}),
 				expiresAt: l.expiresAt,
 				now,
@@ -953,13 +966,14 @@ export function createLoopExtension(clock: LoopClock = realClock, deps: LoopDeps
 					const c = current;
 					if (!c) return undefined;
 					// Esc while a check runs stops the check: no verdict, the loop waits for /loop stop (spec "Until loops")
-					if (checking && dialogs === 0 && focused(c)) {
+					if (checking && dialogs === 0 && c.isIdle() && !c.isBashRunning() && focused(c)) {
 						const stopped = checking;
 						checking = undefined;
 						stopped.controller.abort();
 						const waiting = latest(c, stopped.id);
 						if (waiting?.state === "active") {
-							write({ ...waiting, nextAt: undefined });
+							// the marker `lastCheck.exit === null` says "stopped with Esc": a reopen does not run it again
+							write({ ...waiting, nextAt: undefined, lastCheck: { exit: null, output: "" } });
 							say(c, `Loop ${waiting.id}: the check was stopped; the loop waits for /loop stop.`);
 						}
 						updateStatus(c);
@@ -996,8 +1010,11 @@ export function createLoopExtension(clock: LoopClock = realClock, deps: LoopDeps
 					l = { ...l, nextAt: now + (l.lastDelayMs ?? DEFAULT_REPACE_MS) };
 					write(l);
 					say(ctx, `Loop ${l.id}: its last run was cut off; next run ${clockTime(l.nextAt ?? now, now)}.`);
+				} else if (isCondition(l) && l.nextAt === undefined && l.lastCheck?.exit === null) {
+					// stopped with Esc during a check: it waits for /loop stop, however the session was opened again
+					if (event.reason !== "reload") say(ctx, `Loop ${l.id} is paused after Esc; /loop stop to end it.`);
 				} else if (isCondition(l) && l.nextAt === undefined) {
-					// its run or check was cut off, or the check was stopped with Esc: it goes on (a paused loop is resumed by a reopen)
+					// its run or check was cut off: it goes on
 					l = { ...l, nextAt: slotted(l) ? nextSlot(l, now) : now };
 					write(l);
 					say(
