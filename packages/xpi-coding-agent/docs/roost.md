@@ -159,7 +159,7 @@ waiting for a wake. Nothing runs and nothing is spent meanwhile.
   minute.
 
 A session with a `/loop` waiting for its next run is shown the same way, with `loop L1 · run 8 of 100` as the reason
-(`checks every 5m, until 14:02 tomorrow: loop L1 · run 8 of 100`); the rules for a waiting session above apply to it, with
+(`checks every 4m45s, until 14:02 tomorrow: loop L1 · run 8 of 100`); the rules for a waiting session above apply to it, with
 the loop's period (a self-paced loop's last delay) as the interval. While a wait is pending only the wait is shown. See
 [Loops](loop.md#roost-sessions).
 

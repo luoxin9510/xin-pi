@@ -33,7 +33,7 @@ export function tickHeader(info: TickInfo): string {
 			? "self-paced: you choose the delay"
 			: `every ${shortDuration(info.everyMs)}`;
 	const lines = [
-		`[xpi loop ${info.loopId} · run ${info.n} of ${info.max}] The loop you were started with by the user fired (${cadence}; ends ${clockTime(info.expiresAt, info.now)}). Do the task ${info.task}. This message came from the user's /loop, not from the user typing now.`,
+		`[xpi loop ${info.loopId} · run ${info.n} of ${info.max}] The loop you were started with by the user fired (${cadence}; now ${clockTime(info.now, info.now)}, ends in ${shortDuration(Math.max(0, info.expiresAt - info.now))} at ${clockTime(info.expiresAt, info.now)}). Do the task ${info.task}. This message came from the user's /loop, not from the user typing now.`,
 	];
 	if (info.notes.length > 0) lines.push(info.notes.join(" "));
 	if (info.check) {

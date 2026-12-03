@@ -120,7 +120,7 @@ Each run adds one message at the end of the conversation (a custom message `xpi.
 one dim line: `loop L1 · run 7 · 14:05`, the whole text when expanded):
 
 ```
-[xpi loop L1 · run 7 of 100] The loop you were started with by the user fired (every 5m; ends 14:02). Do the task below. This message came from the user's /loop, not from the user typing now.
+[xpi loop L1 · run 7 of 100] The loop you were started with by the user fired (every 5m; now 14:02, ends in 24h at Dec 4 14:02). Do the task below. This message came from the user's /loop, not from the user typing now.
 <loop-task>
 check the deploy
 </loop-task>
@@ -187,7 +187,7 @@ last run was cut off (a crash, a reload) is paced again at open from its last de
 A loop keeps going in a roost background session (`xpi --bg`, `/bg`, the hub), also after its worker process was ended:
 
 - Between runs the session is a **waiting row** (`working`, `waiting`, waiting for a wake) whose reason is `loop L1 · run 8 of
-  100`; the row text reads like a wait's: `checks every 5m, until 14:02 tomorrow: loop L1 · run 8 of 100` (the time is the loop's
+  100`; the row text reads like a wait's: `checks every 4m45s, until 14:02 tomorrow: loop L1 · run 8 of 100` (the time is the loop's
   expiry).
 - The daemon **lets the process go** while the loop waits, unless a terminal is attached, the session is pinned or replies are
   waiting, or the period is under 2 minutes (a self-paced loop counts its last delay): then the worker stays, as for a check that

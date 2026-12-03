@@ -7,7 +7,7 @@ import { LOOP_CUSTOM_TYPE, type LoopData, SESSION_BLOCKED_EVENT } from "../../sr
 import { createSyntheticSourceInfo } from "../../src/core/source-info.ts";
 import { WAIT_CUSTOM_TYPE } from "../../src/core/waits.ts";
 import {
-	expectedEnd,
+	expectedTickEnd,
 	fakeClock,
 	gate,
 	HOUR,
@@ -31,7 +31,7 @@ describe("/loop: start, ticks and state", () => {
 		expect(t.notes[0]).toContain("or 100 runs. First run now. /loop stop to end it.");
 		const [tick] = t.ticks();
 		expect(String(tick.content)).toBe(
-			`[xpi loop L1 · run 1 of 100] The loop you were started with by the user fired (every 5m; ends ${expectedEnd()}). Do the task below. This message came from the user's /loop, not from the user typing now.\n<loop-task>\ncheck the deploy\n</loop-task>`,
+			`[xpi loop L1 · run 1 of 100] The loop you were started with by the user fired (every 5m; ${expectedTickEnd()}). Do the task below. This message came from the user's /loop, not from the user typing now.\n<loop-task>\ncheck the deploy\n</loop-task>`,
 		);
 		expect(tick.details).toMatchObject({ loopId: "L1", n: 1, kind: "fixed" });
 		expect(t.seen[0]).toContain("<loop-task>\ncheck the deploy\n</loop-task>");
@@ -853,7 +853,9 @@ describe("/session lines and cache safety", () => {
 		await t.idle();
 		const a = String(t.ticks()[0].content);
 		const b = String(t.ticks()[1].content);
-		expect(a.replace("run 1 of", "run N of")).toBe(b.replace("run 2 of", "run N of"));
+		const flat = (text: string, n: number): string =>
+			text.replace(`run ${n} of`, "run N of").replace(/now \d\d:\d\d, ends in \S+ at [^)]+/, "<clock>");
+		expect(flat(a, 1)).toBe(flat(b, 2));
 		expect(existsSync(t.dir)).toBe(true);
 	});
 });

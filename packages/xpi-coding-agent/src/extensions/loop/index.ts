@@ -144,7 +144,9 @@ export function createLoopExtension(clock: LoopClock = realClock, deps: LoopDeps
 		/** A tick handed to pi whose send has not said how it went. */
 		let sending: { id: string; n: number; startLen: number; watch: unknown } | undefined;
 		/** The tick whose run is going (claimed when its send says `started`). `counted` is how far its usage is summed. */
-		let running: { id: string; n: number; startLen: number; counted: number; completed?: boolean } | undefined;
+		let running:
+			| { id: string; n: number; startLen: number; counted: number; runCounted?: boolean; completed?: boolean }
+			| undefined;
 		/** The header of a template tick that is being sent, put after its user message by `before_agent_start`. */
 		let pendingHeader: { customType: string; content: string; display: boolean; details: unknown } | undefined;
 		/** Starts that failed in a row. */
@@ -1061,7 +1063,11 @@ export function createLoopExtension(clock: LoopClock = realClock, deps: LoopDeps
 				const u = (entry.message as AssistantMessage).usage;
 				if (!u) continue;
 				any = true;
-				usage.runs++;
+				// a run is one tick however many assistant messages (tool-call turns) it has
+				if (!tick.runCounted) {
+					usage.runs++;
+					tick.runCounted = true;
+				}
 				usage.input += u.input;
 				usage.cacheRead += u.cacheRead;
 				usage.cacheWrite += u.cacheWrite;

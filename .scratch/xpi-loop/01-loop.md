@@ -530,7 +530,7 @@ Byte-stable: a constant template in `tick.ts`; the variable fields are limited t
 the optional notes, and exist only inside the appended message. Tested by a snapshot of the exact text.
 
 ```
-[xpi loop L1 · run 7 of 100] The loop you were started with by the user fired (every 5m; ends 14:02 tomorrow). Do the task below. This message came from the user's /loop, not from the user typing now.
+[xpi loop L1 · run 7 of 100] The loop you were started with by the user fired (every 5m; now 14:02, ends in 24h at Dec 4 14:02). Do the task below. This message came from the user's /loop, not from the user typing now.
 {note}
 <loop-task>
 check the deploy

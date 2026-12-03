@@ -306,9 +306,13 @@ describe("spec 02: a session that waits", () => {
 		expect(wakeSummary({ at, next: at, every: 120_000, reason: "poll" }, today)).toBe(
 			"checks every 2m, until 14:20: poll",
 		);
+		// a fixed 5m loop shortened to the cache lifetime fires every 4m45s; the row says so
+		expect(wakeSummary({ at, next: at, every: 285_000, reason: "loop L1" }, today)).toBe(
+			"checks every 4m45s, until 14:20: loop L1",
+		);
 		expect(wakeSummary({ at, next: at, reason: "" }, today)).toBe("waits until 14:20");
 		expect(wakeSummary({ at: at + 2 * 86_400_000, next: at, every: 90_000, reason: "x" }, today)).toBe(
-			"checks every 2m, until 2026-11-23 14:20: x",
+			"checks every 1m30s, until 2026-11-23 14:20: x",
 		);
 		// a fresh start forgets it (another conversation)
 		t.start({ fresh: true });
