@@ -123,6 +123,15 @@ starts it the same way. A session written by an xpi from before `/continue` (it 
 the machine restarts, or a session's host process dies, the session ends and does not resume on its own: reply to it,
 attach, or `xpi roost respawn` it to start it again from its session file.
 
+## `/loop` and `/schedule`
+
+`/loop` ([Loops](loop.md)) runs a prompt again and again **in** a session: the same conversation, every run knowing the last. A
+schedule starts a **new** background session per run. The hub's `/schedule` is unchanged and still not registered in an
+ordinary session. `xpi roost reply`, `xpi --bg` and a schedule's task refuse a `/loop` start from inside an xpi session
+(`XPI_SESSION_ID`, `ROOST_JOB_ID` or `ROOST_INSIDE` set): loops are started by a person ([Security](security.md#loops)).
+Waking a loop's reaped background session from the daemon comes in a later part; until then a loop in a background session
+runs while its worker process runs.
+
 ## A session that waits
 
 A session whose run ended with a wait (`tools.wait`, see [Waits](wait.md)) is a **waiting row**: it stays "working",

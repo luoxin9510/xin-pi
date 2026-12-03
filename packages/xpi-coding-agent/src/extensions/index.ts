@@ -4,6 +4,7 @@ import codemodeExtension from "./codemode/index.ts";
 import commitExtension from "./commit/index.ts";
 import graphExtension from "./graph/index.ts";
 import llamaExtension from "./llama/index.ts";
+import loopExtension from "./loop/index.ts";
 import mcpExtension from "./mcp/index.ts";
 import memoryExtension from "./memory/index.ts";
 import protectExtension from "./protect/index.ts";
@@ -34,6 +35,10 @@ export const builtInExtensions: InlineExtension[] = [
 	// Not replaceable. Waits that do not hold a process (`tools.wait`, `/wait`). Before graph: graph reads the wait it
 	// writes at the end of a run. Disable it with `-builtin:wait`.
 	{ name: "wait", factory: waitExtension, builtin: true },
+	// Not replaceable. `/loop`: a prompt run again and again inside this session (fixed intervals; self-paced and
+	// `--until` come later). After wait: it holds its ticks while a wait is pending. Disable it with `-builtin:loop`
+	// (or `loop.enabled: false`).
+	{ name: "loop", factory: loopExtension, builtin: true },
 	// Not replaceable. Flow control by a graph (`/graph`, the `graph/auto` model). It does nothing until `/graph start`.
 	// Disable it with `-builtin:graph`.
 	{ name: "graph", factory: graphExtension, builtin: true },

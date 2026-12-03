@@ -40,7 +40,7 @@ With terminal stdin and stdout, Pi opens the terminal UI unless `--print`, `--mo
 | `--` | Stop option parsing so a prompt can begin with `-` |
 | `--agents <json\|path>` | Subagents for this run, as a JSON object or the path of a JSON file; see [Subagents](subagent.md#agents-on-the-command-line). From the built-in `subagent` extension |
 | `--mcp-config <json\|path>` | MCP servers for this run, added after `mcp.json`, as JSON in its shape or the path of a JSON file; see [MCP](mcp.md#add-servers-for-one-run). From the built-in `mcp` extension |
-| `--bg <task>` | Start `<task>` as a background session in the current directory and exit, printing its id and how to attach; see [Background Sessions](roost.md). Interactive mode only, in a terminal; the whole task is one argument (no other messages, `@file`s or `--no-session` with it); macOS and Linux with the npm installation. From the built-in `roost` extension |
+| `--bg <task>` | Start `<task>` as a background session in the current directory and exit, printing its id and how to attach; see [Background Sessions](roost.md). Refuses a task that starts a `/loop` when run from inside an xpi session ([Security](security.md#loops)). Interactive mode only, in a terminal; the whole task is one argument (no other messages, `@file`s or `--no-session` with it); macOS and Linux with the npm installation. From the built-in `roost` extension |
 | `--bg-name <name>` | The name of the session `--bg` starts (default: the task's first six words) |
 
 The contents of piped stdin and of `@path` files are not the words you typed: the `input` event of the first prompt lists them as `pasted` ranges ([Extensions](extensions.md#input)).

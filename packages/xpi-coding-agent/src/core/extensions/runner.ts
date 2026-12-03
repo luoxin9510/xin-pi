@@ -834,6 +834,26 @@ export class ExtensionRunner {
 		return undefined;
 	}
 
+	/** The sections extensions add to `/session`: heading and lines, in load order, empty ones left out. */
+	getSessionInfo(): Array<{ key: string; lines: string[] }> {
+		const sections: Array<{ key: string; lines: string[] }> = [];
+		for (const ext of this.extensions) {
+			for (const [key, lines] of ext.sessionInfo ?? []) {
+				try {
+					const text = lines(this.createContext());
+					if (text.length > 0) sections.push({ key, lines: text });
+				} catch (error) {
+					this.emitError({
+						extensionPath: ext.path,
+						event: "session_info",
+						error: error instanceof Error ? error.message : String(error),
+					});
+				}
+			}
+		}
+		return sections;
+	}
+
 	private resolveRegisteredCommands(): ResolvedCommand[] {
 		const commands: RegisteredCommand[] = [];
 		const counts = new Map<string, number>();

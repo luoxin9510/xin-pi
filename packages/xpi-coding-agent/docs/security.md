@@ -101,6 +101,21 @@ results, summaries and extension-sent user text, so a web page cannot forge one.
 protects a model from another model, not a machine from its own user: code running as you can already read the
 daemon's socket and state.
 
+## Loops
+
+`/loop` ([Loops](loop.md)) makes a session run a prompt again and again, so a loop is started only by a person. Counted as
+a person: the terminal, the roost hub and its peek (a reply), and RPC clients (pi-web, pi-mobile); extensions that send
+user text with `expandPromptTemplates: true` also reach the command, which is how a tick runs a skill. A model cannot start
+a loop: its reply saying `/loop` is text, and nothing reads tool results, web pages or files to decide anything. The
+shell is the hole: `xpi roost reply <id> "/loop ..."`, `xpi --bg "/loop ..."` and the task of `xpi roost schedule add|edit`
+all reach `/loop` from any shell, a model's `bash` tool included. They therefore **refuse a `/loop` start when
+`XPI_SESSION_ID`, `ROOST_JOB_ID` or `ROOST_INSIDE` is set** (the bash tool puts `XPI_SESSION_ID` into the shell of every
+session; your own terminal and the `!` commands you type do not have it). `/loop stop` and `/loop list` pass. If the
+refusal fires in your own shell because the variable was inherited, `unset XPI_SESSION_ID` and run it again. This stops
+accidents and a model that tries; a model that deliberately unsets the variables, edits `schedules.json` by hand, talks to the daemon's socket itself or runs
+its own rpc-mode xpi can still start one, as it can with schedules. The caps ([Loops](loop.md#caps)) bound what a loop can do:
+1 loop, 24 hours, 100 runs, nothing shorter than a minute by default.
+
 ## Reduce impact and improve recovery
 
 These practices do not replace isolation, but they reduce exposure or make recovery easier:

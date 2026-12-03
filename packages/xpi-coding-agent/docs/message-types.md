@@ -236,6 +236,11 @@ interface BashExecutionMessage {
 
 Unless `excludeFromContext` is true, Pi converts this message to user-role text before the next model request.
 
+### Loop ticks
+
+`/loop` ([Loops](loop.md)) sends each run as a `CustomMessage` with `customType: "xpi.loop.tick"`, `display: true` and
+`details: { loopId, n, kind, at }`; the text starts with an attribution line that says it came from the user's `/loop`.
+
 ### CustomMessage
 
 Created when an extension sends a context message.

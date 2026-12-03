@@ -1985,6 +1985,12 @@ export interface ExtensionAPI {
 	/** Register a custom renderer for CustomEntry. Custom entries do not participate in LLM context. */
 	registerEntryRenderer<T = unknown>(customType: string, renderer: EntryRenderer<T>): void;
 
+	/**
+	 * Add a section to the `/session` info of the interactive mode. `lines` runs each time `/session` is shown and returns
+	 * the section's lines (none: the section is left out); `key` is the section's heading. Plain text, no styling.
+	 */
+	registerSessionInfo(key: string, lines: (ctx: ExtensionContext) => string[]): void;
+
 	/** Choose how tool calls are drawn. Resolvers run in extension load order. */
 	registerToolRenderer(resolver: ToolRendererResolver): void;
 
@@ -1992,21 +1998,25 @@ export interface ExtensionAPI {
 	// Actions
 	// =========================================================================
 
-	/** Send a custom message to the session. */
+	/**
+	 * Send a custom message to the session. Returns how the send went (see `SendResult`); the promise never rejects.
+	 * A caller that ignores it behaves as before.
+	 */
 	sendMessage<T = unknown>(
 		message: Pick<CustomMessage<T>, "customType" | "content" | "display" | "details">,
 		options?: { triggerTurn?: boolean; deliverAs?: "steer" | "followUp" | "nextTurn" },
-	): void;
+	): Promise<SendResult>;
 
 	/**
 	 * Send a user message to the agent. Always triggers a turn.
 	 * When the agent is streaming, use deliverAs to specify how to queue the message.
 	 * Set expandPromptTemplates to dispatch extension commands and expand skill commands and prompt templates.
+	 * Returns how the send went (see `SendResult`); the promise never rejects.
 	 */
 	sendUserMessage(
 		content: string | (TextContent | ImageContent)[],
 		options?: { deliverAs?: "steer" | "followUp"; expandPromptTemplates?: boolean },
-	): void;
+	): Promise<SendResult>;
 
 	/** Append a custom entry to the session for state persistence (not sent to LLM). */
 	appendEntry<T = unknown>(customType: string, data?: T): void;
@@ -2424,15 +2434,37 @@ export interface ExtensionShortcut {
 
 type HandlerFn = (...args: unknown[]) => Promise<unknown>;
 
+/**
+ * How a `pi.sendMessage()` or `pi.sendUserMessage()` went. The promise resolves exactly once and never rejects (a
+ * throw becomes `failed`; the error is also reported to the extension error listeners).
+ *
+ * - `started`: this send started a run. Resolved when the run's messages are prepared (after `before_agent_start`,
+ *   before the first request), not when the run ends.
+ * - `queued`: the message joined a run that was already going, or was kept for the next turn (`nextTurn`, `steer`,
+ *   `followUp`).
+ * - `appended`: added to the conversation with no run (`triggerTurn: false`).
+ * - `handled`: not sent to the model: an `input` handler or an extension command consumed it.
+ * - `failed`: no model or auth, or something threw (`error`).
+ *
+ * A send made while `agent_settled` handlers run is deferred; it resolves when the deferred step runs.
+ * `notInitialized` (a call before the runtime is bound) still throws synchronously and is not covered.
+ */
+export interface SendResult {
+	/** True only for outcome `started`. */
+	started: boolean;
+	outcome: "started" | "queued" | "appended" | "handled" | "failed";
+	error?: string;
+}
+
 export type SendMessageHandler = <T = unknown>(
 	message: Pick<CustomMessage<T>, "customType" | "content" | "display" | "details">,
 	options?: { triggerTurn?: boolean; deliverAs?: "steer" | "followUp" | "nextTurn" },
-) => void;
+) => Promise<SendResult>;
 
 export type SendUserMessageHandler = (
 	content: string | (TextContent | ImageContent)[],
 	options?: { deliverAs?: "steer" | "followUp"; expandPromptTemplates?: boolean },
-) => void;
+) => Promise<SendResult>;
 
 export type AppendEntryHandler = <T = unknown>(customType: string, data?: T) => void;
 
@@ -2660,6 +2692,7 @@ export interface Extension {
 	toolRenderers?: ToolRendererResolver[];
 	markdownTransformer?: MarkdownTransformerRegistration;
 	entryRenderers?: Map<string, EntryRenderer>;
+	sessionInfo?: Map<string, (ctx: ExtensionContext) => string[]>;
 	commands: Map<string, RegisteredCommand>;
 	flags: Map<string, ExtensionFlag>;
 	shortcuts: Map<KeyId, ExtensionShortcut>;

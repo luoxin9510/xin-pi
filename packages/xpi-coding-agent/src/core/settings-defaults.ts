@@ -34,6 +34,8 @@ export const SETTINGS_DEFAULTS = {
 	},
 	// The built-in xsession extension (messages between sessions): inbound and enabled can only be tightened by a project.
 	xsession: { enabled: true, inbound: "accept", printInbox: false, holdHours: 24, mailboxDays: 7 },
+	// The built-in loop extension (`/loop`): a project can only tighten these (enabled, minIntervalSeconds up, the rest down).
+	loop: { enabled: true, minIntervalSeconds: 60, maxActive: 1, expiryHours: 24, maxIterations: 100 },
 	// The built-in memory extension (specs 02 and 03). Read from user settings only.
 	memory: {
 		enabled: true,

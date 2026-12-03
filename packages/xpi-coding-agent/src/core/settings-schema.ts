@@ -916,6 +916,49 @@ const XsessionSettingsSchema = Type.Object(
 	},
 );
 
+// The `loop` block (`/loop`, `builtin:loop`). A project's settings can only tighten them: `minIntervalSeconds` can only go
+// up, `maxActive`, `expiryHours` and `maxIterations` only down, and a project's `enabled: true` does not override a
+// user's `false`. Out-of-range values are clamped by the reader (`extensions/loop/settings.ts`).
+const LoopSettingsSchema = Type.Object(
+	{
+		enabled: Type.Optional(
+			Type.Boolean({
+				description:
+					"Whether the built-in /loop is on (default true). A project's false applies; a project's true over a user's false does not. `-builtin:loop` also turns it off.",
+				default: SETTINGS_DEFAULTS.loop.enabled,
+			}),
+		),
+		minIntervalSeconds: Type.Optional(
+			nonNegativeSafeInteger({
+				description:
+					"The shortest fixed interval, in seconds, 10 to 86400 (default 60). A project can only raise it.",
+				default: SETTINGS_DEFAULTS.loop.minIntervalSeconds,
+			}),
+		),
+		maxActive: Type.Optional(
+			nonNegativeSafeInteger({
+				description: "Loops running at one time in a session, 1 to 5 (default 1). A project can only lower it.",
+				default: SETTINGS_DEFAULTS.loop.maxActive,
+			}),
+		),
+		expiryHours: Type.Optional(
+			nonNegativeSafeInteger({
+				description:
+					"A loop's default lifetime in hours, 1 to 720 (default 24). `--for` may ask for more, up to 720. A project can only lower it.",
+				default: SETTINGS_DEFAULTS.loop.expiryHours,
+			}),
+		),
+		maxIterations: Type.Optional(
+			nonNegativeSafeInteger({
+				description:
+					"A loop's default tick limit, 1 to 1000 (default 100). `--max` may ask for more, up to 1000. A project can only lower it.",
+				default: SETTINGS_DEFAULTS.loop.maxIterations,
+			}),
+		),
+	},
+	{ additionalProperties: true, description: "Settings of the built-in loop extension (/loop)." },
+);
+
 // The `web` block (built-in web tools: web_search, web_fetch, web_read). `builtin:web` (extensions/web/settings.ts)
 // resolves it: values are literals, `$NAME`, `${NAME}` or `!command`, and a project's settings may set only
 // `search.order` and `fetch.jinaReader` (false): keys, base URLs, custom providers and `allow` come from the user's
@@ -1303,6 +1346,7 @@ export const SettingsSchema = Type.Object(
 		protect: Type.Optional(ProtectSettingsSchema),
 		roost: Type.Optional(RoostSettingsSchema),
 		xsession: Type.Optional(XsessionSettingsSchema),
+		loop: Type.Optional(LoopSettingsSchema),
 		web: Type.Optional(WebSettingsSchema),
 		showCacheMissNotices: Type.Optional(
 			Type.Boolean({

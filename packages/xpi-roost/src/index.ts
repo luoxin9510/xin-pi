@@ -31,7 +31,7 @@ export {
 export { buildLaunch, fallbackName } from "./lib/dispatch.ts";
 export { clip, messageText } from "./lib/heuristics.ts";
 export { hostControl } from "./lib/hostclient.ts";
-export { JOB_ENV, readJobEnv } from "./lib/identity.ts";
+export { insideSession, JOB_ENV, readJobEnv } from "./lib/identity.ts";
 export { daemonSocketPath } from "./lib/paths.ts";
 export { processStartToken } from "./lib/proc.ts";
 export {

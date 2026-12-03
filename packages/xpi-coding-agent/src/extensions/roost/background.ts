@@ -5,11 +5,21 @@
  * host gives it the agent directory and the state and runtime directories (decision 7).
  */
 
-import { buildLaunch, buildOnDisk, DaemonClient, fallbackName, isStale, ROOST_VERSION, requestOnce } from "xpi-roost";
+import {
+	buildLaunch,
+	buildOnDisk,
+	DaemonClient,
+	fallbackName,
+	insideSession,
+	isStale,
+	ROOST_VERSION,
+	requestOnce,
+} from "xpi-roost";
 import { parseArgs } from "../../cli/args.ts";
 import { getAgentDir, getRoostEntries, VERSION } from "../../config.ts";
 import type { ExtensionAPI, ExtensionContext } from "../../core/extensions/types.ts";
 import { KeybindingsManager } from "../../core/keybindings.ts";
+import { loopStartRefusal } from "../../core/loops.ts";
 import { hasTrustRequiringProjectResources, ProjectTrustStore } from "../../core/trust-manager.ts";
 import { BINARY_MESSAGE } from "./messages.ts";
 import { launchSettings } from "./settings.ts";
@@ -37,9 +47,19 @@ export function chosenOnCommandLine(argv: string[]): { model: boolean; thinking:
 	return { model: has("--model", "--provider"), thinking: has("--thinking") };
 }
 
+/**
+ * Spec xpi-loop B1: a loop is started by a person. `xpi --bg`, `xpi roost reply` and a schedule's task refuse a `/loop`
+ * start from inside a session (`RoostCliOptions.refuseText` is this function). `stop` and `list` pass.
+ */
+export function refuseLoopStart(text: string, env: NodeJS.ProcessEnv): string | undefined {
+	return loopStartRefusal(text, env, insideSession(env) !== undefined);
+}
+
 export interface BackgroundDeps {
 	/** This process's command line (tests): the session runs `argv[1]` with the flags it repeats. */
 	argv?: string[];
+	/** The environment the loop-start guard reads (tests). */
+	env?: NodeJS.ProcessEnv;
 	/** Runs `fn` once xpi has exited and its TUI is gone (tests). */
 	atExit?: (fn: () => void) => void;
 }
@@ -61,6 +81,8 @@ export async function backgroundAndExit(
 		ctx.shutdown();
 	};
 	if (!ctx.hasUI) return fail("--bg needs interactive mode; it cannot be combined with -p or --mode");
+	const refusal = refuseLoopStart(task, deps.env ?? process.env);
+	if (refusal) return fail(refusal);
 	const entries = getRoostEntries();
 	if (!entries) return fail(BINARY_MESSAGE);
 

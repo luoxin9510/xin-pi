@@ -21,6 +21,7 @@ import { isScratchSession, scratchDir } from "xpi-roost/session";
 import { type Component, isKeyRelease, Key, matchesKey, type TUI } from "xpi-tui";
 import { getAgentDir, getRoostEntries } from "../../config.ts";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "../../core/extensions/types.ts";
+import { SESSION_BLOCKED_EVENT } from "../../core/loops.ts";
 import { SessionManager } from "../../core/session-manager.ts";
 import { type Settings, SettingsManager } from "../../core/settings-manager.ts";
 import { slot } from "../xsession/slot.ts";
@@ -237,12 +238,15 @@ export function registerForeground(pi: ExtensionAPI, deps: ForegroundDeps = {}):
 		moving = { skip: noop };
 		// xsession: deliveries wait while the conversation is moving
 		slot().xsession?.setBlocked(true);
+		pi.events.emit(SESSION_BLOCKED_EVENT, { blocked: true });
 		let switched = false;
 		try {
 			switched = await moveToBackground(ctx, args.trim());
 		} finally {
 			moving = undefined;
 			slot().xsession?.setBlocked(false);
+			// after a switch this API is stale (the loop of the old runtime is gone with it)
+			safely(() => pi.events.emit(SESSION_BLOCKED_EVENT, { blocked: false }));
 			// after a switch ctx belongs to a runtime that is gone
 			if (!switched) safely(() => ctx.ui.setStatus(STATUS_KEY, undefined));
 		}

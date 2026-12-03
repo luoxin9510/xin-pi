@@ -105,6 +105,13 @@ export const EXTENSION_COMMANDS: Record<string, How & { description: string; arg
 		argumentHint: "cancel",
 		description: "Show the pending wait, or end it without starting a run",
 	},
+	loop: {
+		how: "screen",
+		args: "optional",
+		argumentHint: "<interval> <prompt> | list | stop",
+		description:
+			"Run a prompt again on an interval in this session, list loops, or stop one; the peek shows the notice",
+	},
 	"codemode-template": {
 		how: "screen",
 		args: "optional",
