@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import type { AutocompleteProvider } from "xpi-tui";
 import type { Skill } from "../src/core/skills.ts";
 import { createSyntheticSourceInfo } from "../src/core/source-info.ts";
@@ -53,5 +53,44 @@ describe("skill commands in the interactive autocomplete", () => {
 		expect(items.find((item) => item.value === "skill:from-plugin")?.description).toBe(
 			"[u:claude-plugin] The from-plugin skill.",
 		);
+	});
+});
+
+describe("refused /skill: commands in the interactive mode", () => {
+	const proto = InteractiveMode.prototype as unknown as Record<string, (...args: unknown[]) => unknown>;
+	const refusal = 'Skill "model-only" cannot be run as a command (user-invocable: false). The model loads it itself.';
+
+	test("a refusal while streaming (steer or follow-up) is shown, not thrown", async () => {
+		for (const behavior of ["steer", "followUp"]) {
+			const showError = vi.fn();
+			const prompt = vi.fn().mockRejectedValue(new Error(refusal));
+			const fakeThis = { session: { prompt }, showError };
+			await expect(
+				proto.promptWhileStreaming.call(fakeThis, "/skill:model-only", behavior, []),
+			).resolves.toBeUndefined();
+			expect(prompt).toHaveBeenCalledWith("/skill:model-only", { streamingBehavior: behavior });
+			expect(showError).toHaveBeenCalledWith(refusal);
+		}
+	});
+
+	test("the compaction queue drops a refused message with a notice instead of re-queueing it", async () => {
+		const showError = vi.fn();
+		const prompt = vi.fn().mockResolvedValue(undefined);
+		const fakeThis = {
+			compactionQueuedMessages: [{ text: "/skill:model-only x", mode: "steer", pastedSpans: [] }],
+			session: {
+				getSkillCommandRefusal: (text: string) => (text.startsWith("/skill:model-only") ? refusal : undefined),
+				prompt,
+				clearQueue: vi.fn(),
+			},
+			showError,
+			updatePendingMessagesDisplay: vi.fn(),
+			isExtensionCommand: () => false,
+		};
+		await proto.flushCompactionQueue.call(fakeThis, {});
+		expect(showError).toHaveBeenCalledTimes(1);
+		expect(showError).toHaveBeenCalledWith(refusal);
+		expect(prompt).not.toHaveBeenCalled();
+		expect(fakeThis.compactionQueuedMessages).toEqual([]);
 	});
 });

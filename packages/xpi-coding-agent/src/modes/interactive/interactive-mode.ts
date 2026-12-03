@@ -3605,7 +3605,7 @@ export class InteractiveMode {
 			if (this.session.isStreaming) {
 				this.editor.addToHistory?.(text);
 				this.editor.setText("");
-				await this.session.prompt(text, { streamingBehavior: "steer", ...spanOptions(pastedSpans) });
+				await this.promptWhileStreaming(text, "steer", pastedSpans);
 				this.updatePendingMessagesDisplay();
 				this.ui.requestRender();
 				return;
@@ -4797,7 +4797,7 @@ export class InteractiveMode {
 		if (this.session.isStreaming) {
 			this.editor.addToHistory?.(text);
 			this.editor.setText("");
-			await this.session.prompt(text, { streamingBehavior: "followUp", ...spanOptions(pastedSpans) });
+			await this.promptWhileStreaming(text, "followUp", pastedSpans);
 			this.updatePendingMessagesDisplay();
 			this.ui.requestRender();
 		}
@@ -5095,6 +5095,19 @@ export class InteractiveMode {
 		this.showStatus("Queued message for after compaction");
 	}
 
+	/** Queue `text` into the running turn. A refusal is shown, not thrown: the editor never awaits this call. */
+	private async promptWhileStreaming(
+		text: string,
+		streamingBehavior: "steer" | "followUp",
+		pastedSpans: Array<[number, number]>,
+	): Promise<void> {
+		try {
+			await this.session.prompt(text, { streamingBehavior, ...spanOptions(pastedSpans) });
+		} catch (error) {
+			this.showError(error instanceof Error ? error.message : String(error));
+		}
+	}
+
 	private isExtensionCommand(text: string): boolean {
 		if (!text.startsWith("/")) return false;
 
@@ -5112,9 +5125,15 @@ export class InteractiveMode {
 			return;
 		}
 
-		const queuedMessages = [...this.compactionQueuedMessages];
+		// A refused message (`/skill:` of a user-invocable: false skill) is dropped with a notice, not re-queued.
+		const queuedMessages = this.compactionQueuedMessages.filter((message) => {
+			const refusal = this.session.getSkillCommandRefusal(message.text);
+			if (refusal) this.showError(refusal);
+			return !refusal;
+		});
 		this.compactionQueuedMessages = [];
 		this.updatePendingMessagesDisplay();
+		if (queuedMessages.length === 0) return;
 
 		const restoreQueue = (error: unknown) => {
 			this.session.clearQueue();

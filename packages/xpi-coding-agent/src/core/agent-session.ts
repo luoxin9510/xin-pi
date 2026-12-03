@@ -2844,6 +2844,16 @@ export class AgentSession {
 		}
 	}
 
+	/** The refusal message when `text` is `/skill:<name>` for a skill with `user-invocable: false`, else undefined. */
+	getSkillCommandRefusal(text: string): string | undefined {
+		if (!text.startsWith("/skill:")) return undefined;
+		const spaceIndex = text.indexOf(" ");
+		const skillName = spaceIndex === -1 ? text.slice(7) : text.slice(7, spaceIndex);
+		const skill = this.resourceLoader.getSkills().skills.find((s) => s.name === skillName);
+		if (skill?.userInvocable !== false) return undefined;
+		return `Skill "${skill.name}" cannot be run as a command (user-invocable: false). The model loads it itself.`;
+	}
+
 	/**
 	 * Expand skill commands (/skill:name args) to their full content.
 	 * Returns the expanded text, or the original text if not a skill command or skill not found.
@@ -2858,11 +2868,8 @@ export class AgentSession {
 
 		const skill = this.resourceLoader.getSkills().skills.find((s) => s.name === skillName);
 		if (!skill) return text; // Unknown skill, pass through
-		if (skill.userInvocable === false) {
-			throw new Error(
-				`Skill "${skill.name}" cannot be run as a command (user-invocable: false). The model loads it itself.`,
-			);
-		}
+		const refusal = this.getSkillCommandRefusal(text);
+		if (refusal) throw new Error(refusal);
 
 		try {
 			const content = readFileSync(skill.filePath, "utf-8");

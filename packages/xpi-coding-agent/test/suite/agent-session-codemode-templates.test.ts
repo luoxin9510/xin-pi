@@ -12,6 +12,7 @@ import type { ToolResultMessage } from "xpi-ai/compat";
 import type { ExtensionAPI, ExtensionContext } from "../../src/core/extensions/types.ts";
 import { DefaultResourceLoader } from "../../src/core/resource-loader.ts";
 import { SettingsManager } from "../../src/core/settings-manager.ts";
+import { loadSkills } from "../../src/core/skills.ts";
 import { createSyntheticSourceInfo } from "../../src/core/source-info.ts";
 import {
 	createToolDefinitionFromAgentTool,
@@ -277,6 +278,34 @@ describe("loadSkill from a script", () => {
 		expect(value.unknown).toContain('No skill "nope". Skills: echoer.');
 		const again = await run(harness, `return await tools.echo({ text: "still callable" })`);
 		expect(resultText(again)).toContain("echo: still callable");
+	});
+
+	it("still loads a user-invocable: false Claude skill through loadSkill", async () => {
+		const skillDir = join(root, "claude", "skills", "model-only");
+		mkdirSync(skillDir, { recursive: true });
+		writeFileSync(
+			join(skillDir, "SKILL.md"),
+			"---\nname: model-only\ndescription: Model only.\nuser-invocable: false\n---\nOnly the model loads me.\n",
+		);
+		const extensionsResult = await createTestExtensionsResult([createCodemodeExtension()], root);
+		const resourceLoader = {
+			...createTestResourceLoader({ extensionsResult }),
+			getSkills: () =>
+				loadSkills({
+					cwd: root,
+					agentDir: join(root, "agent"),
+					skillPaths: [],
+					includeDefaults: false,
+					claudeSkills: {
+						setting: { user: true, plugins: false, exclude: [] },
+						claudeDir: join(root, "claude"),
+					},
+				}),
+		};
+		harness = await createHarness({ initialActiveToolNames: ["codemode"], resourceLoader });
+		await harness.session.bindExtensions({ uiContext: createTestUiContext() });
+		const result = await run(harness, `return await loadSkill("model-only")`);
+		expect(resultText(result)).toContain("Only the model loads me.");
 	});
 });
 

@@ -165,6 +165,14 @@ function validateDescription(description: unknown): string[] {
 	return errors;
 }
 
+/** Cap the listing text of a Claude skill at 1,536 characters with `…`. */
+function capClaudeDescription(text: string): string {
+	const trimmed = text.trim();
+	return trimmed.length > MAX_CLAUDE_DESCRIPTION_LENGTH
+		? `${trimmed.slice(0, MAX_CLAUDE_DESCRIPTION_LENGTH - 1)}…`
+		: trimmed;
+}
+
 /** Description check for Claude skills: required, no 1,024 limit (the combined text is capped instead). */
 function validateClaudeDescription(description: unknown): string[] {
 	return typeof description !== "string" || description.trim() === "" ? ["description is required"] : [];
@@ -507,10 +515,7 @@ function loadSkillFromFile(
 	if (claudeInfo) {
 		const whenToUse = typeof frontmatter.when_to_use === "string" ? frontmatter.when_to_use.trim() : "";
 		const combined = whenToUse ? `${description.trim()} ${whenToUse}` : description;
-		skill.description =
-			combined.length > MAX_CLAUDE_DESCRIPTION_LENGTH
-				? `${combined.slice(0, MAX_CLAUDE_DESCRIPTION_LENGTH - 1)}…`
-				: combined;
+		skill.description = capClaudeDescription(combined);
 		skill.claude = {
 			origin: claudeInfo.origin,
 			...(claudeInfo.plugin ? { plugin: claudeInfo.plugin } : {}),
@@ -728,19 +733,26 @@ export function loadSkills(options: LoadSkillsOptions): LoadSkillsResult {
 		const skippedNative: string[] = [];
 		const skippedClaude: string[] = [];
 		const renamed = new Map<string, string[]>();
+		const addWarnings = (key: string, list: ResourceDiagnostic[]) => {
+			if (list.length > 0) warnings.set(key, [...(warnings.get(key) ?? []), ...list]);
+		};
 
 		for (const candidate of found.candidates) {
 			const result = loadClaudeCandidate(candidate);
 			const key = candidate.origin === "user" ? "user" : `plugin ${candidate.plugin}`;
-			if (result.diagnostics.length > 0) warnings.set(key, [...(warnings.get(key) ?? []), ...result.diagnostics]);
 			const loaded = result.skill;
-			if (!loaded) continue;
-			out.push(...result.notices);
+			if (!loaded) {
+				addWarnings(key, result.diagnostics);
+				continue;
+			}
+			// Decide exclusion and duplicates first, so a skill that is left out produces no warnings.
 			const plugin = loaded.claude?.plugin;
 			if (excluded.has(loaded.name) || (plugin && excluded.has(`${plugin}:${loaded.name}`))) continue;
 			// Skip silently a file already loaded (the same skill through a symlink).
 			const realPath = getResourcePathKey(loaded.filePath);
 			if (realPathSet.has(realPath)) continue;
+			addWarnings(key, result.diagnostics);
+			out.push(...result.notices);
 
 			let skill = loaded;
 			if (skillMap.has(skill.name) && plugin && skill.claude) {
@@ -751,7 +763,7 @@ export function loadSkills(options: LoadSkillsOptions): LoadSkillsResult {
 					skill = {
 						...skill,
 						name: newName,
-						description: `[${plugin}:${skill.name}] ${skill.description}`,
+						description: capClaudeDescription(`[${plugin}:${skill.name}] ${skill.description}`),
 						claude: { ...skill.claude, originalName: skill.name },
 					};
 				}

@@ -175,9 +175,9 @@ function resolvePluginRoots(id: string, installPath: string, diagnostics: Resour
 					const realRoot = safeRealpath(installPath);
 					for (const entry of entries as string[]) {
 						const resolved = resolve(installPath, entry);
-						const inside =
-							isPathWithin(resolve(installPath), resolved) && isPathWithin(realRoot, safeRealpath(resolved));
-						if (inside) {
+						// A path that does not exist is skipped silently (no skills there, and no symlink to judge).
+						if (!existsSync(resolved)) continue;
+						if (isPathWithin(realRoot, safeRealpath(resolved))) {
 							roots.push(resolved);
 						} else {
 							diagnostics.push({

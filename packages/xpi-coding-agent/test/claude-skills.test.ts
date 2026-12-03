@@ -482,6 +482,45 @@ describe("frontmatter", () => {
 	});
 });
 
+describe("warnings of skills that are left out", () => {
+	it("an excluded skill and a hand-linked duplicate of a native skill produce no warning", () => {
+		const native = join(root, "native");
+		writeSkill(join(native, "cs-101"), "cs-101", "context: fork\n");
+		mkdirSync(join(claudeDir, "skills"), { recursive: true });
+		symlinkSync(join(native, "cs-101"), join(claudeDir, "skills", "cs-101"));
+		userSkill("skipme", "context: fork\nhooks: {}\n", "Run !`ls`");
+		userSkill("Bad_Name");
+		const result = load({ user: true, exclude: ["skipme", "Bad_Name"] }, [native]);
+		// only the native skill's own warning-free load; nothing from the Claude copies
+		expect(result.diagnostics).toEqual([]);
+	});
+});
+
+describe("plugin manifest paths that do not exist", () => {
+	it("are skipped silently, also when installPath is behind a symlink", () => {
+		const real = pluginDir("real");
+		writeSkill(join(real, "skills", "kept"), "kept");
+		mkdirSync(join(real, ".claude-plugin"), { recursive: true });
+		writeFileSync(join(real, ".claude-plugin", "plugin.json"), JSON.stringify({ skills: ["./missing"] }));
+		const link = join(root, "cache", "link");
+		symlinkSync(real, link);
+		registerPlugins([{ id: "l@m", installPath: link }]);
+		const result = load({ plugins: true });
+		expect(names(result.skills)).toEqual(["kept"]);
+		expect(result.diagnostics).toEqual([]);
+	});
+
+	it("a renamed plugin skill is capped at 1,536 characters after the prefix", () => {
+		userSkill("big");
+		const dir = pluginDir("capp");
+		writeSkill(join(dir, "skills", "big"), "big", "", "Body.", "d".repeat(1530));
+		registerPlugins([{ id: "capp@m", installPath: dir }]);
+		const renamed = load().skills.find((s) => s.name === "capp-big");
+		expect(renamed?.description).toHaveLength(1536);
+		expect(renamed?.description.startsWith("[capp:big] ")).toBe(true);
+	});
+});
+
 describe("aggregation", () => {
 	it("folds 10 bad-named skills of one source into one warning line", () => {
 		for (let i = 0; i < 10; i++) writeSkill(join(claudeDir, "skills", `Bad_${i}`), `Bad_${i}`);
