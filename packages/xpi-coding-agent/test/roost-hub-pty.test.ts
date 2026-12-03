@@ -319,6 +319,9 @@ describe.skipIf(!existsSync(CLI) || process.platform === "win32")(
 		it("spec 02: /schedule adds a schedule; /schedule lists it, Enter runs it now; the run is marked in its row", async () => {
 			const t = terminal(["roost", "hub", work]);
 			await t.until("xpi agents");
+			// the hub draws before the daemon's list arrives ("connecting to the background service…"); /schedule
+			// needs that connection and a refusal (only a 4 s notice) leaves the text in the box, so wait for it
+			await t.until(/0 needs input · 0 working · 0 completed/);
 			await t.send("/schedule ask manual say scheduled hello");
 			await t.send(KEY.enter);
 			await t.until("schedule ask: manual · runs when asked");
