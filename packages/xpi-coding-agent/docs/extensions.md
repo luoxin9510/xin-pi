@@ -623,12 +623,12 @@ pi.on("session_shutdown", async (event, ctx) => {
 
 Fired before a run starts, after input handling and expansion. Can inject a message and/or modify the system prompt.
 
-`event.messageType` says what started the run: `"user"` for a prompt or `pi.sendUserMessage()`, with `prompt` and `images`; `"custom"` for `pi.sendMessage(..., { triggerTurn: true })` while idle, with the starting `message` and no `prompt`; `"continue"` for `/continue` (a message after a cut-off run is still `"user"`), with neither `prompt` nor `message`. The exported `BeforeAgentStartEvent` union includes `BeforeAgentStartContinueEvent` for this case.
+`event.messageType` says what started the run: `"user"` for a prompt or `pi.sendUserMessage()`, with `prompt`, `images` and `source` (`"interactive"` typed, `"rpc"`, or `"extension"` for `pi.sendUserMessage()`); `"custom"` for `pi.sendMessage(..., { triggerTurn: true })` while idle, with the starting `message` and no `prompt`; `"continue"` for `/continue` (a message after a cut-off run is still `"user"`), with neither `prompt` nor `message`. The exported `BeforeAgentStartEvent` union includes `BeforeAgentStartContinueEvent` for this case.
 
 ```typescript
 pi.on("before_agent_start", async (event, ctx) => {
   // event.messageType - "user" | "custom" | "continue"
-  // event.prompt, event.images - user's prompt text and images (messageType "user")
+  // event.prompt, event.images, event.source - user's prompt text and images (messageType "user")
   // event.message - the custom message that starts the run (messageType "custom")
   // event.systemPrompt - current chained system prompt for this handler
   //   (includes changes from earlier before_agent_start handlers)
@@ -1374,9 +1374,9 @@ pi.on("tool_result", async (event, ctx) => {
 });
 ```
 
-### ctx.isIdle() / ctx.abort() / ctx.hasPendingMessages()
+### ctx.isIdle() / ctx.isBashRunning() / ctx.abort() / ctx.hasPendingMessages()
 
-Control flow helpers. `ctx.isIdle()` is false while Pi is processing an agent run, automatic retry, auto-compaction retry, or queued continuation.
+Control flow helpers. `ctx.isIdle()` is false while Pi is processing an agent run, automatic retry, auto-compaction retry, or queued continuation. It ignores a `!` bash command the user typed: `ctx.isBashRunning()` tells whether one runs (Esc aborts it, so an extension that acts on Esc should leave it alone).
 
 ### ctx.shutdown()
 

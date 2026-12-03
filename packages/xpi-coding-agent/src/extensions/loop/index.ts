@@ -5,30 +5,41 @@
 // expanded for those). A tick never steers into a running turn and never catches up: a slot that came due while the
 // session was busy fires once at the settle, and a slot that came due while the previous tick still ran is skipped.
 //
-// Part 1: fixed intervals only. A self-paced loop (`/loop <prompt>`) is refused until `loop_next` exists.
+// Fixed loops run on anchored slots; a self-paced loop (`/loop <prompt>`) is paced by the model through `loop_next`, and
+// Esc on an empty prompt stops one that waits. Quiet checks (noop runs) fold into one line in the chat (`quiet.ts`).
 // Not in subagents: a child is not a session anyone loops.
 
-import type { AssistantMessage } from "xpi-ai";
+import { Type } from "typebox";
+import { type AssistantMessage, getPromptCacheTtlMs } from "xpi-ai";
+import { getKeybindings, isKeyRelease, Text, type TUI } from "xpi-tui";
 import type { ExtensionAPI, ExtensionContext, SendResult } from "../../core/extensions/types.ts";
 import {
 	activeLoops,
+	clampDelaySeconds,
 	LOOP_CUSTOM_TYPE,
 	LOOP_EVENT,
+	LOOP_NEXT_TOOL,
 	LOOP_TICK_TYPE,
 	type LoopData,
 	type LoopEndWhy,
 	type LoopUsage,
 	loopsOf,
 	nextSlot,
+	periodFor,
 	SESSION_BLOCKED_EVENT,
 } from "../../core/loops.ts";
+
 import { BUILTIN_SLASH_COMMANDS } from "../../core/slash-commands.ts";
 import { pendingWait, WAIT_EVENT } from "../../core/waits.ts";
+import { focusedOf, isPromptEditor } from "../roost/foreground.ts";
+import { agentViewOpen } from "../roost/view-state.ts";
 import { clockTime, shortDuration } from "../wait/parse.ts";
 import { type LoopLimits, parseLoop } from "./parse.ts";
-import { renderTick } from "./render.ts";
+import { type QuietTable, quietTable } from "./quiet.ts";
+import { createTickRenderer, nothing } from "./render.ts";
 import { readLoopSettings } from "./settings.ts";
 import {
+	guidanceText,
 	NOTE_LAST,
 	noteLate,
 	noteMissed,
@@ -81,9 +92,41 @@ function emptyUsage(): LoopUsage {
 
 const money = (cost: number): string => `$${cost.toFixed(cost < 1 ? 3 : 2)}`;
 
-export function createLoopExtension(clock: LoopClock = realClock) {
+/** What the extension asks of its host that a test replaces. */
+export interface LoopDeps {
+	/** Whether the prompt editor (not a picker, an overlay or the agent view) has the keyboard. Default: asks the TUI. */
+	editorFocused?: (ctx: ExtensionContext) => boolean;
+}
+
+const UNAVAILABLE = "No loop is active in this session; nothing was changed.";
+const PROBE_KEY = "xpi-loop-focus";
+
+export function createLoopExtension(clock: LoopClock = realClock, deps: LoopDeps = {}) {
 	return function loop(pi: ExtensionAPI) {
 		if (process.env.XPI_SUBAGENT_DEPTH) return;
+
+		/** The TUI, taken through a widget probe (the extension API has no getter for it), for the focus check. */
+		let tui: TUI | undefined;
+		const focused = deps.editorFocused ?? ((ctx: ExtensionContext) => defaultEditorFocused(ctx));
+		const defaultEditorFocused = (ctx: ExtensionContext): boolean => {
+			if (agentViewOpen()) return false;
+			if (!tui) {
+				ctx.ui.setWidget(
+					PROBE_KEY,
+					(t) => {
+						tui = t;
+						return { render: () => [], invalidate: () => {} };
+					},
+					{ placement: "belowEditor" },
+				);
+			}
+			return isPromptEditor(focusedOf(tui));
+		};
+		/** The pace the model asked for with `loop_next` in the run that is going; written at its end. */
+		let requested: { id: string; stop?: true; delayMs?: number; reason?: string; noop?: boolean } | undefined;
+		/** The quiet-tick view of the session's loops, read by the tick renderer on every frame. */
+		let quiet: QuietTable = new Map();
+		let stopEsc: (() => void) | undefined;
 
 		/** The session's current context, for timers. */
 		let current: ExtensionContext | undefined;
@@ -95,7 +138,7 @@ export function createLoopExtension(clock: LoopClock = realClock) {
 		/** A tick handed to pi whose send has not said how it went. */
 		let sending: { id: string; n: number; startLen: number; watch: unknown } | undefined;
 		/** The tick whose run is going (claimed when its send says `started`). `counted` is how far its usage is summed. */
-		let running: { id: string; n: number; startLen: number; counted: number } | undefined;
+		let running: { id: string; n: number; startLen: number; counted: number; completed?: boolean } | undefined;
 		/** The header of a template tick that is being sent, put after its user message by `before_agent_start`. */
 		let pendingHeader: { customType: string; content: string; display: boolean; details: unknown } | undefined;
 		/** Starts that failed in a row. */
@@ -242,6 +285,12 @@ export function createLoopExtension(clock: LoopClock = realClock) {
 		const intervalText = (l: LoopData): string =>
 			l.kind === "fixed" && l.everyMs !== undefined ? `fixed ${shortDuration(l.everyMs)}` : "self-paced";
 
+		/** `fires every 4m45s (just under the 5m cache)` for an interval shortened to the cache lifetime. */
+		const cacheNote = (l: LoopData): string =>
+			l.everyMs !== undefined && l.periodMs !== undefined && l.periodMs !== l.everyMs
+				? `fires every ${shortDuration(l.periodMs)} (just under the ${shortDuration(l.periodMs + 15_000)} cache)`
+				: "";
+
 		const quote = (prompt: string): string => {
 			const flat = prompt.replace(/\s+/g, " ");
 			return `"${flat.length > 28 ? `${flat.slice(0, 27)}…` : flat}"`;
@@ -259,11 +308,11 @@ export function createLoopExtension(clock: LoopClock = realClock) {
 					: l.nextAt === undefined
 						? "not paced yet"
 						: `next ${clockTime(l.nextAt, now)}`;
-			return `${head} run ${l.iterations}/${l.maxIterations}  ${next}  skipped ${l.skipped}   cost ${money(l.usage.cost)}  (until ${clockTime(l.expiresAt, now)})`;
+			return `${head} run ${l.iterations}/${l.maxIterations}  ${next}  skipped ${l.skipped}   cost ${money(l.usage.cost)}  (until ${clockTime(l.expiresAt, now)})${cacheNote(l) ? `  ${cacheNote(l)}` : ""}`;
 		};
 
 		const startedText = (l: LoopData, now: number): string =>
-			`Loop ${l.id} started: every ${shortDuration(l.everyMs ?? 0)}, until ${clockTime(l.expiresAt, now)} or ${l.maxIterations} runs. First run now. /loop stop to end it.`;
+			`Loop ${l.id} started: ${l.kind === "self" ? "self-paced (the model picks the delay)" : `every ${shortDuration(l.everyMs ?? 0)}${cacheNote(l) ? ` (${cacheNote(l)})` : ""}`}, until ${clockTime(l.expiresAt, now)} or ${l.maxIterations} runs. First run now. /loop stop to end it.`;
 
 		// ------------------------------------------------------------------------------------------------ ticks
 
@@ -391,7 +440,7 @@ export function createLoopExtension(clock: LoopClock = realClock) {
 				() =>
 					guarded(gen, (latestCtx) => {
 						if (sending?.id !== id || sending.n !== n) return;
-						if (!latestCtx.isIdle()) {
+						if (!latestCtx.isIdle() || dialogs > 0) {
 							sending.watch = watchSend(gen, id, n);
 							return;
 						}
@@ -431,6 +480,10 @@ export function createLoopExtension(clock: LoopClock = realClock) {
 				now,
 				notes,
 				task: "below",
+				// byte-stable per model: only the cache lifetime varies
+				...(l.kind === "self"
+					? { guidance: guidanceText(ctx.model ? getPromptCacheTtlMs(ctx.model, undefined) : undefined) }
+					: {}),
 			};
 			const startLen = ctx.sessionManager.getBranch().length;
 			const gen = generation;
@@ -451,7 +504,7 @@ export function createLoopExtension(clock: LoopClock = realClock) {
 				// The template is the user message; the header follows it in the same request (`before_agent_start`).
 				pendingHeader = {
 					customType: LOOP_TICK_TYPE,
-					content: tickHeader({ ...info, task: "above" }),
+					content: `${tickHeader({ ...info, task: "above" })}${info.guidance ? `\n${info.guidance}` : ""}`,
 					display: true,
 					details,
 				};
@@ -483,7 +536,16 @@ export function createLoopExtension(clock: LoopClock = realClock) {
 						? "something handled it before the model saw it"
 						: "it joined a run that was already going";
 			failures++;
-			const back: LoopData = { ...l, iterations: Math.max(0, l.iterations - 1), skipped: l.skipped + 1 };
+			// The snapshot is the one of run n-1 again, so it keeps that run's quiet streak. A self-paced loop has no slot to come back to: it is paced again from its
+			// last delay, or it would wait for a next time nobody sets and never reach the failure limit.
+			const back: LoopData = {
+				...l,
+				iterations: Math.max(0, l.iterations - 1),
+				skipped: l.skipped + 1,
+				...(l.kind === "self" && l.nextAt === undefined
+					? { nextAt: clock.now() + (l.lastDelayMs ?? DEFAULT_REPACE_MS) }
+					: {}),
+			};
 			if (failures >= MAX_START_FAILURES) {
 				end(
 					ctx,
@@ -512,10 +574,10 @@ export function createLoopExtension(clock: LoopClock = realClock) {
 					"error",
 				);
 			}
-			if (cmd.pace === "self") {
+			if (cmd.pace === "self" && !pi.getActiveTools().includes(LOOP_NEXT_TOOL)) {
 				return say(
 					ctx,
-					"/loop: self-paced loops come in the next step. Give an interval for now, as /loop 5m <prompt>.",
+					"/loop: the loop_next tool is not active in this session, so a self-paced loop could never pace itself. Use an interval, or turn the tool on.",
 					"error",
 				);
 			}
@@ -534,17 +596,20 @@ export function createLoopExtension(clock: LoopClock = realClock) {
 			if (typeof kind === "string") return say(ctx, `/loop: ${kind}`, "error");
 			const now = clock.now();
 			const every = cmd.everyMs ?? 0;
+			const fixed = cmd.pace === "fixed";
+			// An interval near the model's cache lifetime fires just under it (spec P5); the model is not looked at again.
+			const period = fixed
+				? periodFor(every, ctx.model ? getPromptCacheTtlMs(ctx.model, undefined) : undefined)
+				: undefined;
 			const l: LoopData = {
 				id: `L${loopsOf(entriesOf(ctx)).length + 1}`,
 				state: "active",
-				kind: "fixed",
+				kind: fixed ? "fixed" : "self",
 				prompt: cmd.prompt,
 				startedAt: now,
 				expiresAt: now + (cmd.forMs ?? settings.expiryHours * 3_600_000),
 				maxIterations: cmd.max ?? settings.maxIterations,
-				everyMs: every,
-				periodMs: every,
-				anchor: now,
+				...(fixed ? { everyMs: every, periodMs: period, anchor: now } : {}),
 				nextAt: now,
 				owner: ctx.sessionManager.getSessionId(),
 				iterations: 0,
@@ -622,7 +687,88 @@ export function createLoopExtension(clock: LoopClock = realClock) {
 			},
 		});
 
-		pi.registerMessageRenderer(LOOP_TICK_TYPE, renderTick);
+		pi.registerMessageRenderer(
+			LOOP_TICK_TYPE,
+			createTickRenderer(() => quiet),
+		);
+
+		// The model's only part in a self-paced loop: say when it comes back, or stop. Registered once, in every session
+		// (the tool list is part of the cached prefix, so it never changes mid-session); with no loop it does nothing.
+		pi.registerTool({
+			name: LOOP_NEXT_TOOL,
+			label: "Loop",
+			effect: "read",
+			renderShell: "self",
+			description: [
+				"Set when the user's `/loop` runs again, or stop it. Call it as the last thing you do in a loop run (a run that ends",
+				"without it ends the loop). `delaySeconds` is clamped to 60-3600. `reason`: one short sentence. `noop: true` means this",
+				"run changed nothing and you have nothing new to say: say nothing else in your reply. `stop: true` ends the loop (use it",
+				"when the task is done or can no longer progress). Only the user's `/loop` starts a loop: you cannot start one. If no",
+				"loop is active this tool does nothing.",
+			].join(" "),
+			parameters: Type.Object({
+				// delaySeconds and reason are optional in the schema only because stop: true needs neither; execute() requires
+				// delaySeconds when stop is not true.
+				delaySeconds: Type.Optional(
+					Type.Integer({ description: "Seconds until the next run, 60 to 3600. Required unless stop is true." }),
+				),
+				reason: Type.Optional(
+					Type.String({ description: "One short sentence: why this delay. Shown to the user." }),
+				),
+				noop: Type.Optional(
+					Type.Boolean({ description: "True when this run changed nothing and you have nothing new to say." }),
+				),
+				stop: Type.Optional(Type.Boolean({ description: "True to end the loop now. Leave the other fields out." })),
+			}),
+			renderCall(args, theme) {
+				if (args.noop || (args.stop === undefined && args.delaySeconds === undefined)) return nothing;
+				const what = args.stop ? "stop" : `next in ${shortDuration((args.delaySeconds ?? 0) * 1000)}`;
+				return new Text(theme.fg("dim", `loop_next: ${what}${args.reason ? ` · ${args.reason}` : ""}`), 0, 0);
+			},
+			renderResult(result, _options, theme, context) {
+				// an error (no loop active, a missing delay) is shown; a recorded pace is not
+				if (!context.isError) return nothing;
+				const text = result.content.map((c) => (c.type === "text" ? c.text : "")).join("\n");
+				return new Text(theme.fg("error", text), 0, 0);
+			},
+			async execute(_id, params, _signal, _onUpdate, ctx) {
+				const fail = (text: string) => {
+					throw new Error(text);
+				};
+				const tick = running;
+				const l = tick ? latest(ctx, tick.id) : undefined;
+				if (!tick || !l || l.state !== "active" || !arms(ctx)) return fail(UNAVAILABLE);
+				if (l.kind !== "self") {
+					return fail(
+						params.stop
+							? `Loop ${l.id} is on a fixed schedule; only the user can stop it (/loop stop).`
+							: UNAVAILABLE,
+					);
+				}
+				const text = (t: string) => ({
+					content: [{ type: "text" as const, text: t }],
+					details: {},
+					terminate: false,
+				});
+				if (params.stop) {
+					requested = { id: l.id, stop: true };
+					return text(`Loop ${l.id} will end when this run ends.`);
+				}
+				if (params.delaySeconds === undefined) return fail("delaySeconds is required unless stop is true.");
+				const min = settingsOf(ctx).minIntervalSeconds;
+				const seconds = clampDelaySeconds(params.delaySeconds, min);
+				requested = {
+					id: l.id,
+					delayMs: seconds * 1000,
+					...(params.reason ? { reason: params.reason } : {}),
+					...(params.noop ? { noop: true } : {}),
+				};
+				const clamped = seconds !== params.delaySeconds ? ` (clamped to ${seconds}s)` : "";
+				return text(
+					`Loop ${l.id}: next run in ${shortDuration(seconds * 1000)} (${clockTime(clock.now() + seconds * 1000, clock.now())})${clamped}. Say nothing more.`,
+				);
+			},
+		});
 
 		// ---------------------------------------------------------------------------------------------- /session
 
@@ -661,7 +807,25 @@ export function createLoopExtension(clock: LoopClock = realClock) {
 			failures = 0;
 			skippedSinceTick = 0;
 			dialogs = 0;
+			requested = undefined;
+			quiet = quietTable(ctx.sessionManager.getBranch());
+			stopEsc?.();
+			stopEsc = undefined;
 			if (!settingsOf(ctx).enabled) return;
+			// Esc on an empty prompt stops a self-paced loop that is waiting (spec "Stopping", S9): the user's own key, key
+			// releases skipped, only while the prompt editor has the keyboard and nothing else is open.
+			if (ctx.hasUI) {
+				stopEsc = ctx.ui.onTerminalInput((data) => {
+					if (isKeyRelease(data) || !getKeybindings().matches(data, "app.interrupt")) return undefined;
+					const c = current;
+					if (!c) return undefined;
+					const l = activeLoops(entriesOf(c)).find((x) => x.kind === "self" && x.nextAt !== undefined);
+					if (!l || running || sending || deferred.has(l.id) || dialogs > 0) return undefined;
+					if (!c.isIdle() || c.isBashRunning() || !focused(c) || c.ui.getEditorText() !== "") return undefined;
+					end(c, l, "esc", `Loop ${l.id} stopped (Esc).`);
+					return { consume: true };
+				});
+			}
 			for (const warning of settingsOf(ctx).warnings) say(ctx, warning, "warning");
 			// A copy of a loop that another session runs (a fork, /bg-fork, the hub's fork) is that session's, not ours.
 			const sessionId = ctx.sessionManager.getSessionId();
@@ -700,6 +864,8 @@ export function createLoopExtension(clock: LoopClock = realClock) {
 
 		pi.on("session_shutdown", () => {
 			generation++;
+			stopEsc?.();
+			stopEsc = undefined;
 			stopTimers();
 			if (sending) clock.clearTimeout(sending.watch);
 			sending = undefined;
@@ -739,17 +905,41 @@ export function createLoopExtension(clock: LoopClock = realClock) {
 			if (event.outcome !== "completed") return undefined;
 			const tick = running;
 			if (!tick) return undefined;
-			let l = accounted(ctx) ?? latest(ctx, tick.id);
+			tick.completed = true;
+			const spent = accounted(ctx);
+			let l = spent ?? latest(ctx, tick.id);
 			if (!l) return undefined;
+			let changed = spent !== undefined;
+			// What the model asked of a self-paced loop (an aborted run's call never gets here: it is dropped).
+			const ask = requested;
+			if (ask && ask.id === l.id && l.state === "active") {
+				requested = undefined;
+				changed = true;
+				if (ask.stop) {
+					l = { ...l, state: "ended", endedAt: clock.now(), endedWhy: "model", nextAt: undefined };
+				} else if (ask.delayMs !== undefined) {
+					l = {
+						...l,
+						nextAt: clock.now() + ask.delayMs,
+						lastDelayMs: ask.delayMs,
+						paceReason: ask.reason,
+						quietStreak: ask.noop ? l.quietStreak + 1 : 0,
+					};
+				}
+			}
+			// the last of its runs ends the loop whatever pace it set
 			if (l.state === "active" && l.iterations >= l.maxIterations && tick.n >= l.maxIterations) {
 				l = { ...l, state: "ended", endedAt: clock.now(), endedWhy: "max", nextAt: undefined };
+				changed = true;
 			}
+			if (!changed) return undefined;
 			return { entries: [...event.entries, { type: "custom", customType: LOOP_CUSTOM_TYPE, data: l }] };
 		});
 
-		pi.on("agent_settled", (_event, ctx) => {
+		pi.on("agent_settled", (event, ctx) => {
 			current = ctx;
 			const tick = running;
+			requested = undefined;
 			if (tick) {
 				// What the run spent after the last boundary (an aborted run has none), then its end.
 				const spent = accounted(ctx);
@@ -758,8 +948,33 @@ export function createLoopExtension(clock: LoopClock = realClock) {
 				const l = latest(ctx, tick.id);
 				if (l?.state === "ended" && l.endedWhy === "max") {
 					say(ctx, `Loop ${l.id} ended after ${l.iterations} runs: ${END_TEXT.max}.`);
+				} else if (l?.state === "ended" && l.endedWhy === "model") {
+					say(
+						ctx,
+						`Loop ${l.id} ended after ${l.iterations} run${l.iterations === 1 ? "" : "s"}: ${END_TEXT.model}.`,
+					);
+				} else if (l?.state === "active" && l.kind === "self" && l.nextAt === undefined) {
+					if (tick.completed && !event.aborted) {
+						// P3: a run that did not say when to come back ends the loop (it bounds a forgetful model to one tick).
+						end(
+							ctx,
+							l,
+							"no-pace",
+							`Loop ${l.id} ended: the run did not say when to come back. (/loop to start it again.)`,
+						);
+					} else {
+						// P4: a run that was stopped or failed keeps the last delay (10 minutes when there was none), and is not
+						// a quiet one (the person may have interrupted it: it must stay visible).
+						const next = clock.now() + (l.lastDelayMs ?? DEFAULT_REPACE_MS);
+						write({ ...l, nextAt: next, quietStreak: 0 });
+						say(
+							ctx,
+							`Loop ${l.id}: the run did not complete (stopped or failed); next run ${clockTime(next, clock.now())}.`,
+						);
+					}
 				}
 			}
+			quiet = quietTable(ctx.sessionManager.getBranch());
 			updateStatus(ctx);
 			if (!arms(ctx)) return;
 			// After the settle (a run cannot start inside it).
@@ -769,7 +984,7 @@ export function createLoopExtension(clock: LoopClock = realClock) {
 
 		pi.on("before_agent_start", (event) => {
 			const header = pendingHeader;
-			if (!header || !sending || event.messageType !== "user") return undefined;
+			if (!header || !sending || event.messageType !== "user" || event.source !== "extension") return undefined;
 			pendingHeader = undefined;
 			return { message: header };
 		});

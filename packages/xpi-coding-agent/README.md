@@ -59,7 +59,7 @@ What xin-pi adds to pi:
   sleeping or polling in bash; when the wait ends it gets a note and goes on, and `/wait` shows or cancels it
   ([docs/wait.md](docs/wait.md)).
 - **Loops**: `/loop 5m check the deploy` runs a prompt again every interval inside the session, with its whole
-  conversation; it never interrupts a turn, has caps by default (1 minute, 1 loop, 24 hours, 100 runs), and `/loop list`
+  conversation (or `/loop <prompt>`, where the model picks the delay with `loop_next`); it never interrupts a turn, has caps by default (1 minute, 1 loop, 24 hours, 100 runs), and `/loop list`
   and `/loop stop` show and end it ([docs/loop.md](docs/loop.md)).
 - **Web search and fetch**: `web_search`, `web_fetch`, `web_read` and `web_check` search the web, read pages and PDFs as text and GitHub repositories, issues and pull requests (with `git` or `gh`), with no API key needed (Exa and DuckDuckGo; Brave, Tavily, Jina, SearXNG, OpenAI and Kimi logins and your own endpoints when configured); private networks are refused unless `web.allow` lists them ([docs/web.md](docs/web.md)).
 - **`/upstream`**: compares upstream pi with xin-pi and asks the model what is worth porting.

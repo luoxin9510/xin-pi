@@ -119,7 +119,7 @@ relative to the repo root; `coding-agent/` stands for `packages/xpi-coding-agent
     `test/xsession-*.test.ts`, `test/suite/xsession-*.test.ts`; by hand on real models `test/xsession-eval/`. User docs:
     [roost.md](../packages/xpi-coding-agent/docs/roost.md#messages-between-sessions).
   - `loop` (`src/extensions/loop/`, off with `-builtin:loop` or `loop.enabled: false`): `/loop <interval> <prompt>`, `/loop list`,
-    `/loop stop`. State is `xpi.loop` snapshots in the session file (`src/core/loops.ts`, which also holds the grammar the
+    `/loop stop`, self-paced loops through the `loop_next` tool (Esc stops a waiting one; `quiet.ts` folds quiet checks). State is `xpi.loop` snapshots in the session file (`src/core/loops.ts`, which also holds the grammar the
     roost command line uses to refuse a loop start from inside a session); a timer in the open session sends one message per
     run (`xpi.loop.tick`), through the busy rules in `loop/index.ts` (never steered, one catch-up, skip while the previous run
     goes). Core changes it needed: `pi.sendMessage`/`pi.sendUserMessage` return a `Promise<SendResult>`

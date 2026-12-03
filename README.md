@@ -54,7 +54,7 @@ to npm), environment variables are `XPI_*`, and these built-in extensions are ad
   session finds the wait again when it is reopened.
 - [loop](packages/xpi-coding-agent/docs/loop.md): `/loop 5m <prompt>` runs a prompt again every interval inside the session,
   with its whole conversation; caps by default (1 minute, 1 loop, 24 hours, 100 runs), never steers into a turn, fires once
-  for what a closed session missed, and only a person starts one. Fixed intervals first; `-builtin:loop` turns it off.
+  for what a closed session missed, and only a person starts one. Fixed intervals, or self-paced with `loop_next`; `-builtin:loop` turns it off.
 - [xsession](packages/xpi-coding-agent/docs/roost.md#messages-between-sessions): `ListAgents` and `SendMessage` between
   this user's xpi sessions on one machine (foreground and background). A message arrives between tool calls or starts a
   turn, framed as a teammate's and never as the owner's, with its tag escaped everywhere else and loops stopped by limits

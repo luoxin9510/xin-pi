@@ -116,6 +116,33 @@ export function nextSlot(loop: Pick<LoopData, "anchor" | "periodMs" | "everyMs" 
 	return anchor + (Math.floor((now - anchor) / period) + 1) * period;
 }
 
+/** The model-facing tool of a self-paced loop. */
+export const LOOP_NEXT_TOOL = "loop_next";
+export const LOOP_NEXT_MIN_S = 60;
+export const LOOP_NEXT_MAX_S = 3600;
+
+/**
+ * `loop_next`'s delay in seconds, clamped to `[max(60, min), max(3600, min)]` (`min` is `loop.minIntervalSeconds`, so a
+ * raised minimum raises the lower bound and the upper bound never drops below it).
+ */
+export function clampDelaySeconds(seconds: number, minIntervalSeconds: number): number {
+	const low = Math.max(LOOP_NEXT_MIN_S, minIntervalSeconds);
+	const high = Math.max(LOOP_NEXT_MAX_S, minIntervalSeconds);
+	return Math.min(high, Math.max(low, Math.round(seconds)));
+}
+
+/** How far under the cache lifetime a fixed interval near it is fired (spec P5). */
+export const CACHE_MARGIN_MS = 15_000;
+
+/**
+ * The period a fixed loop's slots use. An interval within 15 s of the model's cache lifetime fires at `ttl - 15 s`, so a
+ * run lands before the cache has expired; any other interval is used as typed.
+ */
+export function periodFor(everyMs: number, ttlMs: number | undefined): number {
+	if (ttlMs === undefined) return everyMs;
+	return everyMs >= ttlMs - CACHE_MARGIN_MS && everyMs <= ttlMs + CACHE_MARGIN_MS ? ttlMs - CACHE_MARGIN_MS : everyMs;
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // The command grammar (spec "Command grammar"). Pure.
 
