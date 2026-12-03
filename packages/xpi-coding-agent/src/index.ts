@@ -161,6 +161,7 @@ export type {
 	RunToolOptions,
 	SchemeContent,
 	SchemeHandler,
+	SendResult,
 	SessionBeforeCompactEvent,
 	SessionBeforeCompactResult,
 	SessionBeforeForkEvent,

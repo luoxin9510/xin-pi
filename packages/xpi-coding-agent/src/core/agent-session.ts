@@ -107,6 +107,7 @@ import {
 	type ReplacedSessionContext,
 	type RequestStartEvent,
 	type RunToolOptions,
+	type SendResult,
 	type SessionBeforeCompactResult,
 	type SessionBeforeTreeResult,
 	type SessionBoundaryDraft,
@@ -370,6 +371,16 @@ export interface ExtensionBindings {
 	shutdownHandler?: ShutdownHandler;
 	onError?: ExtensionErrorListener;
 }
+
+function sendErrorText(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
+
+/** What happened to a message sent with `pi.sendMessage()` or `pi.sendUserMessage()`. See `SendResult` in the extension types. */
+type SendResultSettle = ((result: SendResult) => void) & {
+	/** The send was deferred to the end of `agent_settled`: its result comes from the deferred step. */
+	defer(): void;
+};
 
 export type QueuedInputDisposition = "handled" | "queued";
 export type PromptDisposition = QueuedInputDisposition | "started";
@@ -2704,10 +2715,38 @@ export class AgentSession {
 	 * @throws Error if no model selected or no API key available (when not streaming)
 	 */
 	async prompt(text: string, options?: PromptOptions): Promise<void> {
+		await this._prompt(text, options);
+	}
+
+	/**
+	 * `prompt()` with an optional `settle` that is called once with how the prompt went (the send result of
+	 * `pi.sendUserMessage`). A prompt made while `agent_settled` handlers run is deferred; `settle` is then called when the
+	 * deferred step runs, and an error of that step goes to `settle` and the extension error listeners.
+	 */
+	private async _prompt(text: string, inputOptions?: PromptOptions, settle?: SendResultSettle): Promise<void> {
 		if (this._isEmittingAgentSettled) {
-			this._deferredSettledActions.push(async () => await this.prompt(text, options));
+			settle?.defer();
+			this._deferredSettledActions.push(async () => {
+				try {
+					await this._prompt(text, inputOptions, settle);
+					settle?.({ started: false, outcome: "handled" });
+				} catch (error) {
+					if (!settle) throw error;
+					settle({ started: false, outcome: "failed", error: sendErrorText(error) });
+					this._reportSendError("send_user_message", error);
+				}
+			});
 			return;
 		}
+		const options: PromptOptions | undefined = settle
+			? {
+					...inputOptions,
+					preflightResult: (disposition) => {
+						inputOptions?.preflightResult?.(disposition);
+						settle({ started: disposition === "started", outcome: disposition });
+					},
+				}
+			: inputOptions;
 		const expandPromptTemplates = options?.expandPromptTemplates ?? true;
 		const preflightResult = options?.preflightResult;
 		// `/continue` is built in and comes first: never queued while streaming or compacting, never thrown for a run
@@ -3040,6 +3079,15 @@ export class AgentSession {
 		message: Pick<CustomMessage<T>, "customType" | "content" | "display" | "details">,
 		options?: { triggerTurn?: boolean; deliverAs?: "steer" | "followUp" | "nextTurn" },
 	): Promise<void> {
+		await this._sendCustomMessage(message, options);
+	}
+
+	/** `sendCustomMessage()` with an optional `settle` called once with the send result (see `_prompt`). */
+	private async _sendCustomMessage<T = unknown>(
+		message: Pick<CustomMessage<T>, "customType" | "content" | "display" | "details">,
+		options?: { triggerTurn?: boolean; deliverAs?: "steer" | "followUp" | "nextTurn" },
+		settle?: SendResultSettle,
+	): Promise<void> {
 		const appMessage = {
 			role: "custom" as const,
 			customType: message.customType,
@@ -3051,26 +3099,42 @@ export class AgentSession {
 		} satisfies CustomMessage<T>;
 		if (options?.deliverAs === "nextTurn") {
 			this._pendingNextTurnMessages.push(appMessage);
+			settle?.({ started: false, outcome: "queued" });
 		} else if (this.isStreaming && options?.triggerTurn !== false) {
 			if (options?.deliverAs === "followUp") {
 				this.agent.followUp(appMessage);
 			} else {
 				this.agent.steer(appMessage);
 			}
+			settle?.({ started: false, outcome: "queued" });
 		} else if (options?.triggerTurn) {
 			if (this._isEmittingAgentSettled) {
-				this._deferredSettledActions.push(async () => await this.sendCustomMessage(message, options));
+				settle?.defer();
+				this._deferredSettledActions.push(async () => {
+					try {
+						await this._sendCustomMessage(message, options, settle);
+						settle?.({ started: false, outcome: "handled" });
+					} catch (error) {
+						if (!settle) throw error;
+						settle({ started: false, outcome: "failed", error: sendErrorText(error) });
+						this._reportSendError("send_message", error);
+					}
+				});
 				return;
 			}
-			await this._startRun({ messageType: "custom", message: appMessage });
+			await this._startRun({ messageType: "custom", message: appMessage }, () =>
+				settle?.({ started: true, outcome: "started" }),
+			);
 		} else if (this.isStreaming) {
 			// Appending now would put the message between an assistant tool call and its
 			// result, which providers that validate message order reject on replay. Defer
 			// to the end of the turn. Nothing is emitted yet: message events must not
 			// describe messages the session tree does not contain.
 			this._pendingCustomMessages.push(appMessage);
+			settle?.({ started: false, outcome: "appended" });
 		} else {
 			this._appendCustomMessage(appMessage);
+			settle?.({ started: false, outcome: "appended" });
 		}
 	}
 
@@ -3112,6 +3176,15 @@ export class AgentSession {
 		content: string | (TextContent | ImageContent)[],
 		options?: { deliverAs?: "steer" | "followUp"; expandPromptTemplates?: boolean },
 	): Promise<void> {
+		await this._sendUserMessage(content, options);
+	}
+
+	/** `sendUserMessage()` with an optional `settle` called once with the send result (see `_prompt`). */
+	private async _sendUserMessage(
+		content: string | (TextContent | ImageContent)[],
+		options?: { deliverAs?: "steer" | "followUp"; expandPromptTemplates?: boolean },
+		settle?: SendResultSettle,
+	): Promise<void> {
 		// Normalize content to text string + optional images
 		let text: string;
 		let images: ImageContent[] | undefined;
@@ -3132,12 +3205,56 @@ export class AgentSession {
 			if (images.length === 0) images = undefined;
 		}
 
-		await this.prompt(text, {
-			expandPromptTemplates: options?.expandPromptTemplates ?? false,
-			streamingBehavior: options?.deliverAs,
-			images,
-			source: "extension",
+		await this._prompt(
+			text,
+			{
+				expandPromptTemplates: options?.expandPromptTemplates ?? false,
+				streamingBehavior: options?.deliverAs,
+				images,
+				source: "extension",
+			},
+			settle,
+		);
+	}
+
+	/**
+	 * Run a send for an extension and give back its result. Never rejects: a throw becomes `failed` (and goes to the
+	 * extension error listeners, as before). Resolves once, at the first outcome the send reports; a send that returns
+	 * without reporting one was consumed by a command and counts as `handled`.
+	 */
+	private _sendForExtension(
+		event: "send_message" | "send_user_message",
+		send: (settle: SendResultSettle) => Promise<void>,
+	): Promise<SendResult> {
+		return new Promise<SendResult>((resolve) => {
+			let settled = false;
+			let deferred = false;
+			const settle: SendResultSettle = Object.assign(
+				(result: SendResult) => {
+					if (settled) return;
+					settled = true;
+					resolve(result);
+				},
+				{
+					defer: () => {
+						deferred = true;
+					},
+				},
+			);
+			send(settle).then(
+				() => {
+					if (!deferred) settle({ started: false, outcome: "handled" });
+				},
+				(error) => {
+					settle({ started: false, outcome: "failed", error: sendErrorText(error) });
+					this._reportSendError(event, error);
+				},
+			);
 		});
+	}
+
+	private _reportSendError(event: "send_message" | "send_user_message", error: unknown): void {
+		this._extensionRunner.emitError({ extensionPath: "<runtime>", event, error: sendErrorText(error) });
 	}
 
 	/**
@@ -4232,24 +4349,10 @@ export class AgentSession {
 
 		runner.bindCore(
 			{
-				sendMessage: (message, options) => {
-					this.sendCustomMessage(message, options).catch((err) => {
-						runner.emitError({
-							extensionPath: "<runtime>",
-							event: "send_message",
-							error: err instanceof Error ? err.message : String(err),
-						});
-					});
-				},
-				sendUserMessage: (content, options) => {
-					this.sendUserMessage(content, options).catch((err) => {
-						runner.emitError({
-							extensionPath: "<runtime>",
-							event: "send_user_message",
-							error: err instanceof Error ? err.message : String(err),
-						});
-					});
-				},
+				sendMessage: (message, options) =>
+					this._sendForExtension("send_message", (settle) => this._sendCustomMessage(message, options, settle)),
+				sendUserMessage: (content, options) =>
+					this._sendForExtension("send_user_message", (settle) => this._sendUserMessage(content, options, settle)),
 				appendEntry: (customType, data) => {
 					const entryId = this.sessionManager.appendCustomEntry(customType, data);
 					const entry = this.sessionManager.getEntry(entryId);

@@ -81,8 +81,8 @@ describe("ExtensionRunner", () => {
 	};
 
 	const extensionActions: ExtensionActions = {
-		sendMessage: () => {},
-		sendUserMessage: () => {},
+		sendMessage: async () => ({ started: false, outcome: "handled" }),
+		sendUserMessage: async () => ({ started: false, outcome: "handled" }),
 		appendEntry: () => {},
 		persistSession: () => {},
 		setSessionName: () => {},

@@ -161,6 +161,7 @@ export type {
 	SchemeContent,
 	SchemeHandler,
 	SendMessageHandler,
+	SendResult,
 	SendUserMessageHandler,
 	SessionBeforeCompactEvent,
 	SessionBeforeCompactResult,

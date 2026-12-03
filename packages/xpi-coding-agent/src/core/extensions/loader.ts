@@ -27,6 +27,7 @@ import type {
 	EntryRenderer,
 	Extension,
 	ExtensionAPI,
+	ExtensionContext,
 	ExtensionFactory,
 	ExtensionRuntime,
 	ExtensionVirtualModel,
@@ -390,6 +391,12 @@ function createExtensionAPI(
 			extension.entryRenderers.set(customType, renderer as EntryRenderer);
 		},
 
+		registerSessionInfo(key: string, lines: (ctx: ExtensionContext) => string[]): void {
+			assertActive();
+			extension.sessionInfo ??= new Map();
+			extension.sessionInfo.set(key, lines);
+		},
+
 		registerToolRenderer(resolver: ToolRendererResolver): void {
 			assertActive();
 			extension.toolRenderers ??= [];
@@ -404,14 +411,14 @@ function createExtensionAPI(
 		},
 
 		// Action methods - delegate to shared runtime
-		sendMessage(message, options): void {
+		sendMessage(message, options) {
 			assertActive();
-			runtime.sendMessage(message, options);
+			return runtime.sendMessage(message, options);
 		},
 
-		sendUserMessage(content, options): void {
+		sendUserMessage(content, options) {
 			assertActive();
-			runtime.sendUserMessage(content, options);
+			return runtime.sendUserMessage(content, options);
 		},
 
 		appendEntry(customType: string, data?: unknown): void {

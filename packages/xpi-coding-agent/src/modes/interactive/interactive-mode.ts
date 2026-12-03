@@ -7055,6 +7055,7 @@ export class InteractiveMode {
 		const heldPrefixStatus = this.session.heldPrefixStatus;
 		const model = this.session.model;
 		const selectedModelKey = `${model?.provider}/${model?.id}`;
+		const extensionSections = this.session.extensionRunner.getSessionInfo();
 		const renderInfo = (): string => {
 			let info = `${theme.bold("Session Info")}\n\n`;
 			if (sessionName) {
@@ -7114,6 +7115,10 @@ export class InteractiveMode {
 							? `\n${theme.fg("dim", "Cache Re-billed:")} $${cacheWaste.missedCost.toFixed(3)} ${theme.fg("dim", `(${detail})`)}`
 							: `\n${theme.fg("dim", "Cache Re-billed:")} ${detail}`;
 				}
+			}
+			// Sections extensions add (`pi.registerSessionInfo`), read when /session is shown.
+			for (const section of extensionSections) {
+				info += `\n${theme.bold(section.key)}\n${section.lines.map((line) => `  ${line}`).join("\n")}\n`;
 			}
 			return info;
 		};
