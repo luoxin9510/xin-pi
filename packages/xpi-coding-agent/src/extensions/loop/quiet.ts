@@ -30,7 +30,8 @@ export function quietTable(entries: readonly SessionEntry[]): QuietTable {
 	for (const [id, ticks] of perLoop) {
 		const views = new Map<number, QuietView>();
 		for (const [n, { q }] of ticks) {
-			if (q < 1) continue;
+			// quiet only when the streak grew by one since the tick before (an interrupted or failed run resets it)
+			if (q < 1 || q !== (ticks.get(n - 1)?.q ?? 0) + 1) continue;
 			if (q > 1) {
 				views.set(n, { head: false });
 				continue;

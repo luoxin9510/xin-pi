@@ -136,7 +136,7 @@ describe("loop_next: a self-paced loop", () => {
 		expect(l.state).toBe("active");
 		expect(l.lastDelayMs).toBe(300_000);
 		expect(l.nextAt).toBe(START + 300_000 + 300_000);
-		expect(t.notes.at(-1)).toMatch(/^Loop L1: the run was stopped; next run /);
+		expect(t.notes.at(-1)).toMatch(/^Loop L1: the run did not complete \(stopped or failed\); next run /);
 
 		const u = await setup();
 		const g2 = gate();
@@ -240,7 +240,10 @@ describe("loop_next: refusals and the unavailable text", () => {
 			(next: FauxResponseStep): FauxResponseStep =>
 			(context, options, state, model) => {
 				prompts.push(getCurrentSystemPrompt(context.messages) ?? "");
-				tools.push(JSON.stringify(t.harness.session.getActiveToolNames()));
+				// the tool definitions of the request: name, description and schema
+				tools.push(
+					JSON.stringify(t.harness.session.agent.state.tools.map((x) => [x.name, x.description, x.parameters])),
+				);
 				return typeof next === "function" ? next(context, options, state, model) : next;
 			};
 		t.harness.setResponses([
@@ -405,6 +408,67 @@ describe("loop_next: quiet ticks", () => {
 		expect(table?.get(5)).toMatchObject({ head: true, total: 1 });
 		// all five ticks are still in the session
 		expect(t.ticks()).toHaveLength(5);
+	});
+});
+
+describe("loop_next: failures and interruptions (review of part 2)", () => {
+	it("a self-paced tick whose start fails is paced again from the last delay, and three in a row end the loop", async () => {
+		const t = await setup({
+			template: true,
+			extra: (pi) =>
+				void pi.on("input", (event) =>
+					event.source === "extension" ? { action: "handled" } : { action: "continue" },
+				),
+		});
+		await t.harness.session.prompt("/loop /status api");
+		await t.idle();
+		expect(t.notes.some((n) => n.includes("did not start (something handled it before the model saw it)"))).toBe(
+			true,
+		);
+		// not stuck: it has a next time and can be stopped or retried
+		expect(t.loops()[0]).toMatchObject({ state: "active", iterations: 0, skipped: 1, nextAt: START + 10 * MIN });
+		await t.clock.advance(10 * MIN);
+		await t.idle();
+		expect(t.loops()[0]).toMatchObject({ state: "active", skipped: 2 });
+		await t.clock.advance(10 * MIN);
+		await t.idle();
+		expect(t.loops()[0]).toMatchObject({ state: "ended", endedWhy: "error" });
+		expect(t.notes.at(-1)).toContain("3 times in a row");
+	});
+
+	it("Esc does not steal the abort of a `!` bash command", async () => {
+		const t = await setup();
+		t.harness.setResponses([call({ delaySeconds: 600 }), t.reply("ok")]);
+		await t.harness.session.prompt("/loop check");
+		await t.idle();
+		Object.defineProperty(t.harness.session, "isBashRunning", { get: () => true });
+		expect(t.keys.map((h) => h("\x1b")).find((r) => r !== undefined)).toBeUndefined();
+		expect(t.loops()[0].state).toBe("active");
+	});
+
+	it("a quiet run followed by an interrupted one: the interrupted run stays visible", async () => {
+		const g = gate();
+		const t = await setup();
+		t.harness.setResponses([
+			call({ delaySeconds: 60, noop: true }),
+			t.reply(""),
+			async () => {
+				await g.opened;
+				return fauxAssistantMessage("never");
+			},
+		]);
+		await t.harness.session.prompt("/loop watch");
+		await t.idle();
+		await t.clock.advance(60_000);
+		await settle();
+		const stopped = t.harness.session.abort();
+		g.open();
+		await stopped;
+		await t.idle();
+		expect(t.loops()[0]).toMatchObject({ quietStreak: 0, iterations: 2 });
+		const table = quietTable(t.harness.sessionManager.getBranch()).get("L1");
+		expect(table?.get(1)).toMatchObject({ head: true, total: 1 });
+		expect(table?.has(2)).toBe(false);
 	});
 });
 

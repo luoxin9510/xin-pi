@@ -103,6 +103,7 @@ describe("ExtensionRunner", () => {
 	const extensionContextActions: ExtensionContextActions = {
 		getModel: () => undefined,
 		isIdle: () => true,
+		isBashRunning: () => false,
 		isProjectTrusted: () => true,
 		getSignal: () => undefined,
 		abort: () => {},

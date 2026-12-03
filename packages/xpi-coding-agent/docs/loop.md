@@ -50,7 +50,7 @@ One loop at a time by default (`loop.maxActive`); a second `/loop` is refused un
   `[max(60, min), max(3600, min)]`). The next run is due that long after the run **ends**. `reason` is one short sentence.
 - `noop: true` says the run changed nothing and the model has nothing new to say; `stop: true` ends the loop.
 - A run that ends **without** `loop_next` ends the loop (`no-pace`): a forgetful model costs one run.
-- A run you stop with Esc keeps the last delay (10 minutes when there was none) and the loop goes on. A `loop_next` call in
+- A run that is stopped (Esc) or fails keeps the last delay (10 minutes when there was none) and the loop goes on; it is never counted as a quiet check. A tick that does not start is paced again the same way, and three in a row end the loop. A `loop_next` call in
   a stopped run is dropped.
 - The tool is registered once, in every session (so the tool list, part of the cached prefix, never changes); with no
   active self-paced loop it answers "No loop is active in this session; nothing was changed." and does nothing. A fixed

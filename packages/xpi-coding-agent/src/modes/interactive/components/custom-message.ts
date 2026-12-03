@@ -68,7 +68,8 @@ export class CustomMessageComponent extends Container {
 	 */
 	override render(width: number): readonly string[] {
 		const lines = super.render(width);
-		if (this.customComponent && this.customComponent.render(width).length === 0) return [];
+		// only the spacer is left: the renderer showed nothing
+		if (this.customComponent && lines.length <= 1) return [];
 		return lines;
 	}
 

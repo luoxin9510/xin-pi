@@ -5,7 +5,8 @@
 // expanded for those). A tick never steers into a running turn and never catches up: a slot that came due while the
 // session was busy fires once at the settle, and a slot that came due while the previous tick still ran is skipped.
 //
-// Part 1: fixed intervals only. A self-paced loop (`/loop <prompt>`) is refused until `loop_next` exists.
+// Fixed loops run on anchored slots; a self-paced loop (`/loop <prompt>`) is paced by the model through `loop_next`, and
+// Esc on an empty prompt stops one that waits. Quiet checks (noop runs) fold into one line in the chat (`quiet.ts`).
 // Not in subagents: a child is not a session anyone loops.
 
 import { Type } from "typebox";
@@ -535,7 +536,17 @@ export function createLoopExtension(clock: LoopClock = realClock, deps: LoopDeps
 						? "something handled it before the model saw it"
 						: "it joined a run that was already going";
 			failures++;
-			const back: LoopData = { ...l, iterations: Math.max(0, l.iterations - 1), skipped: l.skipped + 1 };
+			// A failed start is not a quiet run. A self-paced loop has no slot to come back to: it is paced again from its
+			// last delay, or it would wait for a next time nobody sets and never reach the failure limit.
+			const back: LoopData = {
+				...l,
+				iterations: Math.max(0, l.iterations - 1),
+				skipped: l.skipped + 1,
+				quietStreak: 0,
+				...(l.kind === "self" && l.nextAt === undefined
+					? { nextAt: clock.now() + (l.lastDelayMs ?? DEFAULT_REPACE_MS) }
+					: {}),
+			};
 			if (failures >= MAX_START_FAILURES) {
 				end(
 					ctx,
@@ -715,8 +726,11 @@ export function createLoopExtension(clock: LoopClock = realClock, deps: LoopDeps
 				const what = args.stop ? "stop" : `next in ${shortDuration((args.delaySeconds ?? 0) * 1000)}`;
 				return new Text(theme.fg("dim", `loop_next: ${what}${args.reason ? ` · ${args.reason}` : ""}`), 0, 0);
 			},
-			renderResult() {
-				return nothing;
+			renderResult(result, _options, theme, context) {
+				// an error (no loop active, a missing delay) is shown; a recorded pace is not
+				if (!context.isError) return nothing;
+				const text = result.content.map((c) => (c.type === "text" ? c.text : "")).join("\n");
+				return new Text(theme.fg("error", text), 0, 0);
 			},
 			async execute(_id, params, _signal, _onUpdate, ctx) {
 				const fail = (text: string) => {
@@ -795,7 +809,7 @@ export function createLoopExtension(clock: LoopClock = realClock, deps: LoopDeps
 			skippedSinceTick = 0;
 			dialogs = 0;
 			requested = undefined;
-			quiet = quietTable(entriesOf(ctx));
+			quiet = quietTable(ctx.sessionManager.getBranch());
 			stopEsc?.();
 			stopEsc = undefined;
 			if (!settingsOf(ctx).enabled) return;
@@ -808,7 +822,7 @@ export function createLoopExtension(clock: LoopClock = realClock, deps: LoopDeps
 					if (!c) return undefined;
 					const l = activeLoops(entriesOf(c)).find((x) => x.kind === "self" && x.nextAt !== undefined);
 					if (!l || running || sending || deferred.has(l.id) || dialogs > 0) return undefined;
-					if (!c.isIdle() || !focused(c) || c.ui.getEditorText() !== "") return undefined;
+					if (!c.isIdle() || c.isBashRunning() || !focused(c) || c.ui.getEditorText() !== "") return undefined;
 					end(c, l, "esc", `Loop ${l.id} stopped (Esc).`);
 					return { consume: true };
 				});
@@ -950,14 +964,18 @@ export function createLoopExtension(clock: LoopClock = realClock, deps: LoopDeps
 							`Loop ${l.id} ended: the run did not say when to come back. (/loop to start it again.)`,
 						);
 					} else {
-						// P4: an aborted or failed run keeps the last delay (10 minutes when there was none).
+						// P4: a run that was stopped or failed keeps the last delay (10 minutes when there was none), and is not
+						// a quiet one (the person may have interrupted it: it must stay visible).
 						const next = clock.now() + (l.lastDelayMs ?? DEFAULT_REPACE_MS);
-						write({ ...l, nextAt: next });
-						say(ctx, `Loop ${l.id}: the run was stopped; next run ${clockTime(next, clock.now())}.`);
+						write({ ...l, nextAt: next, quietStreak: 0 });
+						say(
+							ctx,
+							`Loop ${l.id}: the run did not complete (stopped or failed); next run ${clockTime(next, clock.now())}.`,
+						);
 					}
 				}
 			}
-			quiet = quietTable(entriesOf(ctx));
+			quiet = quietTable(ctx.sessionManager.getBranch());
 			updateStatus(ctx);
 			if (!arms(ctx)) return;
 			// After the settle (a run cannot start inside it).

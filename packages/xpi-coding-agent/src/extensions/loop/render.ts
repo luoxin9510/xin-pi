@@ -1,5 +1,5 @@
-// How a tick looks in the conversation: one dim line, the whole message when expanded (spec xpi-loop, "Visibility").
-// (Folding of quiet ticks comes with `loop_next`.)
+// How a tick looks in the conversation: one dim line, the whole message when expanded (spec xpi-loop, "Visibility"); a
+// streak of quiet ticks is folded into the line of its first tick.
 
 import { Box, type Component, Text } from "xpi-tui";
 import type { MessageRenderer } from "../../core/extensions/types.ts";
