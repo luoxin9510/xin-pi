@@ -238,6 +238,23 @@ A wait the model asked for with `tools.wait` ([Waits](wait.md)) is a hidden cust
 
 `xpi.wait`: `{ id, at, wakeAt, reason, check? }` (times in epoch ms; with a `check`, `wakeAt` is the deadline and checks run at `at + k × everyMs`). `xpi.wake`: `{ id, at, why, output? }`, `why` one of `due`, `check`, `deadline`, `user`, `continue`, `cancel`, `blocked`; `output` is the last 50 lines of the last check. A wait is pending when the branch's last `xpi.wait` has no `xpi.wake` with its id anywhere in the session. `createBranchedSession` appends a `cancel` wake for a pending wait on the copied path.
 
+### Loops
+
+A loop started with `/loop` ([Loops](loop.md)) is a series of hidden custom entries `xpi.loop`, each a full snapshot of one
+loop; a loop's state is the **last** snapshot of its `id` in the whole file (not the branch, so `/tree` does not bring an
+ended loop back). A snapshot is written when the loop starts, when a run is sent (count and next time, before the run), at
+the run's end (usage, with the run's other end-of-run entries), when a slot is skipped and when the loop ends. The message
+the model reads for each run is a `custom_message` `xpi.loop.tick` (`display: true`, `details: { loopId, n, kind, at }`);
+a skill tick is a user message instead.
+
+```json
+{"type":"custom","customType":"xpi.loop","data":{"id":"L1","state":"active","kind":"fixed","prompt":"check the deploy","startedAt":1733227200000,"expiresAt":1733313600000,"maxIterations":100,"everyMs":300000,"periodMs":300000,"anchor":1733227200000,"nextAt":1733227500000,"owner":"0192...","iterations":1,"skipped":0,"quietStreak":0,"usage":{"runs":1,"input":812,"cacheRead":0,"cacheWrite":0,"output":64,"cost":0.004}}}
+```
+
+`state` is `active` or `ended` (`endedAt`, `endedWhy`: `stopped`, `model`, `esc`, `expired`, `max`, `command-gone`, `no-pace`,
+`condition`, `error`, `forked`, `disabled`). `owner` is the id of the session that started the loop: a copy of the file in
+another session ends the loop as `forked` when it opens.
+
 ### LabelEntry
 
 User-defined bookmark/marker on an entry.

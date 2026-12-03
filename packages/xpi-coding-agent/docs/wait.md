@@ -84,6 +84,8 @@ without starting a run.
 A model node may wait: its turn ending with a wait is not "ended without leaving" (no reminder, no halt), and when the
 wait ends the node is still current, on its model. See [Graph](graph.md).
 
+To repeat a prompt on a schedule instead of waiting once, see [Loops](loop.md): a pending wait holds a loop's runs until it ends.
+
 ## The entries
 
 See [Session File Format](session-format.md#waits): `xpi.wait`, `xpi.wake` and the `xpi.woke` note. A fork does not

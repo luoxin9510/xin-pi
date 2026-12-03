@@ -186,7 +186,7 @@ Resource paths in user settings resolve from the agent directory. Paths in proje
 
 Resource arrays support glob exclusions with `!pattern`, exact inclusion with `+path`, and exact exclusion with `-path`. Pi loads resources listed in both user-level and project settings.
 
-The built-in extensions are named `builtin:mcp`, `builtin:llama.cpp`, `builtin:codemode`, `builtin:tool-search`, `builtin:subagent`, `builtin:relay`, `builtin:graph`, `builtin:upstream`, `builtin:commit`, `builtin:checks`, `builtin:protect`, `builtin:memory`, `builtin:roost`, `builtin:wait`, and `builtin:web` in `extensions`. They load by default; `-builtin:mcp` disables one. A `+builtin:<name>` or `-builtin:<name>` entry in project settings overrides the user setting. `pi config` lists them under Built-in. `--no-extensions` disables them too, and `-e builtin:<name>` loads one explicitly; `-e` cannot disable one (`-e -builtin:<name>` is an error).
+The built-in extensions are named `builtin:mcp`, `builtin:llama.cpp`, `builtin:codemode`, `builtin:tool-search`, `builtin:subagent`, `builtin:relay`, `builtin:graph`, `builtin:upstream`, `builtin:commit`, `builtin:checks`, `builtin:protect`, `builtin:memory`, `builtin:roost`, `builtin:wait`, `builtin:loop`, and `builtin:web` in `extensions`. They load by default; `-builtin:mcp` disables one. A `+builtin:<name>` or `-builtin:<name>` entry in project settings overrides the user setting. `pi config` lists them under Built-in. `--no-extensions` disables them too, and `-e builtin:<name>` loads one explicitly; `-e` cannot disable one (`-e -builtin:<name>` is an error).
 
 ## Subagents
 
@@ -345,6 +345,23 @@ The `xsession` block configures the built-in `xsession` extension: `ListAgents`,
 | `xsession.mailboxDays` | number | `7` | User only. Days a message waits in the mailbox of an ended background session (1 to 30). The daemon reads it. |
 
 A change of `enabled` or `inbound` applies at the next `/reload` or start, not mid-session.
+
+### loop
+
+The `loop` block configures the built-in `loop` extension: `/loop` (see [Loops](loop.md)). `-builtin:loop` also turns it
+off. A project's settings can only tighten these values: a higher `minIntervalSeconds`, lower `maxActive`, `expiryHours`
+and `maxIterations`, and a project's `enabled: true` does not override your `false`. A value outside its range is clamped
+with a warning. `/loop` flags (`--max`, `--for`) override the defaults, never the ceilings.
+
+| Setting | Type | Default | Description |
+|---|---|---|---|
+| `loop.enabled` | boolean | `true` | Off: `/loop` says it is turned off and nothing is armed. |
+| `loop.minIntervalSeconds` | number | `60` | Shortest fixed interval, 10 to 86400. A shorter interval is rejected. |
+| `loop.maxActive` | number | `1` | Loops running at one time in a session, 1 to 5. |
+| `loop.expiryHours` | number | `24` | A loop's default lifetime, 1 to 720. `--for` may ask for more, up to 720. |
+| `loop.maxIterations` | number | `100` | A loop's default run limit, 1 to 1000. `--max` may ask for more, up to 1000. |
+
+A change applies at the next `/reload` or start.
 
 ## Updates and warnings
 

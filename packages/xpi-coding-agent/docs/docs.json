@@ -169,6 +169,10 @@
           "path": "graph.md"
         },
         {
+          "title": "Loops",
+          "path": "loop.md"
+        },
+        {
           "title": "Checks after edits",
           "path": "checks.md"
         },

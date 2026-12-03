@@ -118,6 +118,15 @@ relative to the repo root; `coding-agent/` stands for `packages/xpi-coding-agent
     machines and carriers, Claude Code interop, starting a session by message, `roost_spawn`, an MCP facade. Tests:
     `test/xsession-*.test.ts`, `test/suite/xsession-*.test.ts`; by hand on real models `test/xsession-eval/`. User docs:
     [roost.md](../packages/xpi-coding-agent/docs/roost.md#messages-between-sessions).
+  - `loop` (`src/extensions/loop/`, off with `-builtin:loop` or `loop.enabled: false`): `/loop <interval> <prompt>`, `/loop list`,
+    `/loop stop`. State is `xpi.loop` snapshots in the session file (`src/core/loops.ts`, which also holds the grammar the
+    roost command line uses to refuse a loop start from inside a session); a timer in the open session sends one message per
+    run (`xpi.loop.tick`), through the busy rules in `loop/index.ts` (never steered, one catch-up, skip while the previous run
+    goes). Core changes it needed: `pi.sendMessage`/`pi.sendUserMessage` return a `Promise<SendResult>`
+    (`agent-session.ts` `_sendForExtension`, `core/extensions/types.ts`), `pi.registerSessionInfo` for a `/session` section
+    (`runner.ts` `getSessionInfo`, `interactive-mode.ts`), the `xpi.session.blocked` event from `roost/foreground.ts`, and
+    `RoostCliOptions.refuseText` (`xpi-roost/src/cli.ts`) wired in `roost/cli.ts` and `roost/background.ts`. Spec:
+    `.scratch/xpi-loop/01-loop.md`; user docs `packages/xpi-coding-agent/docs/loop.md`.
   - `upstream` (`src/extensions/upstream/`, off with `-builtin:upstream`): `/upstream`, see below.
   - `commit` (`src/extensions/commit/`, off with `-builtin:commit`): `/commit [hint] [--yes]`. It builds a prompt from
     the staged diff (`context.ts`: lockfiles stat-only, diff capped at 60k characters, the commit section of

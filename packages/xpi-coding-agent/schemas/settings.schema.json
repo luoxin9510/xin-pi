@@ -1642,6 +1642,46 @@
       "additionalProperties": true,
       "description": "Settings of the built-in xsession extension (messages between sessions)."
     },
+    "loop": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Whether the built-in /loop is on (default true). A project's false applies; a project's true over a user's false does not. `-builtin:loop` also turns it off.",
+          "default": true
+        },
+        "minIntervalSeconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "The shortest fixed interval, in seconds, 10 to 86400 (default 60). A project can only raise it.",
+          "default": 60
+        },
+        "maxActive": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Loops running at one time in a session, 1 to 5 (default 1). A project can only lower it.",
+          "default": 1
+        },
+        "expiryHours": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "A loop's default lifetime in hours, 1 to 720 (default 24). `--for` may ask for more, up to 720. A project can only lower it.",
+          "default": 24
+        },
+        "maxIterations": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "A loop's default tick limit, 1 to 1000 (default 100). `--max` may ask for more, up to 1000. A project can only lower it.",
+          "default": 100
+        }
+      },
+      "additionalProperties": true,
+      "description": "Settings of the built-in loop extension (/loop)."
+    },
     "web": {
       "type": "object",
       "properties": {
