@@ -100,6 +100,10 @@ class FakeClient {
 	closed = false;
 	rows: JobRow[];
 	dispatchDelay = 0;
+	/** What a "stop" request runs before it answers (a slow host to stop). */
+	onStop: (() => void) | undefined;
+	/** A "stop" request answers only when this settles. */
+	stopGate: Promise<void> | undefined;
 	replyResult: unknown = { delivered: true, saved: false };
 	/** M43: what /log shows. */
 	log: RoostEvent[] = [];
@@ -163,6 +167,11 @@ class FakeClient {
 		if (op === "respawn") {
 			const a = args as { id?: string; ids?: string[] };
 			return { results: (a.ids ?? [a.id as string]).map((id) => ({ id, started: true })) };
+		}
+		if (op === "stop") {
+			this.onStop?.();
+			await this.stopGate;
+			return { id: (args as { id: string }).id };
 		}
 		if (op === "rm") return { id: (args as { id: string }).id };
 		if (op === "rename") return args;
@@ -1274,6 +1283,53 @@ describe("AgentView batch (M25)", () => {
 		view.handleInput("\x1b");
 		expect(done()).toBe(1);
 		view.dispose();
+	});
+
+	it("Ctrl+X: the 2 s to confirm the delete count from when the stop is done, not from the key", async () => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		try {
+			const { view, client } = setup([row({ id: "a", name: "one" })]);
+			await view.start();
+			// a host that takes 3 s to go, as on a loaded machine
+			client.onStop = () => vi.setSystemTime(Date.now() + 3000);
+			view.handleInput("\x18");
+			await sleep(10);
+			expect(view.render(100).join("\n")).toContain("stopping · Ctrl+X again to delete");
+			view.handleInput("\x18");
+			await sleep(10);
+			expect(client.requests.filter((r) => r.op === "rm").map((r) => (r.args as { id: string }).id)).toEqual(["a"]);
+			view.dispose();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("Ctrl+X pressed again while the stop runs deletes, and the stop's return neither re-arms nor hides the delete", async () => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		try {
+			const { view, client } = setup([row({ id: "a", name: "one" })]);
+			await view.start();
+			let release!: () => void;
+			client.stopGate = new Promise<void>((r) => {
+				release = r;
+			});
+			view.handleInput("\x18"); // the stop starts and waits
+			await sleep(10);
+			view.handleInput("\x18"); // again: delete, while the stop still runs
+			await sleep(10);
+			expect(view.render(100).join("\n")).toContain("deleted · one");
+			release();
+			await sleep(10);
+			const screen = view.render(100).join("\n");
+			expect(screen).toContain("deleted · one");
+			expect(screen).not.toContain("stopping");
+			view.handleInput("\x18"); // armed again would delete another row; none left, nothing is sent
+			await sleep(10);
+			expect(client.requests.filter((r) => r.op === "rm")).toHaveLength(1);
+			view.dispose();
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("M25 review: a peek acts on its row; folded marks are not acted on; ! and @ stay; a failed send gives the text back", async () => {

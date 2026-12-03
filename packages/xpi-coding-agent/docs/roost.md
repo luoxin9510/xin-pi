@@ -304,7 +304,7 @@ it is doing or its last result, its model and context use, what it spent, and it
 | in a peek: Enter / Alt+Enter | Send the reply: it joins the current work (as in xpi), or waits for it to end |
 | in a peek: 1…9 | On an empty reply, fill in the session's numbered choice |
 | in a peek: `/…` | Act on that session: `/stop`, `/respawn`, `/restart`, `/rm`, `/pin`, `/rename`, `/attach`, `/model`, `/thinking`, `/name`, `/compact`, `/continue`, `/log`, `/transcript`, the session's own commands, and xpi's (see below) |
-| Ctrl+X | Stop; again within 2 s deletes (on a group header: the group) |
+| Ctrl+X | Stop; again within 2 s of the prompt deletes (on a group header: the group) |
 | Ctrl+T, Ctrl+R | Pin or unpin (pinned sessions are never stopped for being idle), rename |
 | Ctrl+O | Mark the row (on a header: the group); typed text, `/model`, `/thinking`, Ctrl+X and Ctrl+T then act on every marked session |
 | Shift+↑ Shift+↓, Alt+↑ Alt+↓ | Move the row within its group, jump to the previous or next group |

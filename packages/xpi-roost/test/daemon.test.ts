@@ -15,7 +15,7 @@ import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DaemonClient, type DaemonError } from "../src/lib/client.ts";
 import { FrameDecoder, FrameType, parseJsonPayload } from "../src/lib/framing.ts";
-import { connectHost } from "../src/lib/hostclient.ts";
+import { connectHost, hostControl } from "../src/lib/hostclient.ts";
 import { TEST_DIR_PREFIX } from "../src/lib/orphans.ts";
 import { daemonSocketPath, jobDir } from "../src/lib/paths.ts";
 import { isAlive, processStartToken } from "../src/lib/proc.ts";
@@ -353,8 +353,16 @@ describe("daemon", () => {
 		const { id } = await first.client.request("dispatch", args("sleep 30"));
 		const workerPid = await waitFor(async () => (await find(first.client, id))?.pid ?? undefined);
 		const hostPid = readState(id)!.hostPid!;
-		// a host that is up (listening), then answers nothing and handles no signal but SIGKILL
-		await waitFor(() => existsSync(join(rt, `host-${id}.sock`)));
+		// a host that is up, then answers nothing and handles no signal but SIGKILL. The socket file shows at bind, and
+		// the kernel accepts connections from listen on, both before the host installs its SIGTERM handler: stopped
+		// then, a SIGTERM ends it and the daemon finds it gone instead of killing it. A control answer comes from the
+		// host's event loop, so the handler is in.
+		await waitFor(() =>
+			hostControl(join(rt, `host-${id}.sock`), "status").then(
+				() => true,
+				() => false,
+			),
+		);
 		process.kill(hostPid, "SIGSTOP");
 		try {
 			await first.client.request("shutdown", {});
