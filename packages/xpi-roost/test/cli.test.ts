@@ -28,6 +28,7 @@ beforeEach(() => {
 		delete process.env[k];
 	}
 	process.env.ROOST_PARENT_PID = String(process.pid);
+	refuseText = undefined;
 	agentDir = mkdtempSync(join(tmpdir(), `${TEST_DIR_PREFIX}cli-`));
 	made = [agentDir, runtimeDir(agentDir)];
 });
@@ -72,11 +73,15 @@ function fakeLaunch(input: ScheduleLaunchInput): DispatchArgs {
 
 let serviceCalls: string[][] = [];
 
+/** What xpi's `refuseText` hook is in these tests: a stand-in that refuses `/loop` starts from a session (the real one is tested in xpi-coding-agent). */
+let refuseText: ((text: string, env: NodeJS.ProcessEnv) => string | undefined) | undefined;
+
 async function roost(...argv: string[]): Promise<{ code: number; out: string; err: string }> {
 	let out = "";
 	let err = "";
 	const code = await runRoostCli(argv, {
 		scheduleLaunch: fakeLaunch,
+		...(refuseText ? { refuseText } : {}),
 		start: { agentDir, daemonEntry: DAEMON, hostEntry: HOST },
 		isDetachKey: (k) => k === "\x1a",
 		detachKeyName: "ctrl+z",
@@ -570,5 +575,41 @@ describe("phase 2: xpi roost schedule", () => {
 		expect((await roost("schedule", "rm", "s")).code).toBe(0);
 		expect(launches).toHaveLength(1);
 		expect(JSON.parse(readFileSync(join(roostHome(agentDir), "schedules.json"), "utf8"))).toEqual([]);
+	});
+
+	it("refuseText: reply, schedule add and schedule edit refuse text the hook refuses (spec xpi-loop B1); the hook sees the environment", async () => {
+		const seen: NodeJS.ProcessEnv[] = [];
+		refuseText = (text, env) => {
+			seen.push(env);
+			return /^\/loop( |$)/.test(text) && !/^\/loop (stop|list)$/.test(text) && env.XPI_SESSION_ID
+				? "loop start is refused here"
+				: undefined;
+		};
+		expect((await roost("schedule", "add", "s", "manual", "task")).code).toBe(0);
+		// a foreground session's shell: XPI_SESSION_ID only, no ROOST_* (so the schedule refusal of decision 8 does not apply)
+		process.env.XPI_SESSION_ID = "11111111-2222";
+		try {
+			const reply = await roost("reply", "nobody", "/loop 1m check");
+			expect(reply.code).toBe(1);
+			expect(reply.err).toContain("loop start is refused here");
+			const add = await roost("schedule", "add", "t", "manual", "/loop 1m check");
+			expect(add.code).toBe(1);
+			expect(add.err).toContain("loop start is refused here");
+			const edit = await roost("schedule", "edit", "s", "--task", "/loop 1m check");
+			expect(edit.code).toBe(1);
+			expect(edit.err).toContain("loop start is refused here");
+			// stop and list pass the hook: whatever fails after that is not its refusal
+			for (const text of ["/loop stop", "/loop list"]) {
+				const passed = await roost("reply", "nobody", text);
+				expect(passed.err).not.toContain("loop start is refused here");
+			}
+			expect((await roost("schedule", "add", "u", "manual", "plain task")).code).toBe(0);
+		} finally {
+			delete process.env.XPI_SESSION_ID;
+		}
+		// a person's terminal: no variable, no refusal
+		expect((await roost("schedule", "add", "v", "manual", "/loop 1m check")).code).toBe(0);
+		expect(seen.length).toBeGreaterThan(0);
+		refuseText = undefined;
 	});
 });

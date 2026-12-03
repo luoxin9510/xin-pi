@@ -21,7 +21,7 @@ import { ENV_SESSION_DIR, expandTildePath, getRoostEntries, VERSION } from "../.
 import { KeybindingsManager } from "../../core/keybindings.ts";
 import { getDefaultSessionDir } from "../../core/session-manager.ts";
 import { SettingsManager } from "../../core/settings-manager.ts";
-import { sessionTrust } from "./background.ts";
+import { refuseLoopStart, sessionTrust } from "./background.ts";
 import { loadHubMain } from "./hub.lazy.ts";
 import { BINARY_MESSAGE, PTY_HINT, ptyInstalled, roostUnavailable } from "./messages.ts";
 import { launchSettings } from "./settings.ts";
@@ -109,6 +109,7 @@ export async function runRoostCommand(
 		ptyHint: PTY_HINT,
 		ptyInstalled: (options.ptyInstalled ?? ptyInstalled)(),
 		scheduleLaunch: (input) => scheduleLaunch(input, { agentDir: options.agentDir }),
+		refuseText: refuseLoopStart,
 		hub: async (rest) => {
 			const { runHub } = await loadHubMain();
 			return runHub(rest, { cwd: process.cwd(), agentDir: options.agentDir });

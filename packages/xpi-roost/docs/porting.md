@@ -118,7 +118,9 @@ Rewrite the adapter (`builtin:roost`) for the host agent. Give the hub what `Age
 slash commands, each with how a peek runs it: `hub`, `screen`, `picker`, `confirm`, `reply`), `selfId` in a session the
 daemon runs, and `scheduleLaunch` (phase 2): a schedule's launch built as the host agent builds a new session's, with
 `{{run}}` where each run's session file name goes. `runRoostCli` takes the same `scheduleLaunch` for
-`xpi roost schedule add|edit`; without it, schedules cannot be made there.
+`xpi roost schedule add|edit`; without it, schedules cannot be made there. `runRoostCli` also takes `refuseText(text, env)`: a
+hook that returns a refusal for text about to become a session's prompt (`reply`, the task of `schedule add|edit`); xpi
+uses it to refuse a `/loop` start from inside a session. Without it nothing is refused.
 
 ## Building it, step by step
 

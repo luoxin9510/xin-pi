@@ -72,6 +72,12 @@ export interface RoostCliOptions {
 	 */
 	scheduleLaunch?: (input: ScheduleLaunchInput) => DispatchArgs;
 	/**
+	 * A refusal for text that is about to become a session's prompt: `reply`, and the task of `schedule add|edit`.
+	 * Returns the message to refuse with, or undefined to let it through. xpi supplies it (the loop-start guard,
+	 * spec xpi-loop B1): xpi-roost cannot parse what xpi's commands mean. None: nothing is refused.
+	 */
+	refuseText?: (text: string, env: NodeJS.ProcessEnv) => string | undefined;
+	/**
 	 * `daemon install|uninstall` and the service line of `daemon status`: the platform, the home directory and the
 	 * launchctl/systemctl runner (tests: fakes, so nothing touches the user's launchd or systemd).
 	 */
@@ -271,6 +277,7 @@ export async function runRoostCli(argv: string[], opts: RoostCliOptions): Promis
 	async function cmdReply(query: string | undefined, words: string[]): Promise<number> {
 		const text = words.join(" ").trim();
 		if (!text) throw new UsageError("reply needs text");
+		refuseTextIfAsked(text);
 		return withDaemon(async (c) => {
 			const row = await findRow(c, query);
 			// M51: sent again (once taken) when the answer is lost to a restart of the service
@@ -391,6 +398,12 @@ export async function runRoostCli(argv: string[], opts: RoostCliOptions): Promis
 			);
 	}
 
+	/** The `refuseText` hook's refusal of `text`, as an error. */
+	function refuseTextIfAsked(text: string): void {
+		const message = opts.refuseText?.(text, process.env);
+		if (message) throw new DaemonError(message, "in_session");
+	}
+
 	/** `--flag value` pairs taken out of the arguments; `--` ends them. */
 	function flags(args: string[], known: string[]): { values: Record<string, string>; rest: string[] } {
 		const values: Record<string, string> = {};
@@ -481,6 +494,7 @@ export async function runRoostCli(argv: string[], opts: RoostCliOptions): Promis
 				if (!split) throw new InputError(`not a rule: ${words.join(" ")}`);
 				const task = split.task;
 				if (!task.trim()) throw new UsageError("schedule add needs a task");
+				refuseTextIfAsked(task);
 				parseWhenOrUsage(split.when);
 				try {
 					checkTask(task);
@@ -512,6 +526,7 @@ export async function runRoostCli(argv: string[], opts: RoostCliOptions): Promis
 				const when = values.when === undefined ? undefined : normalizeWhen(values.when);
 				if (when !== undefined) parseWhenOrUsage(when);
 				if (values.task !== undefined) {
+					refuseTextIfAsked(values.task);
 					try {
 						checkTask(values.task);
 					} catch (err) {
