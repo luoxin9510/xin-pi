@@ -142,7 +142,7 @@ export interface HubCore {
 	/** How long the first requests on a new connection (subscribe, list) may take before the hub gives up on it, shows
 	 * an error and tries again (default 10 s, the wait `live()` allows). */
 	requestTimeoutMs?: number;
-	/** How long a command may wait for the daemon connection (default 10 s, the wait `live()` allows). */
+	/** The cap on every wait for the daemon connection, `live()`'s (commands and the sends' reconnect wait alike); default 10 s. */
 	daemonWaitMs?: number;
 	/** Decision 11: the key that detaches an attached session (the user's `app.suspend`). */
 	isDetachKey: DetachKeyMatcher;
@@ -1413,7 +1413,7 @@ export class AgentView implements Component {
 		if (!build) return;
 		const waited = !this.port;
 		const port = this.port ?? (await this.daemonPort("schedules"));
-		if (!port || (waited && this.layer)) return; // (a layer opened while it connected: the user went elsewhere)
+		if (!port || (waited && (this.layer || this.attached))) return; // (a layer opened while it connected: the user went elsewhere)
 		const o = await createSchedulesOverlay(this.overlayHost(port), {
 			// decision 8: its directory, its stored task, model and thinking; the rest built again in this process
 			rebuild: (s) =>
@@ -1434,7 +1434,7 @@ export class AgentView implements Component {
 	private async showLog(only?: (e: RoostEvent) => boolean, title?: string): Promise<void> {
 		const waited = !this.port;
 		const port = this.port ?? (await this.daemonPort("log"));
-		if (!port || (waited && this.layer)) return; // (a layer opened while it connected: the user went elsewhere)
+		if (!port || (waited && (this.layer || this.attached))) return; // (a layer opened while it connected: the user went elsewhere)
 		const o = await createLogOverlay(this.overlayHost(port), { only, title });
 		if (!o) return;
 		this.openLayer({ kind: "overlay", overlay: o });
@@ -2367,6 +2367,7 @@ export class AgentView implements Component {
 			if (!quiet) this.say(text, tone);
 		};
 		// a batch (quiet) got the port once before its loop: it neither waits nor says anything per row
+		const typedReply = this.reply.getValue();
 		if (!(this.port ?? (quiet ? undefined : await this.daemonPort("setting")))) return false;
 		// the picker may have been open a while: act on the row as it is now
 		const row = this.rows.get(picked.id);
@@ -2379,7 +2380,8 @@ export class AgentView implements Component {
 		const before = pending ? pending.before : ((which === "model" ? row.model : row.thinking) ?? null);
 		try {
 			const r = await this.sends.reply({ id: row.id, text: `/${which} ${value}` }, { tag: "hub" });
-			if (!quiet) this.reply.setValue("");
+			// (not if the user typed something else while it connected)
+			if (!quiet && this.reply.getValue() === typedReply) this.reply.setValue("");
 			if (r.delivered) {
 				// asked, not done: the worker may lack credentials, or xpi may lower a thinking level
 				if (!pending && before === value) {
@@ -2633,15 +2635,15 @@ export class AgentView implements Component {
 		const typed = this.input.getValue();
 		const text = typed.trim();
 		if (!this.port) {
-			const ids = rows.map((r) => r.id).join();
+			const markSet = (rs: JobRow[]) =>
+				rs
+					.map((r) => r.id)
+					.sort()
+					.join();
+			const ids = markSet(rows);
 			if (!(await this.daemonPort("marked"))) return;
 			// the input or the marks changed while it connected: nothing is sent, nothing newer is wiped
-			if (
-				this.input.getValue() !== typed ||
-				this.markedRows()
-					.map((r) => r.id)
-					.join() !== ids
-			) {
+			if (this.input.getValue() !== typed || markSet(this.markedRows()) !== ids) {
 				return this.say("the input or the marks changed while connecting; press Enter again", "warning");
 			}
 		}
@@ -2703,10 +2705,11 @@ export class AgentView implements Component {
 		}
 		const values: string[] = which === "model" ? (this.o.models?.() ?? []) : [...THINKING_LEVELS];
 		const apply = async (v: string) => {
+			const typed = this.input.getValue();
 			if (!(this.port ?? (await this.daemonPort("setting")))) return;
 			let ok = 0;
 			for (const r of pi) if (await this.sendSetting(r, which, v, true)) ok++;
-			this.input.setValue("");
+			if (this.input.getValue() === typed) this.input.setValue("");
 			this.say(`asked ${ok} of ${pi.length} sessions to use ${which} ${v}…`, ok === pi.length ? "muted" : "warning");
 		};
 		if (arg) {

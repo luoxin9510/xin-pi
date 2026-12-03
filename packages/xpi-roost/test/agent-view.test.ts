@@ -2855,17 +2855,32 @@ describe("daemon-needing commands wait for the connection at startup", () => {
 		s.view.dispose();
 	});
 
-	it("batch /thinking on marked rows while reconnecting waits once, not once per row", async () => {
-		const s = await dropped();
+	it("batch /thinking from the picker waits for the daemon once, not once per row", async () => {
+		let n = 0;
+		const rows = [row({ id: "a", name: "alpha" }), row({ id: "b", name: "beta" })];
+		const s = setup(rows, {
+			extra: {
+				daemonWaitMs: 300,
+				connect: async () => {
+					if (n++ > 0) throw new Error("ECONNREFUSED");
+					return s.client as unknown as DaemonClient;
+				},
+			},
+		});
+		await s.view.start();
 		s.view.handleInput("\x0f");
 		s.view.handleInput("\x0f");
+		type(s.view, "/thinking");
+		s.view.handleInput("\r"); // the picker opens (connected)
+		await sleep(20);
+		expect(view0(s.view)).toContain("Thinking for 2 marked sessions");
 		drop(s);
-		type(s.view, "/thinking high");
-		s.view.handleInput("\r");
-		await sleep(1500);
-		expect(replies(s).map((r) => (r.args as { text: string }).text)).toEqual(["/thinking high", "/thinking high"]);
-		expect(view0(s.view)).toContain("asked 2 of 2 sessions");
-		expect(view0(s.view).match(/connecting to the background service/g) ?? []).toHaveLength(0);
+		s.view.handleInput("\r"); // pick: apply waits for the daemon
+		await sleep(450); // one wait (300 ms) is over; a second per-row wait would still be running
+		const screen = view0(s.view);
+		expect(screen).not.toMatch(/\bconnecting to the background service…/); // (the title says "reconnecting")
+		expect(screen).toMatch(/background service unavailable|try again in a moment/);
+		expect(replies(s)).toHaveLength(0);
 		s.view.dispose();
 	});
 });
