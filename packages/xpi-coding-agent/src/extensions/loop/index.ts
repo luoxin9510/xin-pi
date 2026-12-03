@@ -16,6 +16,7 @@ import type { ExtensionAPI, ExtensionContext, SendResult } from "../../core/exte
 import {
 	activeLoops,
 	clampDelaySeconds,
+	DEFAULT_REPACE_MS,
 	LOOP_CUSTOM_TYPE,
 	LOOP_EVENT,
 	LOOP_NEXT_TOOL,
@@ -76,7 +77,6 @@ const RETRY_MS = 5_000;
 /** How long a send may take to say how it went before the loop stops waiting for it. */
 const SEND_BACKSTOP_MS = 60_000;
 /** A self-paced loop's fallback delay when it has no `lastDelayMs`. */
-const DEFAULT_REPACE_MS = 10 * 60_000;
 /** Starts that fail this many times in a row end the loop. */
 const MAX_START_FAILURES = 3;
 /** A self-paced tick later than this is "late" (the restore note). */
@@ -355,8 +355,12 @@ export function createLoopExtension(clock: LoopClock = realClock, deps: LoopDeps
 					() => guarded(gen, (latestCtx) => arm(latestCtx)),
 					Math.min(soonest - now, MAX_TIMER_MS),
 				);
+				// not while its tick is in flight: the worker would report a wake, and the daemon end a process that is about
+				// to run (the next arm after the tick's settle says it)
 				for (const l of activeLoops(entriesOf(ctx)))
-					if (l.nextAt !== undefined) pi.events.emit(LOOP_EVENT, { id: l.id, next: l.nextAt } satisfies LoopEvent);
+					if (l.nextAt !== undefined && sending?.id !== l.id && running?.id !== l.id) {
+						pi.events.emit(LOOP_EVENT, { id: l.id, next: l.nextAt } satisfies LoopEvent);
+					}
 			}
 			updateStatus(ctx);
 		}
@@ -471,6 +475,8 @@ export function createLoopExtension(clock: LoopClock = realClock, deps: LoopDeps
 			if (skippedSinceTick > 0) notes.push(noteSkipped(skippedSinceTick));
 			skippedSinceTick = 0;
 			if (n >= l.maxIterations) notes.push(NOTE_LAST);
+			// before anything else: from here to the run's settle no wake is reported (the worker reads this)
+			pi.events.emit(LOOP_EVENT, { id: l.id, running: true } satisfies LoopEvent);
 			write({ ...l, iterations: n, nextAt, lastTickAt: now });
 
 			const info: TickInfo = {
@@ -948,6 +954,8 @@ export function createLoopExtension(clock: LoopClock = realClock, deps: LoopDeps
 				if (spent) write(spent);
 				running = undefined;
 				const l = latest(ctx, tick.id);
+				// a loop the run itself ended (loop_next stop, its last run) is written at the boundary, not by end()
+				if (l?.state === "ended") pi.events.emit(LOOP_EVENT, { id: l.id, ended: true } satisfies LoopEvent);
 				if (l?.state === "ended" && l.endedWhy === "max") {
 					say(ctx, `Loop ${l.id} ended after ${l.iterations} runs: ${END_TEXT.max}.`);
 				} else if (l?.state === "ended" && l.endedWhy === "model") {

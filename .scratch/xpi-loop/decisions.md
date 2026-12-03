@@ -78,4 +78,14 @@ The first draft's list of open choices is therefore settled; the spec's last sec
 Round 2: the B1 gate above; slow-start tolerant B3 check; stale markers. Round 3: extensions cannot see a send settle, so PR 1 adds a
 small core change (`sendUserMessage`/`sendMessage` return a never-rejecting `Promise<{ started, error? }>`); the B3 test uses it.
 
+## PR 3 review (independent Opus on PR #211, 2026-12-03): spec corrections
+
+The spec's "report the one with the earlier `next`" (Roost wake integration, item 2) is replaced: a pending `wait` owns the
+session and the loop defers its runs to it, so the loop's slot stays overdue and would keep the daemon from letting the process
+go. The worker reports **only the wait** while one is pending, and the loop's wake after `WAIT_EVENT { ended }`. And "no wake
+while a tick runs" is made exact: the tracker knows a run only at `agent_start`, but a tick is in flight from the send (preflight,
+`_checkCompaction`, `before_agent_start`). The loop extension emits `LOOP_EVENT { running: true }` before it writes the tick's
+snapshot and never emits `{ next }` for a loop whose tick is in flight; the worker reports no loop wake while a tick is in
+flight, while the tracker says a run goes, or while `ctx.isIdle()` is false.
+
 Approved by the owner on 2026-12-03 (after four independent Opus reviews of the spec).

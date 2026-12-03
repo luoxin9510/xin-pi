@@ -139,7 +139,7 @@ export function pendingLoopWake(entries: readonly SessionEntry[], sessionId?: st
 		if (sessionId !== undefined && l.owner !== sessionId) continue;
 		if (l.nextAt === undefined || l.nextAt > l.expiresAt || l.iterations >= l.maxIterations) continue;
 		if (best && best.next <= l.nextAt) continue;
-		const every = l.kind === "fixed" ? (l.periodMs ?? l.everyMs) : l.lastDelayMs;
+		const every = l.kind === "fixed" ? (l.periodMs ?? l.everyMs) : (l.lastDelayMs ?? DEFAULT_REPACE_MS);
 		best = {
 			at: l.expiresAt,
 			next: l.nextAt,
@@ -150,8 +150,15 @@ export function pendingLoopWake(entries: readonly SessionEntry[], sessionId?: st
 	return best;
 }
 
-/** What the loop extension says on `LOOP_EVENT` so the roost worker reports again: a loop is armed (`next`) or ended. */
-export type LoopEvent = { id: string; next: number } | { id: string; ended: true };
+/**
+ * What the loop extension says on `LOOP_EVENT` so the roost worker reports again: a loop is armed (`next`, never while
+ * its tick is in flight), a tick is on its way (`running`: no wake is reported until the next `next` or `ended`) or a
+ * loop ended.
+ */
+export type LoopEvent = { id: string; next: number } | { id: string; running: true } | { id: string; ended: true };
+
+/** A self-paced loop's delay when it has no `lastDelayMs` (a run cut off before it ever paced the loop). */
+export const DEFAULT_REPACE_MS = 10 * 60_000;
 
 /** The model-facing tool of a self-paced loop. */
 export const LOOP_NEXT_TOOL = "loop_next";

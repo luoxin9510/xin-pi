@@ -42,10 +42,11 @@ describe("pendingLoopWake", () => {
 		});
 	});
 
-	it("a self-paced loop: every = lastDelayMs (none before the first pace)", () => {
+	it("a self-paced loop: every = lastDelayMs (10 minutes before the first pace)", () => {
 		const self = { kind: "self" as const, everyMs: undefined, periodMs: undefined, anchor: undefined };
 		expect(pendingLoopWake(entries(loop({ ...self, lastDelayMs: 600_000 })))?.every).toBe(600_000);
-		expect(pendingLoopWake(entries(loop(self)))).not.toHaveProperty("every");
+		// a loop cut off before it ever paced: the 10-minute fallback, so the daemon's let-go rule applies to it
+		expect(pendingLoopWake(entries(loop(self)))?.every).toBe(600_000);
 	});
 
 	it("none while a run goes or an unpaced loop has no next time, for ended loops, expired next runs and spent loops", () => {

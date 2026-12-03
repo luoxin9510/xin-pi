@@ -162,9 +162,14 @@ A loop keeps going in a roost background session (`xpi --bg`, `/bg`, the hub), a
   runs often. Longer periods cost no process between runs.
 - At the next run's time the daemon **starts the session again** with no message; it opens, finds the loop and sends one run
   (a missed-slot note only when a slot was really missed). The daemon keeps the time across its own restarts.
-- While a run goes the session reports no wake (it is busy). A loop that ended, expired or has sent all its runs reports none;
-  the daemon is never asked to wake a session only to end a loop, so an expired loop ends the next time the session is looked
-  at. With a wait pending too, the earlier of the two is reported and the other when it comes due.
+- **No wake from the moment a run is sent until it has settled.** The loop tells the worker when it sends a tick, and the
+  worker reports no wake until the loop says its next time again (a fixed loop knows its next slot during its run, but the run
+  starts only after a preflight, a compaction or an OAuth refresh; a daemon told "waiting" would end the process in between).
+  A busy session reports none either.
+- A loop that ended, expired or has sent all its runs reports none; the daemon is never asked to wake a session only to end a
+  loop, so an expired loop ends the next time the session is looked at.
+- **A pending `wait` takes precedence**: only the wait is reported (the loop defers its runs while a wait is pending, so its
+  overdue slot would keep the process alive for nothing); when the wait ends the loop's wake is reported.
 - A terminal attached meanwhile holds the session: its own timer runs the loop. `/loop stop` in a peek reaches the worker as a
   reply, as any command.
 - It needs the `loop_next` tool (the built-in extension on); without it nothing wakes the session.
