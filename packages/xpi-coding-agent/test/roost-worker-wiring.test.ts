@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { getKeybindings, setKeybindings } from "xpi-tui";
 import { encodeLine, LineReader } from "../../xpi-roost/src/lib/protocol.ts";
 import { KeybindingsManager } from "../src/core/keybindings.ts";
+import { LOOP_CUSTOM_TYPE, LOOP_EVENT, type LoopData } from "../src/core/loops.ts";
 import { WAIT_EVENT } from "../src/core/waits.ts";
 import { registerWorker } from "../src/extensions/roost/worker.ts";
 import { slot } from "../src/extensions/xsession/slot.ts";
@@ -35,7 +36,7 @@ afterEach(() => {
 	}
 });
 
-function fakePi(commands: unknown[] = []) {
+function fakePi(commands: unknown[] = [], tools: string[] = ["wait"]) {
 	const handlers = new Map<string, Handler[]>();
 	const entries: { type: string; data: any }[] = [];
 	const sent: { text: string; opts: unknown }[] = [];
@@ -63,7 +64,7 @@ function fakePi(commands: unknown[] = []) {
 		getFlag: () => undefined,
 		getSettings: () => ({}),
 		getCommands: (): unknown[] => commands,
-		getAllTools: () => [{ name: "wait" }],
+		getAllTools: () => tools.map((name) => ({ name })),
 	};
 	const emit = async (name: string, event: any = {}, ctx?: any) => {
 		for (const h of handlers.get(name) ?? []) await h(event, ctx);
@@ -82,6 +83,7 @@ const ctxOf = (state: { idle: boolean } = { idle: true }) => ({
 		getSessionName: () => undefined,
 		getBranch: () => [],
 		getEntries: () => [],
+		getSessionId: () => "sess-1",
 		getSessionFile: () => undefined,
 	},
 	ui: { notify() {} },
@@ -340,6 +342,197 @@ describe("worker wiring", () => {
 			await emit("session_shutdown", {}, ctx);
 			await daemon.close();
 		}
+	});
+
+	describe("xpi-loop part 3: a loop is reported as a wake", () => {
+		const NOW = Date.now();
+		const loop = (over: Partial<LoopData> = {}): LoopData => ({
+			id: "L1",
+			state: "active",
+			kind: "fixed",
+			prompt: "check",
+			startedAt: NOW - 60_000,
+			expiresAt: NOW + 24 * 3_600_000,
+			maxIterations: 100,
+			everyMs: 300_000,
+			periodMs: 285_000,
+			anchor: NOW - 60_000,
+			nextAt: NOW + 3_600_000,
+			owner: "sess-1",
+			iterations: 7,
+			skipped: 0,
+			quietStreak: 0,
+			usage: { runs: 0, input: 0, cacheRead: 0, cacheWrite: 0, output: 0, cost: 0 },
+			...over,
+		});
+		const snapshot = (data: LoopData) => ({
+			type: "custom",
+			id: `l${Math.random()}`,
+			customType: LOOP_CUSTOM_TYPE,
+			data,
+		});
+
+		async function session(tools: string[], branch: any[]) {
+			const daemon = await fakeDaemon();
+			const { pi, emit } = fakePi([], tools);
+			registerWorker(pi, { job: { id: "j1", token: "t", socket: daemon.socket }, reportIntervalMs: 20 });
+			const ctx = {
+				...ctxOf(),
+				sessionManager: { ...ctxOf().sessionManager, getBranch: () => branch, getEntries: () => branch },
+			};
+			const reports = () => daemon.requests.filter((r) => r.op === "report").map((r) => r.args.report);
+			await emit("session_start", { reason: "startup" }, ctx);
+			return { daemon, pi, emit, ctx, reports };
+		}
+
+		it("the worker reports the loop's wake: at = expiresAt, next = nextAt, every = the period, the run number in the reason", async () => {
+			const data = loop();
+			const s = await session(["loop_next"], [snapshot(data)]);
+			try {
+				s.pi.events.emit(LOOP_EVENT, { id: "L1", next: data.nextAt });
+				const r = await waitFor(() => s.reports().find((x) => x.waitingFor === "wake"));
+				expect(r).toMatchObject({
+					state: "working",
+					status: "waiting",
+					wake: { at: data.expiresAt, next: data.nextAt, every: 285_000, reason: "loop L1 · run 8 of 100" },
+				});
+			} finally {
+				await s.emit("session_shutdown", {}, s.ctx);
+				await s.daemon.close();
+			}
+		});
+
+		it("a self-paced loop reports every = its last delay; no wake while a run goes; none when the loop ends", async () => {
+			const branch: any[] = [
+				snapshot(
+					loop({ kind: "self", everyMs: undefined, periodMs: undefined, anchor: undefined, lastDelayMs: 600_000 }),
+				),
+			];
+			const s = await session(["loop_next"], branch);
+			try {
+				s.pi.events.emit(LOOP_EVENT, { id: "L1", next: branch[0].data.nextAt });
+				const woke = await waitFor(() => s.reports().find((x) => x.wake));
+				expect(woke.wake.every).toBe(600_000);
+				// a tick runs: the report says busy and carries no wake
+				await s.emit("agent_start");
+				const busy = await waitFor(() => s.reports().findLast((x) => x.status === "busy"));
+				expect(busy.wake).toBeNull();
+				await s.emit("agent_settled", { aborted: false }, s.ctx);
+				await waitFor(() => s.reports().findLast((x) => x.wake)?.wake);
+				// the loop ends
+				branch.push(snapshot(loop({ state: "ended", endedWhy: "stopped", nextAt: undefined })));
+				s.pi.events.emit(LOOP_EVENT, { id: "L1", ended: true });
+				const after = await waitFor(() => {
+					const last = s.reports().at(-1);
+					return last && last.waitingFor !== "wake" ? last : undefined;
+				});
+				expect(after.wake).toBeNull();
+			} finally {
+				await s.emit("session_shutdown", {}, s.ctx);
+				await s.daemon.close();
+			}
+		});
+
+		it("with a wait pending only the wait is reported (the loop gives way, as it defers its runs); the loop follows when the wait ends", async () => {
+			const waitData = { id: "w1", at: NOW, wakeAt: NOW + 7_200_000, reason: "wait for CI" };
+			const branch: any[] = [
+				snapshot(loop({ nextAt: NOW - 1000 })),
+				{ type: "custom", id: "w", customType: "xpi.wait", data: waitData },
+			];
+			const s = await session(["loop_next", "wait"], branch);
+			try {
+				s.pi.events.emit(WAIT_EVENT, { id: "w1", next: waitData.wakeAt });
+				const first = await waitFor(() => s.reports().findLast((x) => x.wake));
+				// even though the loop's slot is overdue (it waits behind the wait), the wait is the one reported
+				expect(first.wake.reason).toBe("wait for CI");
+				branch.push({ type: "custom", id: "k", customType: "xpi.wake", data: { id: "w1", at: NOW, why: "due" } });
+				s.pi.events.emit(WAIT_EVENT, { id: "w1", ended: true });
+				const second = await waitFor(() => {
+					const r = s.reports().findLast((x) => x.wake);
+					return r?.wake.reason === "loop L1 · run 8 of 100" ? r : undefined;
+				});
+				expect(second.wake.at).toBe(loop().expiresAt);
+			} finally {
+				await s.emit("session_shutdown", {}, s.ctx);
+				await s.daemon.close();
+			}
+		});
+
+		it("no wake between the tick being sent and the run ending, even though the session looks idle (B1)", async () => {
+			const data = loop();
+			const nextAt = data.nextAt as number;
+			const branch: any[] = [snapshot(data)];
+			const s = await session(["loop_next"], branch);
+			try {
+				s.pi.events.emit(LOOP_EVENT, { id: "L1", next: nextAt });
+				await waitFor(() => s.reports().find((x) => x.wake));
+				// the extension sends a tick: nothing in the tracker says a run goes yet (ctx.isIdle() is true here)
+				const mark = s.daemon.requests.length;
+				s.pi.events.emit(LOOP_EVENT, { id: "L1", running: true });
+				branch.push(snapshot({ ...data, iterations: 8, nextAt: nextAt + 300_000 }));
+				// anything that makes the worker report in the window (an interval, a message) carries no wake
+				await s.emit("message_end", { message: { role: "assistant", content: [], usage: {} } }, s.ctx);
+				await new Promise((r) => setTimeout(r, 150));
+				const inWindow = s.daemon.requests.slice(mark).filter((r) => r.op === "report");
+				expect(inWindow.length).toBeGreaterThan(0);
+				expect(inWindow.every((r) => !r.args.report.wake)).toBe(true);
+				// the run settles and the extension arms again: the new time is reported
+				await s.emit("agent_start");
+				await s.emit("agent_settled", { aborted: false }, s.ctx);
+				s.pi.events.emit(LOOP_EVENT, { id: "L1", next: nextAt + 300_000 });
+				const after = await waitFor(() => s.reports().findLast((x) => x.wake?.next === nextAt + 300_000));
+				expect(after.wake.reason).toBe("loop L1 · run 9 of 100");
+			} finally {
+				await s.emit("session_shutdown", {}, s.ctx);
+				await s.daemon.close();
+			}
+		});
+
+		it("no wake while the session is busy (not idle), a fallback for a tick the tracker does not know yet", async () => {
+			const data = loop();
+			const branch: any[] = [snapshot(data)];
+			const state = { idle: false };
+			const daemon = await fakeDaemon();
+			const { pi, emit } = fakePi([], ["loop_next"]);
+			registerWorker(pi, { job: { id: "j1", token: "t", socket: daemon.socket }, reportIntervalMs: 20 });
+			const base = ctxOf(state);
+			const ctx = {
+				...base,
+				sessionManager: { ...base.sessionManager, getBranch: () => branch, getEntries: () => branch },
+			};
+			try {
+				await emit("session_start", { reason: "startup" }, ctx);
+				pi.events.emit(LOOP_EVENT, { id: "L1", next: data.nextAt });
+				await waitFor(() => daemon.requests.find((r) => r.op === "report"));
+				await new Promise((r) => setTimeout(r, 100));
+				expect(daemon.requests.filter((r) => r.op === "report").every((r) => !r.args.report.wake)).toBe(true);
+				state.idle = true;
+				pi.events.emit(LOOP_EVENT, { id: "L1", next: data.nextAt });
+				await waitFor(() => daemon.requests.find((r) => r.op === "report" && r.args.report.wake));
+			} finally {
+				await emit("session_shutdown", {}, ctx);
+				await daemon.close();
+			}
+		});
+
+		it("reports nothing without the loop_next tool, for a copy another session owns, or when the next run would be after the expiry", async () => {
+			for (const [tools, data] of [
+				[["wait"], loop()],
+				[["loop_next"], loop({ owner: "someone-else" })],
+				[["loop_next"], loop({ expiresAt: NOW + 1_000_000, nextAt: NOW + 2_000_000 })],
+			] as const) {
+				const s = await session([...tools], [snapshot(data)]);
+				try {
+					s.pi.events.emit(LOOP_EVENT, { id: "L1", next: data.nextAt });
+					await waitFor(() => s.reports().length > 0);
+					await new Promise((r) => setTimeout(r, 80));
+					expect(s.reports().every((x) => x.wake === null || x.wake === undefined)).toBe(true);
+				} finally {
+					await s.emit("session_shutdown", {}, s.ctx);
+					await s.daemon.close();
+				}
+			}
+		});
 	});
 
 	it("the recap sees the tracker's settled state of the same event (questions, tools)", async () => {

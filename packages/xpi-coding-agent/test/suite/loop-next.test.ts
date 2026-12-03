@@ -518,3 +518,16 @@ describe("before_agent_start carries the source of a user prompt", () => {
 		expect(sources).toEqual(["interactive", "extension"]);
 	});
 });
+
+describe("the loop says on pi.events when it armed and when a loop ended (roost's worker reports it)", () => {
+	it("emits next at each arm and ended at the end", async () => {
+		const seen: unknown[] = [];
+		const t = await setup({ extra: (pi) => void pi.events.on("xpi.loop", (e) => seen.push(e)) });
+		t.replies(2);
+		await t.harness.session.prompt("/loop 5m check");
+		await t.idle();
+		expect(seen).toContainEqual({ id: "L1", next: START + 5 * MIN });
+		await t.harness.session.prompt("/loop stop");
+		expect(seen.at(-1)).toEqual({ id: "L1", ended: true });
+	});
+});

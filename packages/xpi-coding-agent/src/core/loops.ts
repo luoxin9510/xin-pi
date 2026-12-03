@@ -116,6 +116,50 @@ export function nextSlot(loop: Pick<LoopData, "anchor" | "periodMs" | "everyMs" 
 	return anchor + (Math.floor((now - anchor) / period) + 1) * period;
 }
 
+/** What a loop tells the roost daemon: when to start the session again (`WakeInfo` of xpi-roost, without the import). */
+export interface LoopWake {
+	/** The loop's expiry: the row says "until <at>". */
+	at: number;
+	/** When the next run is due. */
+	next: number;
+	/** The period (fixed) or the last delay (self-paced): a daemon lets the process go only when this is long enough. */
+	every?: number;
+	reason: string;
+}
+
+/**
+ * The wake of the loop that is due first, or undefined when no loop waits for one: none while a tick runs or a
+ * self-paced loop is not paced yet (no `nextAt`), none for a loop whose next run would come after its expiry (it ends the
+ * next time the session is looked at; the daemon is not asked to wake a session only to end a loop) or that has sent
+ * all its runs. `sessionId` leaves out a loop another session owns (a copy ends as `forked` when it opens).
+ */
+export function pendingLoopWake(entries: readonly SessionEntry[], sessionId?: string): LoopWake | undefined {
+	let best: LoopWake | undefined;
+	for (const l of activeLoops(entries)) {
+		if (sessionId !== undefined && l.owner !== sessionId) continue;
+		if (l.nextAt === undefined || l.nextAt > l.expiresAt || l.iterations >= l.maxIterations) continue;
+		if (best && best.next <= l.nextAt) continue;
+		const every = l.kind === "fixed" ? (l.periodMs ?? l.everyMs) : (l.lastDelayMs ?? DEFAULT_REPACE_MS);
+		best = {
+			at: l.expiresAt,
+			next: l.nextAt,
+			...(every !== undefined ? { every } : {}),
+			reason: `loop ${l.id} · run ${l.iterations + 1} of ${l.maxIterations}`,
+		};
+	}
+	return best;
+}
+
+/**
+ * What the loop extension says on `LOOP_EVENT` so the roost worker reports again: a loop is armed (`next`, never while
+ * its tick is in flight), a tick is on its way (`running`: no wake is reported until the next `next` or `ended`) or a
+ * loop ended.
+ */
+export type LoopEvent = { id: string; next: number } | { id: string; running: true } | { id: string; ended: true };
+
+/** A self-paced loop's delay when it has no `lastDelayMs` (a run cut off before it ever paced the loop). */
+export const DEFAULT_REPACE_MS = 10 * 60_000;
+
 /** The model-facing tool of a self-paced loop. */
 export const LOOP_NEXT_TOOL = "loop_next";
 export const LOOP_NEXT_MIN_S = 60;

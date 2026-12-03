@@ -40,6 +40,8 @@ const ENV_NAMES = [
 	"ROOST_HOST_ENTRY",
 	"ROOST_REAP_MINUTES",
 	"ROOST_RESUME_DELAYS_MS",
+	"ROOST_LET_GO_EVERY_MS",
+	"ROOST_WAKE_RETRY_MS",
 	"ROOST_REAP_CHECK_MS",
 	"ROOST_SHELL_KEEP_MS",
 	"ROOST_CLEANUP_DAYS",
@@ -1654,6 +1656,50 @@ describe("spec 02: a session that waits lets go of its process", () => {
 		expect(command).not.toContain("/continue");
 		expect(command).not.toContain("Continue where you left off.");
 		// the wait ended (a run started): no wakeAt any more
+		await (await asWorker()).request("report", { id, token: readState(id)?.jobToken as string, report: working });
+		await waitFor(() => readState(id)?.wakeAt === undefined);
+	});
+
+	it("a loop's wake (spec xpi-loop): a period at or above the let-go limit ends the worker and wakes it at next; a shorter one keeps it", async () => {
+		// seconds, not minutes: the let-go limit is lowered for the daemon this test starts
+		process.env.ROOST_LET_GO_EVERY_MS = "1500";
+		const { client } = await startDaemon();
+		const a = args("sleep 30");
+		writeFileSync(a.sessionFile, "{}\n");
+		const { id } = await client.request("dispatch", a);
+		const first = await waitFor(async () => (await find(client, id))?.pid);
+		const token = readState(id)?.jobToken as string;
+		// a short period: the worker stays, as for a check that runs often
+		const soon = Date.now() + 4000;
+		await (await asWorker()).request("report", {
+			id,
+			token,
+			report: waiting({ at: Date.now() + 3_600_000, next: soon, every: 500, reason: "loop L1 · run 2 of 100" }),
+		});
+		await new Promise((r) => setTimeout(r, 600));
+		expect((await find(client, id))?.pid).toBe(first);
+		// a long period: let go, row kept, then woken with no prompt at next
+		const next = Date.now() + 4000;
+		await (await asWorker()).request("report", {
+			id,
+			token,
+			report: waiting({ at: Date.now() + 3_600_000, next, every: 2000, reason: "loop L1 · run 3 of 100" }),
+		});
+		const gone = await waitFor(async () => {
+			const r = await find(client, id);
+			return r?.reaped && !r.pid ? r : undefined;
+		});
+		expect(gone).toMatchObject({ state: "working", status: "waiting", waitingFor: "wake" });
+		expect(gone.summary).toContain("loop L1 · run 3 of 100");
+		expect(readState(id)?.wakeAt).toBe(next);
+		const back = await waitFor(async () => {
+			const r = await find(client, id);
+			return r?.pid && r.pid !== first ? r : undefined;
+		}, 15000);
+		expect(Date.now()).toBeGreaterThanOrEqual(next);
+		expect(back).toMatchObject({ reaped: false });
+		expect(readState(id)?.command as string[]).not.toContain("Continue where you left off.");
+		// the loop ended: the report has no wake
 		await (await asWorker()).request("report", { id, token: readState(id)?.jobToken as string, report: working });
 		await waitFor(() => readState(id)?.wakeAt === undefined);
 	});

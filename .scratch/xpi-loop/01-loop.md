@@ -744,8 +744,9 @@ PR 3 changes:
    <at>"), `next = nextAt` (none while a tick runs or an unpaced self-paced loop: then no wake), `every = periodMs`
    (fixed) or `lastDelayMs` (self-paced, S4: the same 2-minute let-go rule applies, else a worker would be respawned each minute),
    `reason = "loop L1 · run 8 of 100"`. The row text then reads like a wait's: `checks every 5m, until 14:02 tomorrow: loop L1 · run 8 of 100`.
-2. `extensions/roost/worker.ts` `wakeNow()`: compute both (the wait's, as now, and the loop's) and report **the one with
-   the earlier `next`**; the other is reported when it comes due or ends (the extension re-emits). The guard
+2. `extensions/roost/worker.ts` `wakeNow()`: compute both (the wait's, as now, and the loop's) and report **the wait's while one is
+   pending, else the loop's** (corrected after the PR 3 review, `decisions.md`: the loop defers to a wait, and no loop wake is
+   reported from the moment a tick is sent until its run has settled). The guard
    `pi.getAllTools().some(tool.name === "wait")` stays for waits; the loop's guard is `tool.name === "loop_next"`. A
    `LOOP_EVENT` listener beside `WAIT_EVENT` (`{ id, next }`, `{ id, ended: true }`) triggers `send()`.
 3. `extensions/roost/commands.ts` row `loop: { how: "screen" }` (the table `npm run check` enforces; its description says the

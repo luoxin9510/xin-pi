@@ -13,7 +13,8 @@ reaches its run limit, or it expires. The built-in `loop` extension does this. D
 
 Two forms: a **fixed** loop (`/loop 5m <prompt>`) on a clock, and a **self-paced** loop (`/loop <prompt>`, no interval)
 where the model picks the delay after every run with the `loop_next` tool. `--until` and `--while` are refused with a
-message and come in a later part.
+message and come in a later part. A loop in a roost background session is woken by the roost service (see
+[Roost sessions](#roost-sessions)).
 
 ## The command
 
@@ -146,9 +147,34 @@ survives a restart. When the session is opened again:
   copy ends it as `forked`: start it again there with `/loop`. A `/bg` hand-off moves the same session, so its loop continues.
 
 A loop runs only while the session is open: in print mode (`xpi -p`) `/loop <prompt>` is refused, `/loop stop` and
-`/loop list` work, and a loop that exists is not armed (stderr says so). RPC mode arms it. A session in the roost
-background is woken by the roost service in a later part; until then it runs while its worker process runs. A self-paced
-loop whose last run was cut off (a crash, a reload) is paced again at open from its last delay, and does not fire at once.
+`/loop list` work, and a loop that exists is not armed (stderr says so). RPC mode arms it. A self-paced loop whose
+last run was cut off (a crash, a reload) is paced again at open from its last delay, and does not fire at once.
+
+### Roost sessions
+
+A loop keeps going in a roost background session (`xpi --bg`, `/bg`, the hub), also after its worker process was ended:
+
+- Between runs the session is a **waiting row** (`working`, `waiting`, waiting for a wake) whose reason is `loop L1 · run 8 of
+  100`; the row text reads like a wait's: `checks every 5m, until 14:02 tomorrow: loop L1 · run 8 of 100` (the time is the loop's
+  expiry).
+- The daemon **lets the process go** while the loop waits, unless a terminal is attached, the session is pinned or replies are
+  waiting, or the period is under 2 minutes (a self-paced loop counts its last delay): then the worker stays, as for a check that
+  runs often. Longer periods cost no process between runs.
+- At the next run's time the daemon **starts the session again** with no message; it opens, finds the loop and sends one run
+  (a missed-slot note only when a slot was really missed). The daemon keeps the time across its own restarts.
+- **No wake from the moment a run is sent until it has settled.** The loop tells the worker when it sends a tick, and the
+  worker reports no wake until the loop says its next time again (a fixed loop knows its next slot during its run, but the run
+  starts only after a preflight, a compaction or an OAuth refresh; a daemon told "waiting" would end the process in between).
+  A busy session reports none either.
+- A loop that ended, expired or has sent all its runs reports none; the daemon is never asked to wake a session only to end a
+  loop, so an expired loop ends the next time the session is looked at.
+- **A pending `wait` takes precedence**: only the wait is reported (the loop defers its runs while a wait is pending, so its
+  overdue slot would keep the process alive for nothing); when the wait ends the loop's wake is reported.
+- A terminal attached meanwhile holds the session: its own timer runs the loop. `/loop stop` in a peek reaches the worker as a
+  reply, as any command.
+- It needs the `loop_next` tool (the built-in extension on); without it nothing wakes the session.
+
+This changes no daemon code: the loop rides on the wake a wait already uses.
 
 ## Cache
 
