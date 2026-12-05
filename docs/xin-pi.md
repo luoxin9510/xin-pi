@@ -278,6 +278,7 @@ the last commit below):
 |---|---|---|
 | #92, #93 | picks from the fork point to `d36266e06` (2026-11-13, v1.5.2 and main) | one commit per item |
 | this port (2026-11-29) | everything in our packages from `d36266e06` to `b9aae3596` (v1.6.0, v1.6.1, v1.7.0 and main of 2026-11-29), plus the code commits of the earlier range that #92 and #93 had not taken | one squashed commit; the upstream SHAs are in its message |
+| upstream v1.8.0 picks (2026-12-05) | `f9570df6c` (DeepSeek mid-conversation system messages move from `deepseek-v4-pro` to `deepseek-flash`, closes #12658; the committed data snapshot got that one flag moved and its manifest hash updated, instead of a full refresh), `21c0fea6e` (`cross-spawn` 7.1.2, GHSA-ghv9-86vm-4v8m), `1808cda60` (`minimatch` 11.0.9, GHSA-cf2h-pxjq-68xw, GHSA-hqmv-qgp3-jx75, GHSA-c859-jr93-m5j4) | lockfile and `install-lock` regenerated; changelog entries not taken (xin-pi keeps none) |
 
 Left out on purpose in the last port: upstream's apps and packages we removed (p2, p3, chord, durable, env), release and
 changelog commits, the reverted first MCP `2026-07-28` attempt and the reverted "notices on by default", the
