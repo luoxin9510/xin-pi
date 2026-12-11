@@ -372,7 +372,7 @@ function parseAllowedTools(value: unknown, filePath: string, diagnostics: Resour
 		});
 		return [];
 	}
-	return [...new Set(raw.map((entry) => entry.trim()).filter((entry) => entry !== ""))];
+	return [...new Set(raw.map((entry) => entry.trim()).filter((entry) => entry !== ""))].map(copyString);
 }
 
 export interface SkillToolsContext {
@@ -497,12 +497,12 @@ function loadSkillFromFile(
 	const allowedTools = parseAllowedTools(frontmatter["allowed-tools"], filePath, diagnostics);
 	const argumentHint =
 		typeof frontmatter["argument-hint"] === "string" && frontmatter["argument-hint"].trim() !== ""
-			? frontmatter["argument-hint"].trim()
+			? copyString(frontmatter["argument-hint"].trim())
 			: undefined;
 
 	const skill: Skill = {
-		name,
-		description,
+		name: copyString(name),
+		description: copyString(description),
 		filePath,
 		baseDir: skillDir,
 		sourceInfo: createSkillSourceInfo(filePath, skillDir, source),
@@ -515,7 +515,7 @@ function loadSkillFromFile(
 	if (claudeInfo) {
 		const whenToUse = typeof frontmatter.when_to_use === "string" ? frontmatter.when_to_use.trim() : "";
 		const combined = whenToUse ? `${description.trim()} ${whenToUse}` : description;
-		skill.description = capClaudeDescription(combined);
+		skill.description = copyString(capClaudeDescription(combined));
 		skill.claude = {
 			origin: claudeInfo.origin,
 			...(claudeInfo.plugin ? { plugin: claudeInfo.plugin } : {}),
@@ -546,6 +546,12 @@ function loadSkillFromFile(
 /** The text of a skill's `/skill:` command in command lists: `<argument-hint> - <description>` with a hint. */
 export function skillCommandDescription(skill: Skill): string {
 	return skill.argumentHint ? `${skill.argumentHint} - ${skill.description}` : skill.description;
+}
+
+// V8 keeps long substrings as slices of their parent, so a parsed name or description would keep the
+// whole SKILL.md alive for as long as the skill lives (#12649). Slicing a concatenation forces a flat copy.
+function copyString(value: string): string {
+	return ` ${value}`.slice(1);
 }
 
 /**
