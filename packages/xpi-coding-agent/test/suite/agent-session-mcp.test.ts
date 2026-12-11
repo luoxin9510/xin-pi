@@ -898,7 +898,7 @@ return { docs, text, sameForAliases: aliases.every((alias) => JSON.stringify(ali
 		expect(serversSection(harness)).toBeUndefined();
 	});
 
-	it.each(["tools.mcp__slow__search", "tools.mcp.slow.search"])(
+	it.each(["tools.mcp__slow__search", "tools.mcp.slow.search", "tools.MCP__Slow__Search"])(
 		"waits for the servers a codemode script names (%s)",
 		async (call) => {
 			const { harness, calls } = await setupSlow({}, 30);
