@@ -16636,12 +16636,12 @@
       }
     }
   },
-  "openrouter-images": {
+  "openrouter-chat-images": {
     "image:black-forest-labs/flux-3-image": {
       "type": "image",
       "id": "black-forest-labs/flux-3-image",
       "name": "Black Forest Labs: FLUX 3 Image",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -16673,7 +16673,7 @@
       "type": "image",
       "id": "black-forest-labs/flux-3-image-klein",
       "name": "Black Forest Labs: FLUX 3 Image Klein",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -16705,7 +16705,7 @@
       "type": "image",
       "id": "black-forest-labs/flux.2-flex",
       "name": "Black Forest Labs: FLUX.2 Flex",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -16737,7 +16737,7 @@
       "type": "image",
       "id": "black-forest-labs/flux.2-klein-4b",
       "name": "Black Forest Labs: FLUX.2 Klein 4B",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -16769,7 +16769,7 @@
       "type": "image",
       "id": "black-forest-labs/flux.2-max",
       "name": "Black Forest Labs: FLUX.2 Max",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -16801,7 +16801,7 @@
       "type": "image",
       "id": "black-forest-labs/flux.2-pro",
       "name": "Black Forest Labs: FLUX.2 Pro",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -16833,7 +16833,7 @@
       "type": "image",
       "id": "bytedance-seed/seedream-4.5",
       "name": "ByteDance Seed: Seedream 4.5",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -16865,7 +16865,7 @@
       "type": "image",
       "id": "bytedance-seed/seedream-5-0-flash",
       "name": "ByteDance Seed: Seedream 5.0 Flash",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -16897,7 +16897,7 @@
       "type": "image",
       "id": "bytedance-seed/seedream-5-0-lite",
       "name": "ByteDance Seed: Seedream 5.0 Lite",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -16929,7 +16929,7 @@
       "type": "image",
       "id": "bytedance-seed/seedream-5-0-pro",
       "name": "ByteDance Seed: Seedream 5.0 Pro",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -16961,7 +16961,7 @@
       "type": "image",
       "id": "bytedance-seed/seedream-5-5",
       "name": "ByteDance Seed: Seedream 5.5",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -16993,7 +16993,7 @@
       "type": "image",
       "id": "google/gemini-2.5-flash-image",
       "name": "Google: Nano Banana (Gemini 2.5 Flash Image)",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -17026,7 +17026,7 @@
       "type": "image",
       "id": "google/gemini-3-pro-image",
       "name": "Google: Nano Banana Pro (Gemini 3 Pro Image)",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -17059,7 +17059,7 @@
       "type": "image",
       "id": "google/gemini-3-pro-image-preview",
       "name": "Google: Nano Banana Pro (Gemini 3 Pro Image Preview)",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -17092,7 +17092,7 @@
       "type": "image",
       "id": "google/gemini-3.1-flash-image",
       "name": "Google: Nano Banana 2 (Gemini 3.1 Flash Image)",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -17125,7 +17125,7 @@
       "type": "image",
       "id": "google/gemini-3.1-flash-image-preview",
       "name": "Google: Nano Banana 2 (Gemini 3.1 Flash Image Preview)",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -17158,7 +17158,7 @@
       "type": "image",
       "id": "google/gemini-3.1-flash-lite-image",
       "name": "Google: Nano Banana 2 Lite (Gemini 3.1 Flash Lite Image)",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -17191,7 +17191,7 @@
       "type": "image",
       "id": "google/gemini-nano-banana-2.1",
       "name": "Google: Nano Banana 2.1",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -17224,7 +17224,7 @@
       "type": "image",
       "id": "krea/k3-edit",
       "name": "Krea: K3 Edit",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -17256,7 +17256,7 @@
       "type": "image",
       "id": "krea/krea-2-large",
       "name": "Krea: Krea 2 Large",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -17288,7 +17288,7 @@
       "type": "image",
       "id": "krea/krea-2-medium",
       "name": "Krea: Krea 2 Medium",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -17320,7 +17320,7 @@
       "type": "image",
       "id": "krea/krea-2-medium-turbo",
       "name": "Krea: Krea 2 Medium Turbo",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -17352,7 +17352,7 @@
       "type": "image",
       "id": "meta/muse-image",
       "name": "Meta: Muse Image",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -17384,7 +17384,7 @@
       "type": "image",
       "id": "microsoft/mai-image-2.6",
       "name": "Microsoft AI: MAI-Image-2.6",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -17416,7 +17416,7 @@
       "type": "image",
       "id": "microsoft/mai-image-2.6-flash",
       "name": "Microsoft AI: MAI-Image-2.6 Flash",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -17448,7 +17448,7 @@
       "type": "image",
       "id": "microsoft/mai-image-2.7",
       "name": "Microsoft AI: MAI-Image-2.7",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -17480,7 +17480,7 @@
       "type": "image",
       "id": "microsoft/mai-image-2.7-flash",
       "name": "Microsoft AI: MAI-Image-2.7 Flash",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -17512,7 +17512,7 @@
       "type": "image",
       "id": "minimax/minimax-h3-image",
       "name": "MiniMax: MiniMax H3 Image",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -17544,7 +17544,7 @@
       "type": "image",
       "id": "minimax/minimax-h3-image-highspeed",
       "name": "MiniMax: MiniMax H3 Image Highspeed",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -17576,7 +17576,7 @@
       "type": "image",
       "id": "openai/gpt-5-image",
       "name": "OpenAI: GPT-5 Image",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -17609,7 +17609,7 @@
       "type": "image",
       "id": "openai/gpt-5.4-image-2",
       "name": "OpenAI: GPT-5.4 Image 2",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -17642,7 +17642,7 @@
       "type": "image",
       "id": "openai/gpt-image-1",
       "name": "OpenAI: GPT Image 1",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -17674,7 +17674,7 @@
       "type": "image",
       "id": "openai/gpt-image-2",
       "name": "OpenAI: GPT Image 2",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -17706,7 +17706,7 @@
       "type": "image",
       "id": "openai/gpt-image-2.5-flare",
       "name": "OpenAI: GPT Image 2.5 Flare",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -17738,7 +17738,7 @@
       "type": "image",
       "id": "openai/gpt-image-2.5-sunburst",
       "name": "OpenAI: GPT Image 2.5 Sunburst",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -17770,7 +17770,7 @@
       "type": "image",
       "id": "openai/gpt-image-2.6-flare",
       "name": "OpenAI: GPT Image 2.6 Flare",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -17802,7 +17802,7 @@
       "type": "image",
       "id": "openai/gpt-image-2.6-sunburst",
       "name": "OpenAI: GPT Image 2.6 Sunburst",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -17834,7 +17834,7 @@
       "type": "image",
       "id": "openrouter/auto",
       "name": "Auto Router",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -17866,7 +17866,7 @@
       "type": "image",
       "id": "openrouter/auto-beta",
       "name": "Auto Router (Beta)",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -17898,7 +17898,7 @@
       "type": "image",
       "id": "openrouter/auto-code",
       "name": "Auto Code",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -17930,7 +17930,7 @@
       "type": "image",
       "id": "qwen/qwen-image-2.1-pro",
       "name": "Qwen: Qwen Image 2.1 Pro",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -17962,7 +17962,7 @@
       "type": "image",
       "id": "qwen/qwen-image-2.1-turbo",
       "name": "Qwen: Qwen Image 2.1 Turbo",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -17994,7 +17994,7 @@
       "type": "image",
       "id": "qwen/qwen-image-3",
       "name": "Qwen: Qwen Image 3",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -18026,7 +18026,7 @@
       "type": "image",
       "id": "qwen/qwen-image-3-pro",
       "name": "Qwen: Qwen Image 3 Pro",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -18058,7 +18058,7 @@
       "type": "image",
       "id": "recraft/recraft-v3",
       "name": "Recraft: Recraft V3",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -18090,7 +18090,7 @@
       "type": "image",
       "id": "recraft/recraft-v4",
       "name": "Recraft: Recraft V4",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -18122,7 +18122,7 @@
       "type": "image",
       "id": "recraft/recraft-v4-pro",
       "name": "Recraft: Recraft V4 Pro",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -18154,7 +18154,7 @@
       "type": "image",
       "id": "recraft/recraft-v4-pro-vector",
       "name": "Recraft: Recraft V4 Pro Vector",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -18186,7 +18186,7 @@
       "type": "image",
       "id": "recraft/recraft-v4-styles",
       "name": "Recraft: Recraft V4 Styles",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -18218,7 +18218,7 @@
       "type": "image",
       "id": "recraft/recraft-v4-styles-pro",
       "name": "Recraft: Recraft V4 Styles Pro",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -18250,7 +18250,7 @@
       "type": "image",
       "id": "recraft/recraft-v4-styles-pro-vector",
       "name": "Recraft: Recraft V4 Styles Pro Vector",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -18282,7 +18282,7 @@
       "type": "image",
       "id": "recraft/recraft-v4-styles-vector",
       "name": "Recraft: Recraft V4 Styles Vector",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -18314,7 +18314,7 @@
       "type": "image",
       "id": "recraft/recraft-v4-vector",
       "name": "Recraft: Recraft V4 Vector",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -18346,7 +18346,7 @@
       "type": "image",
       "id": "recraft/recraft-v4.1",
       "name": "Recraft: Recraft V4.1",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -18378,7 +18378,7 @@
       "type": "image",
       "id": "recraft/recraft-v4.1-flash",
       "name": "Recraft: Recraft V4.1 Flash",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -18399,7 +18399,7 @@
       "type": "image",
       "id": "recraft/recraft-v4.1-flash-v2",
       "name": "Recraft: Recraft V4.1 Flash V2",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -18420,7 +18420,7 @@
       "type": "image",
       "id": "recraft/recraft-v4.1-pro",
       "name": "Recraft: Recraft V4.1 Pro",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -18452,7 +18452,7 @@
       "type": "image",
       "id": "recraft/recraft-v4.1-pro-vector",
       "name": "Recraft: Recraft V4.1 Pro Vector",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -18484,7 +18484,7 @@
       "type": "image",
       "id": "recraft/recraft-v4.1-utility",
       "name": "Recraft: Recraft V4.1 Utility",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -18516,7 +18516,7 @@
       "type": "image",
       "id": "recraft/recraft-v4.1-utility-pro",
       "name": "Recraft: Recraft V4.1 Utility Pro",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -18548,7 +18548,7 @@
       "type": "image",
       "id": "recraft/recraft-v4.1-vector",
       "name": "Recraft: Recraft V4.1 Vector",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -18580,7 +18580,7 @@
       "type": "image",
       "id": "sourceful/riverflow-v2-fast",
       "name": "Sourceful: Riverflow V2 Fast",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -18612,7 +18612,7 @@
       "type": "image",
       "id": "sourceful/riverflow-v2-pro",
       "name": "Sourceful: Riverflow V2 Pro",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -18644,7 +18644,7 @@
       "type": "image",
       "id": "sourceful/riverflow-v2.5-fast",
       "name": "Sourceful: Riverflow V2.5 Fast",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -18676,7 +18676,7 @@
       "type": "image",
       "id": "sourceful/riverflow-v2.5-pro",
       "name": "Sourceful: Riverflow V2.5 Pro",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -18708,7 +18708,7 @@
       "type": "image",
       "id": "sourceful/riverflow-v2.6-pro",
       "name": "Sourceful: Riverflow V2.6 Pro",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -18740,7 +18740,7 @@
       "type": "image",
       "id": "tencent/hy-image-v3.5-preview",
       "name": "Tencent: Hy Image 3.5 Preview",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -18772,7 +18772,7 @@
       "type": "image",
       "id": "tencent/hy-world-2.1-panorama",
       "name": "Tencent: HY-World 2.1 Panorama",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
@@ -18793,7 +18793,7 @@
       "type": "image",
       "id": "x-ai/grok-imagine-image-2.0",
       "name": "xAI: Grok Imagine Image 2.0",
-      "api": "openrouter-images",
+      "api": "openrouter-chat-images",
       "provider": "openrouter",
       "baseUrl": "https://openrouter.ai/api/v1",
       "input": [
