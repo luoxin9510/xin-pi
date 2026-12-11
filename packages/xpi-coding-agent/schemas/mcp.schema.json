@@ -210,11 +210,6 @@
       },
       "additionalProperties": false,
       "description": "Servers by name. Names may contain only letters, digits, _, and -; names that differ only in - and _ count as the same server."
-    },
-    "autoEnableCodemode": {
-      "type": "boolean",
-      "default": true,
-      "description": "Activate the codemode tool when a server with codemode exposure connects. A project value overrides the user-level one."
     }
   },
   "additionalProperties": false,

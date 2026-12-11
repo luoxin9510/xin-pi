@@ -152,7 +152,6 @@ describe("generated configuration schemas", () => {
 					},
 					"internal-tools": { enabled: false },
 				},
-				autoEnableCodemode: false,
 			},
 			invalid: { mcpServers: { server: { command: 42 } } },
 		},
