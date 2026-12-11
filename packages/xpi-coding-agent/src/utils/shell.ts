@@ -11,7 +11,7 @@ export interface ShellConfig {
 }
 
 /** Environment variable that carries the command when `commandTransport` is `"env"`. */
-export const SHELL_COMMAND_ENV_VAR = "PI_BASH_COMMAND";
+export const SHELL_COMMAND_ENV_VAR = "XPI_BASH_COMMAND";
 
 // Keep in sync with packages/durable/src/env/node.ts.
 function isLegacyWslBashPath(path: string): boolean {
@@ -36,7 +36,7 @@ function isLegacyWslBashPath(path: string): boolean {
 // missing, for callers that still append the command to `args`. The `unset` shares the
 // command's first line, so `$LINENO` and error line numbers match `bash -c`; `--` keeps a
 // command that starts with `-` from being read as an option of `eval`.
-const WINDOWS_ENV_COMMAND_RUNNER = `: "\${${SHELL_COMMAND_ENV_VAR}?pi: the command was not passed in ${SHELL_COMMAND_ENV_VAR}}"; eval -- "unset ${SHELL_COMMAND_ENV_VAR}; $${SHELL_COMMAND_ENV_VAR}"`;
+const WINDOWS_ENV_COMMAND_RUNNER = `: "\${${SHELL_COMMAND_ENV_VAR}?xpi: the command was not passed in ${SHELL_COMMAND_ENV_VAR}}"; eval -- "unset ${SHELL_COMMAND_ENV_VAR}; $${SHELL_COMMAND_ENV_VAR}"`;
 
 function getBashShellConfig(shell: string): ShellConfig {
 	if (isLegacyWslBashPath(shell)) return { shell, args: ["-s"], commandTransport: "stdin" };

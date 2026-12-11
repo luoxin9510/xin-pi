@@ -40,6 +40,7 @@ export const KEEP_SCOPED = ["@earendil-works/gondolin"];
 /** App-config environment variables. Not listed on purpose: CI secrets, build-time constants, release tooling. */
 export const ENV_VARS = [
 	"PI_AGENT_DIR",
+	"PI_BASH_COMMAND",
 	"PI_CACHE_RETENTION",
 	"PI_CLEAR_ON_SHRINK",
 	"PI_CLIPBOARD_OSC52",
