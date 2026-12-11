@@ -22,6 +22,9 @@
 			"xpi-codemode/cloudflare": [
 				"../../../packages/xpi-codemode/src/cloudflare.ts"
 			],
+			"xpi-codemode/discovery": [
+				"../../../packages/xpi-codemode/src/discovery.ts"
+			],
 			"xpi-codemode/declarations": [
 				"../../../packages/xpi-codemode/src/declarations.ts"
 			],

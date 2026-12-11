@@ -25,7 +25,8 @@
  * `settle(id, ok, payload, propertiesJson, exitAfter)` settles call `id` (with `exitAfter` it ends the script like `exit()`); a rejection's `Error` gets the own properties of the
  * `propertiesJson` object, except `name`, `message`, and `stack`.
  * `toolsJson` lists `{ name, jsName, description, unlisted?, namespace?, signature? }`: `tools[jsName]` and `tools[name]` call the
- * tool, and `ALL_TOOLS` lists `{ name: jsName, description }` unless the tool is `unlisted`.
+ * tool, and `ALL_TOOLS` lists `{ name: jsName, description }` unless the tool is `unlisted`. `tools.a__b.c` and `tools.a.b.c`
+ * also call `tools.a__b__c`; those namespaces are not listed in `tools`.
  * `stalled()` reports a script that has not finished while no host call is pending: with no timers
  * or I/O in the VM, nothing can ever resume it.
  * `globalsJson` lists `{ name, spread }`; `a.b` names are grouped into a frozen `a` object.
@@ -166,8 +167,18 @@ export const PRELUDE_SOURCE: string = `(function (bridge, toolsJson, globalsJson
 
 	// QuickJS stacks list frames only. Prefix "Name: message" like V8 so the
 	// text reads the same as a Node error, and drop this prelude's frames.
+	// A script that declares a global's name (const api = await api(...)) hides the global from its first line, and
+	// QuickJS only says "api is not initialized".
+	function messageOf(error) {
+		const message = String(error.message);
+		const name = error.name === "ReferenceError" ? /^(\\S+) is not initialized$/.exec(message)?.[1] : undefined;
+		return name !== undefined && name in globalThis
+			? message + ": the script declares its own " + name + ", which hides the global " + name + "; name the variable differently"
+			: message;
+	}
+
 	function errorText(error) {
-		const head = error.message ? error.name + ": " + error.message : String(error.name);
+		const head = error.message ? error.name + ": " + messageOf(error) : String(error.name);
 		const frames =
 			typeof error.stack === "string"
 				? error.stack.split("\\n").filter((line) => line.trim() && !line.includes("codemode-prelude.js"))
@@ -193,7 +204,7 @@ export const PRELUDE_SOURCE: string = `(function (bridge, toolsJson, globalsJson
 	function describeError(error) {
 		try {
 			if (error instanceof ErrorCtor) {
-				return stringify({ name: String(error.name), message: String(error.message), stack: errorText(error) });
+				return stringify({ name: String(error.name), message: messageOf(error), stack: errorText(error) });
 			}
 			return stringify({ message: String(format(error)) });
 		} catch {
@@ -254,13 +265,17 @@ export const PRELUDE_SOURCE: string = `(function (bridge, toolsJson, globalsJson
 		}
 		return row[b.length];
 	}
-	// \`explain(property, close)\` may return the text that follows the first line of the error.
-	function guard(target, label, names, hint, explain) {
+	// \`hint\` is a text or a function of the missing property; \`explain(property, close)\` may return the text that follows the
+	// first line of the error instead. \`fallback(property)\` answers a member that is not in \`target\` (a namespace).
+	function guard(target, label, names, hint, explain, fallback, apply) {
 		return new Proxy(target, {
+			apply,
 			get(object, property, receiver) {
 				if (typeof property !== "string" || property in object || property in Object.prototype || property === "then" || property === "toJSON") {
 					return Reflect.get(object, property, receiver);
 				}
+				const found = fallback?.(property);
+				if (found !== undefined) return found;
 				const wanted = comparable(property);
 				const exact = names.filter((name) => comparable(name) === wanted);
 				let close = exact.length > 0 ? exact : names.filter((name) => wanted && (comparable(name).includes(wanted) || wanted.includes(comparable(name))));
@@ -279,7 +294,8 @@ export const PRELUDE_SOURCE: string = `(function (bridge, toolsJson, globalsJson
 					message += extra;
 				} else {
 					if (close.length === 0 && names.length <= 20) message += " Available: " + names.join(", ") + ".";
-					if (hint) message += " " + hint;
+					const hintText = typeof hint === "function" ? hint(property) : hint;
+					if (hintText) message += " " + hintText;
 					message += ' Check for a member with "' + property + '" in ' + label + ".";
 				}
 				throw new TypeErrorCtor(message);
@@ -305,15 +321,50 @@ export const PRELUDE_SOURCE: string = `(function (bridge, toolsJson, globalsJson
 		if (spaces.length === 0) return undefined;
 		return " Namespaces: " + spaces.slice(0, 20).join(", ") + (spaces.length > 20 ? ", ..." : "") + " (await listNamespaces() lists all).";
 	}
-	const toolsProxy = guard(
-		tools,
-		"tools",
-		allTools.map((tool) => tool.name),
-		"ALL_TOOLS lists every tool; searchTools(query) finds tools by topic.",
-		explainTool,
-	);
+	// A host with \`api()\` (pi-codemode's discovery) is pointed at it; it answers a namespace or a search alike.
+	const hasApi = parse(globalsJson).some((global) => global.name === "api");
+	const toolNames = allTools.map((tool) => tool.name);
+	const toolsHint = (prefix) => (property) =>
+		hasApi ? 'await api("' + prefix + property + '") shows the APIs it may mean.' : "ALL_TOOLS lists every tool.";
 
+	// Models often write a namespace as a member: tools.a__b.c (or tools.a.b.c) calls tools.a__b__c. A namespace is a
+	// frozen function holding the tools below it, never listed in tools; calling it, as models also do, says what to call.
 	const namespaces = new Map();
+	function namespaceOf(prefix) {
+		if (namespaces.has(prefix)) return namespaces.get(prefix);
+		const members = () => {};
+		const keys = [];
+		for (const name of toolNames) {
+			if (!name.startsWith(prefix + "__")) continue;
+			const key = name.slice(prefix.length + 2);
+			keys.push(key);
+			Object.defineProperty(members, key, { value: tools[name], enumerable: true });
+		}
+		const label = "tools." + prefix;
+		const called = () => {
+			throw new TypeErrorCtor(
+				label + " is a namespace, not a tool: call one of its tools, " + label + "." + keys[0] + "(args). " +
+					(hasApi ? 'await api("' + prefix + '") shows them.' : "ALL_TOOLS lists every tool."),
+			);
+		};
+		const value =
+			keys.length === 0
+				? undefined
+				: guard(
+						Object.freeze(members),
+						label,
+						keys,
+						toolsHint(prefix + "__"),
+						undefined,
+						(property) => namespaceOf(prefix + "__" + property),
+						called,
+					);
+		namespaces.set(prefix, value);
+		return value;
+	}
+	const toolsProxy = guard(tools, "tools", toolNames, toolsHint(""), explainTool, namespaceOf);
+
+	const globalNamespaces = new Map();
 	for (const { name, spread } of parse(globalsJson)) {
 		const fn = caller("global", name, spread);
 		const dot = name.indexOf(".");
@@ -322,10 +373,10 @@ export const PRELUDE_SOURCE: string = `(function (bridge, toolsJson, globalsJson
 			continue;
 		}
 		const namespace = name.slice(0, dot);
-		if (!namespaces.has(namespace)) namespaces.set(namespace, Object.create(null));
-		namespaces.get(namespace)[name.slice(dot + 1)] = fn;
+		if (!globalNamespaces.has(namespace)) globalNamespaces.set(namespace, Object.create(null));
+		globalNamespaces.get(namespace)[name.slice(dot + 1)] = fn;
 	}
-	for (const [namespace, members] of namespaces) {
+	for (const [namespace, members] of globalNamespaces) {
 		Object.freeze(members);
 		const value = guard(members, namespace, Object.keys(members));
 		Object.defineProperty(globalThis, namespace, { value, enumerable: true });

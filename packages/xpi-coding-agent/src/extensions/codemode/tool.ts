@@ -1048,7 +1048,7 @@ function watchPendingNamespaces(options: CodemodeToolOptions, sessions: Readonly
 
 /** Script globals that list or look up tools and namespaces, which the script may then call by any name. */
 export const DISCOVERY_GLOBALS =
-	/\b(searchTools|describeNamespace|listNamespaces|describeTool|templateSource|loadSkill|ALL_TOOLS)\b/;
+	/\b(api|searchTools|describeNamespace|listNamespaces|describeTool|templateSource|loadSkill|ALL_TOOLS)\b/;
 
 /**
  * The tools a script may call (`ToolDefinition.reachesTools`): every tool when it uses a discovery

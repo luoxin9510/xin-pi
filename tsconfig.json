@@ -11,6 +11,7 @@
 			"xpi-codemode": ["./packages/xpi-codemode/src/index.ts"],
 			"xpi-codemode/cloudflare": ["./packages/xpi-codemode/src/cloudflare.ts"],
 			"xpi-codemode/declarations": ["./packages/xpi-codemode/src/declarations.ts"],
+			"xpi-codemode/discovery": ["./packages/xpi-codemode/src/discovery.ts"],
 			"xpi-codemode/portable": ["./packages/xpi-codemode/src/portable.ts"],
 			"xpi-codemode/source": ["./packages/xpi-codemode/src/source.ts"],
 			"xpi-codemode/worker": ["./packages/xpi-codemode/src/runtime/worker.ts"],
