@@ -186,6 +186,7 @@ export type {
 	SetModelHandler,
 	SetThinkingLevelHandler,
 	StreamInterruptedEvent,
+	SystemPromptModel,
 	TerminalInputHandler,
 	ThinkingLevelSelectEvent,
 	ToolAnnotations,

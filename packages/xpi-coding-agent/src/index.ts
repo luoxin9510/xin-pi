@@ -181,6 +181,7 @@ export type {
 	SlashCommandSource,
 	SourceInfo,
 	StreamInterruptedEvent,
+	SystemPromptModel,
 	TerminalInputHandler,
 	ThinkingLevelSelectEvent,
 	ToolAnnotations,

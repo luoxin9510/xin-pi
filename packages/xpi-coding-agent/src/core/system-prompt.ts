@@ -34,6 +34,11 @@ export interface BuildSystemPromptOptions {
 	appendSystemPrompt?: string;
 	/** Additional XML-wrapped prompt sections keyed by tag name. */
 	sections?: Record<string, string>;
+	/**
+	 * Model the prompt is sent to, rendered as the `model` section. Agent sessions set it from the
+	 * request's model, so it follows model switches.
+	 */
+	model?: SystemPromptModel;
 	/** Working directory. */
 	cwd: string;
 	/** Pre-loaded context files. */
@@ -52,6 +57,13 @@ export interface BuildSystemPromptOptions {
 	 * ({@link buildSystemPromptCacheBreakpoints}).
 	 */
 	tail?: string;
+}
+
+/** Identity of the model a system prompt is sent to. */
+export interface SystemPromptModel {
+	id: string;
+	name: string;
+	provider: string;
 }
 
 export type NormalizedBuildSystemPromptOptions = BuildSystemPromptOptions & {
@@ -90,6 +102,7 @@ export function normalizeBuildSystemPromptOptions(input: BuildSystemPromptOption
 		promptGuidelines: [...(input.promptGuidelines ?? [])],
 		appendSystemPrompt: input.appendSystemPrompt ?? "",
 		sections: { ...(input.sections ?? {}) },
+		model: input.model ? { ...input.model } : undefined,
 		cwd: input.cwd,
 		contextFiles: (input.contextFiles ?? []).map((file) => ({ ...file })),
 		skills: (input.skills ?? []).map((skill) => ({ ...skill })),
@@ -184,6 +197,11 @@ function buildRules(
 	return rules.map((rule) => `- ${rule}`).join("\n");
 }
 
+function renderModel({ id, name, provider }: SystemPromptModel): string {
+	const details = name === id ? `provider: ${provider}` : `id: ${id}, provider: ${provider}`;
+	return `You are powered by the model ${name} (${details}).`;
+}
+
 /** Build the ordered, independently replaceable sections of the structured system prompt. */
 export function buildSystemPromptSections(input: BuildSystemPromptOptions): SystemPromptSections {
 	const options = normalizeBuildSystemPromptOptions(input);
@@ -197,6 +215,7 @@ export function buildSystemPromptSections(input: BuildSystemPromptOptions): Syst
 		promptGuidelines,
 		appendSystemPrompt,
 		sections: customSections,
+		model,
 		cwd,
 		contextFiles,
 		skills,
@@ -252,8 +271,11 @@ export function buildSystemPromptSections(input: BuildSystemPromptOptions): Syst
 		skillsPrompt += `\n\n${claudeSkillsParagraph(skillFileReadTool)}`;
 	}
 	const cwdText = cwd.replace(/\\/g, "/");
+	// Some models (Qwen4) reason far less on agent turns when the prompt does not name them.
+	const modelText = model ? renderModel(model) : undefined;
 	if (tail === undefined) {
 		if (skillsPrompt) promptSections.skills = skillsPrompt;
+		if (modelText) promptSections.model = modelText;
 		promptSections.cwd = cwdText;
 		for (const [name, content] of Object.entries(customSections)) {
 			if (content) promptSections[name] = content;
@@ -267,6 +289,8 @@ export function buildSystemPromptSections(input: BuildSystemPromptOptions): Syst
 		for (const [name, content] of Object.entries(customSections)) {
 			if (content) promptSections[name] = content;
 		}
+		// The model is the same for every session that shares this head's cache, so it stays in the head.
+		if (modelText) promptSections.model = modelText;
 		promptSections.cwd = cwdText;
 		if (skillsPrompt && projectSkills) promptSections.skills = skillsPrompt;
 		if (tail) promptSections[SYSTEM_PROMPT_TAIL_SECTION] = tail;
