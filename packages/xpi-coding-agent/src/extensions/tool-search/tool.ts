@@ -1,5 +1,5 @@
 /**
- * Tool discovery: the optional `tool_search` tool, ranking with pi-codemode's BM25 ranker, as
+ * Tool discovery: the optional `tool_search` tool, ranking with xpi-codemode's BM25 ranker, as
  * `searchTools()` in codemode scripts does.
  *
  * `tool_search` searches tools that are not declared to

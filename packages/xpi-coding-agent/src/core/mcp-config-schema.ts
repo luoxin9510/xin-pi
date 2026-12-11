@@ -1,12 +1,12 @@
 /**
  * Source of the published `mcp.json` schema (https://pi.dev/schemas/mcp.schema.json).
  *
- * The shared `mcpServers` fields come from pi-mcp's `config-schema`, the owner of that shape. This
+ * The shared `mcpServers` fields come from xpi-mcp's `config-schema`, the owner of that shape. This
  * file re-annotates some of them with pi's behavior (`${NAME}` and `!cmd` values, the session working
- * directory, pi's OAuth defaults) while keeping pi-mcp's validation keywords, adds pi's fields
+ * directory, pi's OAuth defaults) while keeping xpi-mcp's validation keywords, adds pi's fields
  * (`exposure`, `toolExposure`, `auth`, project overrides), and assembles the
  * published document. pi's configuration types (`mcp-servers.ts`) derive from it. Runtime validation
- * stays in `mcp-servers.ts` and pi-mcp, which keep unknown fields for forward compatibility; the
+ * stays in `mcp-servers.ts` and xpi-mcp, which keep unknown fields for forward compatibility; the
  * published schema rejects them so editors flag mistyped keys. `test/config-schemas.test.ts` pins
  * agreement with the runtime validators. Known, intentional differences:
  *
@@ -68,7 +68,7 @@ function toolExposureField() {
 	);
 }
 
-/** A shared field of pi-mcp with pi's annotations; its validation keywords stay pi-mcp's. */
+/** A shared field of xpi-mcp with pi's annotations; its validation keywords stay xpi-mcp's. */
 function annotated<T>(schema: Schema<T>, annotations: Annotations<T>): Schema<T> {
 	return { ...schema, ...annotations };
 }

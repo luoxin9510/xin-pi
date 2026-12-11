@@ -4,7 +4,7 @@
  * The core only validates and stores registrations. The MCP extension (built in, or another
  * extension that handles `mcp_servers_change`) connects them next to the servers from `mcp.json`.
  * The configuration types are those of the published `mcp.json` schema (`mcp-config-schema.ts`:
- * pi-mcp's shared `mcpServers` fields and pi's own), as validated here.
+ * xpi-mcp's shared `mcpServers` fields and pi's own), as validated here.
  */
 
 import { validateMcpServerConfig as validateMcpServerFields } from "xpi-mcp";
@@ -161,7 +161,7 @@ function checkAuth(auth: unknown, url: string): string | undefined {
 }
 
 /**
- * Validate one server entry of the `mcpServers` shape: pi-mcp's shared fields and pi's own. Returns a
+ * Validate one server entry of the `mcpServers` shape: xpi-mcp's shared fields and pi's own. Returns a
  * copy of the config with exposure aliases resolved, or an error message.
  */
 export function validateMcpServerConfig(name: string, raw: unknown): McpServerConfig | string {

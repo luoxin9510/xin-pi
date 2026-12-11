@@ -1040,7 +1040,7 @@ function isNamespaceName(namespace: ToolNamespace, query: string): boolean {
 
 /**
  * `api()`, `searchTools()`, `describeTool()`, `describeNamespace()` and the rest: lookup and ranked search over the
- * script's nested tools and their namespaces. `api()` and the ranking come from pi-codemode's shared discovery. The
+ * script's nested tools and their namespaces. `api()` and the ranking come from xpi-codemode's shared discovery. The
  * catalog is built on the first call that needs it, so scripts that look nothing up do not pay for it.
  */
 function createDiscoveryGlobals(

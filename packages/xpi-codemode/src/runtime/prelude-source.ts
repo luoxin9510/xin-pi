@@ -325,7 +325,7 @@ export const PRELUDE_SOURCE: string = `(function (bridge, toolsJson, globalsJson
 		if (spaces.length === 0) return undefined;
 		return " Namespaces: " + spaces.slice(0, 20).join(", ") + (spaces.length > 20 ? ", ..." : "") + " (await listNamespaces() lists all).";
 	}
-	// A host with \`api()\` (pi-codemode's discovery) is pointed at it; it answers a namespace or a search alike.
+	// A host with \`api()\` (xpi-codemode's discovery) is pointed at it; it answers a namespace or a search alike.
 	const hasApi = parse(globalsJson).some((global) => global.name === "api");
 	const toolNames = allTools.map((tool) => tool.name);
 	const toolsHint = (prefix) => (property) =>

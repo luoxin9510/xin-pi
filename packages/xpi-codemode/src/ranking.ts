@@ -1,6 +1,6 @@
 /**
  * The ranker behind tool discovery: Okapi BM25 over a tool's name, its description and parameters, and its
- * namespace's text, with Unicode word segmentation. Internal to pi-codemode; hosts search through `searchCatalog()`.
+ * namespace's text, with Unicode word segmentation. Internal to xpi-codemode; hosts search through `searchCatalog()`.
  */
 
 import { resolveSchemaRef } from "./declarations.ts";
