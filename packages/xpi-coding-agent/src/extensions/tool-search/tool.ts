@@ -11,6 +11,7 @@
 import { type Static, Type } from "typebox";
 import type { CodemodeJsonSchema } from "xpi-codemode";
 import { searchCatalog } from "xpi-codemode/discovery";
+import { isMcpInputSchemaDeclarable } from "xpi-mcp";
 import type { ExtensionAPI, ToolDefinition, ToolExposure } from "../../core/extensions/types.ts";
 
 export const TOOL_SEARCH_TOOL_NAME = "tool_search";
@@ -58,9 +59,16 @@ function searchAndLoad(
 	limit: number,
 ): ToolSearchResultTool[] {
 	const active = tools.getActiveTools();
+	// A tool whose parameter names providers reject (an MCP tool moved off `direct`) would fail every request.
 	const candidates = tools
 		.getAllTools()
-		.filter((tool) => isSearchable(tool.exposure) && tool.listed !== false && !active.includes(tool.name));
+		.filter(
+			(tool) =>
+				isSearchable(tool.exposure) &&
+				tool.listed !== false &&
+				!active.includes(tool.name) &&
+				isMcpInputSchemaDeclarable(tool.parameters),
+		);
 	const catalog = {
 		tools: candidates.map((tool) => ({
 			name: tool.name,

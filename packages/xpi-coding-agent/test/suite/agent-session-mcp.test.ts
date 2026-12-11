@@ -469,6 +469,34 @@ describe("AgentSession MCP integration", () => {
 		expect(getMessageText(result)).toBe("direct guide\ndirect faq");
 	});
 
+	it("reaches a direct MCP tool whose parameter names providers reject from codemode, and says so", async () => {
+		const tools = [
+			...SERVER_TOOLS,
+			{
+				name: "vector",
+				description: "Vector search.",
+				inputSchema: { type: "object", properties: { $vectorSearch: {} } },
+			},
+		];
+		// codemode is a default tool; Pi never activates it.
+		const { harness, notifications, calls } = await setup("direct", () => tools, { builtInTools: ["codemode"] });
+		harness.setResponses([
+			fauxAssistantMessage([fauxToolCall("codemode", { code: "return await tools.mcp__docs__vector({});" })], {
+				stopReason: "toolUse",
+			}),
+			fauxAssistantMessage("done"),
+		]);
+		await harness.session.prompt("go");
+		expect(declaredToolNames(harness)).not.toContain("mcp__docs__vector");
+		expect(harness.session.getActiveToolNames()).not.toContain("mcp__docs__vector");
+		expect(calls).toContain("vector:{}");
+		await vi.waitFor(() =>
+			expect(notifications.join("\n")).toContain(
+				"docs: vector only reachable from codemode (parameter names providers reject)",
+			),
+		);
+	});
+
 	it.each(["direct", "codemode"] as const)(
 		"withdraws and restores %s MCP tools the server changes",
 		async (exposure) => {
