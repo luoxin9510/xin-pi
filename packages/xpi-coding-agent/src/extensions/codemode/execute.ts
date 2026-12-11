@@ -785,7 +785,15 @@ async function runCodemode(
 				...createDiscoveryGlobals(listedTools, samples, options),
 				...addonGlobals,
 				...(options.models && ctx
-					? createModelGlobals(ctx.modelRegistry, toolCallId, calls, publish, addModelUsage, addGeneratedImages)
+					? createModelGlobals(
+							ctx.modelRegistry,
+							toolCallId,
+							ctx.sessionManager.getSessionId(),
+							calls,
+							publish,
+							addModelUsage,
+							addGeneratedImages,
+						)
 					: []),
 			],
 			timeoutMs: Math.max(1, Math.round(deadline - waitedMs)),
@@ -1305,6 +1313,7 @@ function createDiscoveryGlobals(
 function createModelGlobals(
 	models: CodemodeModelRuntime,
 	toolCallId: string,
+	sessionId: string | undefined,
 	calls: CodemodeNestedCall[],
 	publish: () => void,
 	addUsage: (usage: Usage, provider: string, model: string) => void,
@@ -1394,7 +1403,7 @@ function createModelGlobals(
 		},
 		"models.classify": (args, { signal }) =>
 			runModelCall("models.classify", "classifier", args as unknown[], checkClassifierContext, (resolved, context) =>
-				models.classify(resolved, context, { signal }),
+				models.classify(resolved, context, { signal, ...(sessionId ? { sessionId } : {}) }),
 			),
 		"models.generateImages": (args, { signal }) => {
 			const [, , rawOptions] = args as unknown[];
@@ -1404,7 +1413,11 @@ function createModelGlobals(
 				args as unknown[],
 				(context) => ({ context: checkImagesContext(context), options: checkImagesOptions(rawOptions) }),
 				async (resolved, { context, options }) => {
-					const result = await models.generateImages(resolved, context, { ...options, signal });
+					const result = await models.generateImages(resolved, context, {
+						...options,
+						signal,
+						...(sessionId ? { sessionId } : {}),
+					});
 					addGeneratedImages(result.output.filter((block) => block.type === "image").length);
 					return result;
 				},
