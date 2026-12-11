@@ -9,14 +9,7 @@
  */
 
 import type { ExtensionAPI, ExtensionCommandContext, Theme } from "xpi-coding-agent";
-import {
-	CURSOR_MARKER,
-	decodePrintableKey,
-	type Focusable,
-	matchesKey,
-	renderFakeCursor,
-	visibleWidth,
-} from "xpi-tui";
+import { CURSOR_MARKER, decodePrintableKey, type Focusable, matchesKey, renderFakeCursor, visibleWidth } from "xpi-tui";
 
 export default function (pi: ExtensionAPI) {
 	pi.registerCommand("overlay-test", {

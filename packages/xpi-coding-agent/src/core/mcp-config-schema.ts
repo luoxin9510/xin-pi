@@ -24,26 +24,14 @@
 
 // biome-ignore-all lint/suspicious/noTemplateCurlyInString: descriptions name the literal ${NAME} value syntax.
 
+import { Type } from "typebox";
 import {
 	mcpHttpServerProperties,
 	mcpOAuthProperties,
 	mcpServerBaseProperties,
 	mcpStdioServerProperties,
 } from "xpi-mcp/config-schema";
-import {
-	type Annotations,
-	bool,
-	lit,
-	map,
-	obj,
-	opt,
-	type Schema,
-	type Static,
-	str,
-	union,
-	unsafe,
-} from "xpi-schema";
-import { Type } from "typebox";
+import { type Annotations, bool, lit, map, obj, opt, type Schema, type Static, str, union, unsafe } from "xpi-schema";
 import { MCP_EXPOSURE_ALIASES, MCP_EXPOSURES, type McpExposure } from "./mcp-servers.ts";
 
 // A record over McpExposure, so a new exposure does not compile without its description.

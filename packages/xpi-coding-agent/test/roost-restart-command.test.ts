@@ -45,7 +45,11 @@ async function runRestart(args: string): Promise<string[]> {
 	expect(handler).toBeDefined();
 	const notes: string[] = [];
 	const ctx = {
-		sessionManager: { getSessionFile: () => undefined, isPersisted: () => false, getCustomSessionDir: () => undefined },
+		sessionManager: {
+			getSessionFile: () => undefined,
+			isPersisted: () => false,
+			getCustomSessionDir: () => undefined,
+		},
 		ui: { notify: (m: string) => notes.push(m) },
 	};
 	await handler!(args, ctx);

@@ -1,5 +1,5 @@
-import { compile } from "xpi-schema";
 import { describe, expect, it } from "vitest";
+import { compile } from "xpi-schema";
 import { validateMcpServerConfig } from "../src/config.ts";
 import { McpHttpServerSchema, McpStdioServerSchema } from "../src/config-schema.ts";
 

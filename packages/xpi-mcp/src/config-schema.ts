@@ -14,20 +14,7 @@
 
 // biome-ignore-all lint/suspicious/noTemplateCurlyInString: descriptions name the literal ${NAME} value syntax.
 
-import {
-	arr,
-	bool,
-	int,
-	lit,
-	map,
-	num,
-	obj,
-	opt,
-	type Properties,
-	type Static,
-	str,
-	union,
-} from "xpi-schema";
+import { arr, bool, int, lit, map, num, obj, opt, type Properties, type Static, str, union } from "xpi-schema";
 import { STATELESS_PROTOCOL_VERSION } from "./protocol/types.ts";
 
 const LOOPBACK_URL = "(localhost|127\\.0\\.0\\.1|\\[::1\\])";

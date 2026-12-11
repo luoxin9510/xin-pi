@@ -1,5 +1,5 @@
-import { type Context, createAssistantMessageEventStream } from "xpi-ai";
 import { afterEach, describe, expect, it } from "vitest";
+import { type Context, createAssistantMessageEventStream } from "xpi-ai";
 import type { SessionEntry } from "../../../src/core/session-manager.ts";
 import { assistantMsg, userMsg } from "../../utilities.ts";
 import { createHarness, type Harness } from "../harness.ts";
