@@ -5,6 +5,7 @@ export const workspaceSourcePaths = {
 	telemetryIndex: fileURLToPath(new URL("./packages/xpi-telemetry/src/index.ts", import.meta.url)),
 	telemetryTesting: fileURLToPath(new URL("./packages/xpi-telemetry/src/testing/index.ts", import.meta.url)),
 	mcpIndex: fileURLToPath(new URL("./packages/xpi-mcp/src/index.ts", import.meta.url)),
+	mcpConfigSchema: fileURLToPath(new URL("./packages/xpi-mcp/src/config-schema.ts", import.meta.url)),
 	mcpOAuth: fileURLToPath(new URL("./packages/xpi-mcp/src/oauth/index.ts", import.meta.url)),
 	mcpTesting: fileURLToPath(new URL("./packages/xpi-mcp/src/testing/index.ts", import.meta.url)),
 	roostIndex: fileURLToPath(new URL("./packages/xpi-roost/src/index.ts", import.meta.url)),
@@ -34,6 +35,7 @@ export default defineConfig({
 			{ find: /^xpi-telemetry$/, replacement: workspaceSourcePaths.telemetryIndex },
 			{ find: /^xpi-telemetry\/testing$/, replacement: workspaceSourcePaths.telemetryTesting },
 			{ find: /^xpi-mcp$/, replacement: workspaceSourcePaths.mcpIndex },
+			{ find: /^xpi-mcp\/config-schema$/, replacement: workspaceSourcePaths.mcpConfigSchema },
 			{ find: /^xpi-mcp\/oauth$/, replacement: workspaceSourcePaths.mcpOAuth },
 			{ find: /^xpi-mcp\/testing$/, replacement: workspaceSourcePaths.mcpTesting },
 			// The library, the session entry and the hub from source; the daemon and host entries (`xpi-roost/daemon`, `/host`) are
