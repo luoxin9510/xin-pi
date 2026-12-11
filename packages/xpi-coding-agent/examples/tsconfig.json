@@ -43,6 +43,9 @@
 			"xpi-mcp": [
 				"../../../packages/xpi-mcp/src/index.ts"
 			],
+			"xpi-mcp/config-schema": [
+				"../../../packages/xpi-mcp/src/config-schema.ts"
+			],
 			"xpi-mcp/oauth": [
 				"../../../packages/xpi-mcp/src/oauth/index.ts"
 			],
