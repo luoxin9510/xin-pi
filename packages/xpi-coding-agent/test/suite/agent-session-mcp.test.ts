@@ -479,14 +479,18 @@ describe("AgentSession MCP integration", () => {
 			},
 		];
 		// codemode is a default tool; Pi never activates it.
-		const { harness, notifications, calls } = await setup("direct", () => tools, { builtInTools: ["codemode"] });
+		const { harness, notifications, calls } = await setup("direct", () => tools, {
+			builtInTools: ["codemode", "tool_search"],
+		});
 		harness.setResponses([
+			fauxAssistantMessage([fauxToolCall("tool_search", { query: "vector" })], { stopReason: "toolUse" }),
 			fauxAssistantMessage([fauxToolCall("codemode", { code: "return await tools.mcp__docs__vector({});" })], {
 				stopReason: "toolUse",
 			}),
 			fauxAssistantMessage("done"),
 		]);
 		await harness.session.prompt("go");
+		// tool_search cannot declare it.
 		expect(declaredToolNames(harness)).not.toContain("mcp__docs__vector");
 		expect(harness.session.getActiveToolNames()).not.toContain("mcp__docs__vector");
 		expect(calls).toContain("vector:{}");
