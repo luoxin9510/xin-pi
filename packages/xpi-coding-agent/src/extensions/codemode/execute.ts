@@ -1040,22 +1040,28 @@ function isNamespaceName(namespace: ToolNamespace, query: string): boolean {
 
 /**
  * `api()`, `searchTools()`, `describeTool()`, `describeNamespace()` and the rest: lookup and ranked search over the
- * script's nested tools and their namespaces. `api()` and the ranking come from pi-codemode's shared discovery.
+ * script's nested tools and their namespaces. `api()` and the ranking come from pi-codemode's shared discovery. The
+ * catalog is built on the first call that needs it, so scripts that look nothing up do not pay for it.
  */
 function createDiscoveryGlobals(
 	tools: readonly AgentTool<any>[],
 	samples: ReadonlyMap<string, string>,
 	options: CodemodeToolOptions,
 ): CodemodeTool[] {
-	const guidelines = options.getToolGuidelines?.();
-	const namespaceList = new Map<string, ToolNamespace>();
-	const catalog: DiscoveryCatalog = {
-		tools: tools.map((tool) => {
-			const namespace = options.getToolNamespace?.(tool.name);
-			if (namespace && !namespaceList.has(namespace.name)) namespaceList.set(namespace.name, namespace);
-			return { ...toCodemodeDeclaration(tool, guidelines?.get(tool.name)), namespace: namespace?.name };
-		}),
-		namespaces: [...namespaceList.values()],
+	let built: DiscoveryCatalog | undefined;
+	const catalog = (): DiscoveryCatalog => {
+		if (built) return built;
+		const guidelines = options.getToolGuidelines?.();
+		const namespaceList = new Map<string, ToolNamespace>();
+		built = {
+			tools: tools.map((tool) => {
+				const namespace = options.getToolNamespace?.(tool.name);
+				if (namespace && !namespaceList.has(namespace.name)) namespaceList.set(namespace.name, namespace);
+				return { ...toCodemodeDeclaration(tool, guidelines?.get(tool.name)), namespace: namespace?.name };
+			}),
+			namespaces: [...namespaceList.values()],
+		};
+		return built;
 	};
 	const entry = (name: string) => ({ name: toCodemodeIdentifier(name), description: samples.get(name) ?? "" });
 	const namespaceOf = (tool: AgentTool<any>) => options.getToolNamespace?.(tool.name);
@@ -1180,15 +1186,15 @@ function createDiscoveryGlobals(
 					throw new Error("searchTools() namespace must be a string");
 				}
 				const within = namespace
-					? catalog.namespaces.filter((candidate) => isNamespaceName(candidate, namespace))
+					? catalog().namespaces.filter((candidate) => isNamespaceName(candidate, namespace))
 					: undefined;
-				return searchCatalog(catalog, query, limit, within).map((tool) => entry(tool.name));
+				return searchCatalog(catalog(), query, limit, within).map((tool) => entry(tool.name));
 			},
 		},
 		{
 			name: "api",
 			spread: true,
-			execute: (args) => discover(catalog, "api", args as unknown[]),
+			execute: (args) => discover(catalog(), "api", args as unknown[]),
 		},
 		{
 			name: "describeTool",

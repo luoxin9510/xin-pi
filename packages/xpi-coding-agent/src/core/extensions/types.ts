@@ -614,14 +614,14 @@ export interface ToolNamespace {
 	name: string;
 	/**
 	 * Other names that refer to the namespace where tools look it up by name (codemode's
-	 * `describeNamespace()` and the `namespace` option of `searchTools()`), for example `docs`.
+	 * `api()`, `describeNamespace()` and the `namespace` option of `searchTools()`), for example `docs`.
 	 */
 	aliases?: readonly string[];
 	/** Short summary shown once with the group in model-facing tool listings. */
 	description?: string;
 	/**
 	 * Longer usage guidance, such as MCP server instructions. Not part of tool listings; tools that
-	 * describe the namespace on request (codemode's `describeNamespace()`) return it.
+	 * describe the namespace on request (codemode's `describeNamespace()`, `api()` when short) return it.
 	 */
 	instructions?: string;
 }

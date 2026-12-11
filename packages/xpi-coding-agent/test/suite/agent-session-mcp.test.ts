@@ -898,27 +898,30 @@ return { docs, text, sameForAliases: aliases.every((alias) => JSON.stringify(ali
 		expect(serversSection(harness)).toBeUndefined();
 	});
 
-	it("waits for the servers a codemode script names", async () => {
-		const { harness, calls } = await setupSlow({}, 30);
-		harness.setResponses([
-			fauxAssistantMessage(
-				[
-					fauxToolCall("codemode", {
-						code: `return (await tools.mcp__slow__search({ query: "q" })).structuredContent;`,
-					}),
-				],
-				{ stopReason: "toolUse" },
-			),
-			fauxAssistantMessage("done"),
-		]);
+	it.each(["tools.mcp__slow__search", "tools.mcp.slow.search"])(
+		"waits for the servers a codemode script names (%s)",
+		async (call) => {
+			const { harness, calls } = await setupSlow({}, 30);
+			harness.setResponses([
+				fauxAssistantMessage(
+					[
+						fauxToolCall("codemode", {
+							code: `return (await ${call}({ query: "q" })).structuredContent;`,
+						}),
+					],
+					{ stopReason: "toolUse" },
+				),
+				fauxAssistantMessage("done"),
+			]);
 
-		await harness.session.prompt("go");
+			await harness.session.prompt("go");
 
-		const result = toolResult(harness, "codemode");
-		expect(result.isError).toBe(false);
-		expect(JSON.parse(getMessageText(result).split("\n").at(-1) ?? "")).toEqual({ hits: ["q guide", "q faq"] });
-		expect(calls).toEqual(['search:{"query":"q"}']);
-	});
+			const result = toolResult(harness, "codemode");
+			expect(result.isError).toBe(false);
+			expect(JSON.parse(getMessageText(result).split("\n").at(-1) ?? "")).toEqual({ hits: ["q guide", "q faq"] });
+			expect(calls).toEqual(['search:{"query":"q"}']);
+		},
+	);
 
 	it("waits for servers whose script identifiers differ from their names", async () => {
 		const { harness, calls } = await setupSlow({ name: "slow-docs" }, 30);
