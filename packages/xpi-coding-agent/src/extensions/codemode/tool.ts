@@ -37,7 +37,7 @@ import { codemodeAddons } from "./addons.ts";
 import { loadCodemodeExecutor } from "./execute.lazy.ts";
 import { codemodeRenderers } from "./renderer.ts";
 import { selectTemplates } from "./template-select.ts";
-import { type CodemodeTemplate, templateDottedName } from "./templates.ts";
+import { type CodemodeTemplate, reachWords, templateDottedName } from "./templates.ts";
 
 export const CODEMODE_TOOL_NAME = "codemode";
 
@@ -1059,7 +1059,7 @@ export const DISCOVERY_GLOBALS =
 function getScriptReach(code: unknown, templates: readonly CodemodeTemplate[] = []): "all" | readonly string[] {
 	if (typeof code !== "string") return [];
 	if (DISCOVERY_GLOBALS.test(code)) return "all";
-	const words = (code.match(/\w+(?:\s*\.\s*\w+)*/g) ?? []).map((chain) => chain.replace(/\s*\.\s*/g, "__"));
+	const words = reachWords(code);
 	// A template that the script names may call tools the script does not: its words count too.
 	const selected = selectTemplates(code, templates);
 	return selected.compiled.length === 0

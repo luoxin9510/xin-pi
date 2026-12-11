@@ -287,10 +287,21 @@ describe("which tools a script may reach", () => {
 
 	it("adds the words of a template the script names, so a server only the template calls is awaited", () => {
 		const words = reach("return await templates.mcp__tickets.charge({ x: 'a' })");
-		expect(Array.isArray(words) && words.includes("mcp__billing__charge")).toBe(true);
+		expect(Array.isArray(words) && words.includes("tools__mcp__billing__charge")).toBe(true);
 		// A script that does not name the template does not get its words.
 		const other = reach("return await tools.mcp__tickets__create({})");
-		expect(Array.isArray(other) && other.includes("mcp__billing__charge")).toBe(false);
+		expect(Array.isArray(other) && other.includes("tools__mcp__billing__charge")).toBe(false);
+	});
+
+	it("joins a dotted chain in a template's body, as in a script", () => {
+		const dotted = parseTemplate({
+			text: "/**\n * Calls a server.\n *\n * @param {string} params.x - Input.\n */\nexport default async function (params) { return tools.mcp.billing.charge(params); }\n",
+			path: "/t/refund.js",
+			namespace: "mcp__tickets",
+			fileName: "refund",
+			origin: "user",
+		}).template;
+		expect(dotted?.words).toContain("tools__mcp__billing__charge");
 	});
 
 	it("waits for every server when a script only looks a template or a skill up", () => {
