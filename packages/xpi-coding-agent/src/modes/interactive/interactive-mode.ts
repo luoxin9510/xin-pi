@@ -6072,14 +6072,12 @@ export class InteractiveMode {
 				(onProgress, signal) =>
 					SessionManager.list(
 						this.sessionManager.getCwd(),
-						this.sessionManager.getSessionDir(),
+						this.sessionManager.getCustomSessionDir(),
 						onProgress,
 						signal,
 					),
 				(onProgress, signal) =>
-					this.sessionManager.usesDefaultSessionDir()
-						? SessionManager.listAll(onProgress, signal)
-						: SessionManager.listAll(this.sessionManager.getSessionDir(), onProgress, signal),
+					SessionManager.listAll(this.sessionManager.getCustomSessionDir(), onProgress, signal),
 				async (sessionPath) => {
 					done();
 					await this.handleResumeSession(sessionPath);

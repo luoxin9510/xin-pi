@@ -1,4 +1,5 @@
 import * as fs from "node:fs";
+import * as path from "node:path";
 import type { ProgramResumeCommand } from "xpi-tui";
 import { APP_NAME, getAgentDir, usesDefaultAgentDir } from "../config.ts";
 import type { SessionManager } from "../core/session-manager.ts";
@@ -17,7 +18,7 @@ export function quoteIfNeeded(value: string): string {
  */
 export type ResumableSession = Pick<
 	SessionManager,
-	"isPersisted" | "getSessionFile" | "usesDefaultSessionDir" | "getSessionDir" | "getSessionId"
+	"isPersisted" | "getSessionFile" | "getCustomSessionDir" | "getSessionDir" | "getSessionId"
 >;
 
 /** Arguments that open the session in a new process, or undefined while the session has no file to open. */
@@ -31,10 +32,13 @@ function getResumeArgs(sessionManager: ResumableSession): string[] | undefined {
 	if (!usesDefaultAgentDir()) {
 		args.push("--agent-dir", resolvePath(getAgentDir()));
 	}
-	if (!sessionManager.usesDefaultSessionDir()) {
-		args.push("--session-dir", sessionManager.getSessionDir());
+	const customSessionDir = sessionManager.getCustomSessionDir();
+	if (customSessionDir) {
+		args.push("--session-dir", customSessionDir);
 	}
-	args.push("--session", sessionManager.getSessionId());
+	// An ID only finds files in the session directory; a file opened from elsewhere is resumed by its path.
+	const inSessionDir = pathsEqual(path.dirname(sessionFile), sessionManager.getSessionDir());
+	args.push("--session", inSessionDir ? sessionManager.getSessionId() : sessionFile);
 	return args;
 }
 
