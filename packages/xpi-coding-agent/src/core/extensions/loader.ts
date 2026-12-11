@@ -41,6 +41,7 @@ import type {
 	SchemeHandler,
 	ToolDefinition,
 	ToolRendererResolver,
+	UsageRecord,
 } from "./types.ts";
 
 const require = createRequire(import.meta.url);
@@ -179,6 +180,7 @@ export function createExtensionRuntime(): ExtensionRuntime {
 		sendUserMessage: notInitialized,
 		appendEntry: notInitialized,
 		persistSession: notInitialized,
+		appendUsage: notInitialized,
 		setSessionName: notInitialized,
 		getSessionName: notInitialized,
 		setLabel: notInitialized,
@@ -429,6 +431,11 @@ function createExtensionAPI(
 		persistSession(): void {
 			assertActive();
 			runtime.persistSession();
+		},
+
+		appendUsage(record: UsageRecord): void {
+			assertActive();
+			runtime.appendUsage(record);
 		},
 
 		setSessionName(name: string): void {

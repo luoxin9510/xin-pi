@@ -4428,6 +4428,10 @@ export class AgentSession {
 				persistSession: () => {
 					this.sessionManager.persistNow();
 				},
+				appendUsage: ({ kind, provider, model, usage, note }) => {
+					const entry = this.sessionManager.appendUsage(kind, provider, model, usage, note);
+					this._emit({ type: "entry_appended", entry });
+				},
 				setSessionName: (name) => {
 					this.setSessionName(name);
 				},

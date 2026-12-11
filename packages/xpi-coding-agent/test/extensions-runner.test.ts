@@ -85,6 +85,7 @@ describe("ExtensionRunner", () => {
 		sendUserMessage: async () => ({ started: false, outcome: "handled" }),
 		appendEntry: () => {},
 		persistSession: () => {},
+		appendUsage: () => {},
 		setSessionName: () => {},
 		getSessionName: () => undefined,
 		setLabel: () => {},
