@@ -29,13 +29,14 @@ import {
 	toCodemodeIdentifier,
 } from "xpi-codemode";
 import { renderToolSignature } from "xpi-codemode/declarations";
+import { type DiscoveryCatalog, discover, searchCatalog } from "xpi-codemode/discovery";
 import { getCodemodeWorkerSpecifier, getQuickJSWasmPath } from "../../config.ts";
 import type { ExtensionToolContext, ToolNamespace } from "../../core/extensions/types.ts";
 import type { SessionEntry } from "../../core/session-manager.ts";
 import { formatSize, sliceHead, sliceTail } from "../../core/tools/truncate.ts";
 import { combineUsage, mergeModelUsage } from "../../core/usage-totals.ts";
 import { writeOutputFile } from "../../utils/output-files.ts";
-import { Bm25Ranker, createToolSearchDocument, DEFAULT_TOOL_SEARCH_LIMIT } from "../tool-search/tool.ts";
+import { DEFAULT_TOOL_SEARCH_LIMIT } from "../tool-search/tool.ts";
 import { codemodeAddons } from "./addons.ts";
 import {
 	beginCodemodeScript,
@@ -785,7 +786,15 @@ async function runCodemode(
 				...createDiscoveryGlobals(listedTools, samples, options),
 				...addonGlobals,
 				...(options.models && ctx
-					? createModelGlobals(ctx.modelRegistry, toolCallId, calls, publish, addModelUsage, addGeneratedImages)
+					? createModelGlobals(
+							ctx.modelRegistry,
+							toolCallId,
+							ctx.sessionManager.getSessionId(),
+							calls,
+							publish,
+							addModelUsage,
+							addGeneratedImages,
+						)
 					: []),
 			],
 			timeoutMs: Math.max(1, Math.round(deadline - waitedMs)),
@@ -1030,15 +1039,30 @@ function isNamespaceName(namespace: ToolNamespace, query: string): boolean {
 }
 
 /**
- * `searchTools()`, `describeTool()`, and `describeNamespace()`: ranked search and lookup over the
- * script's nested tools and their namespaces.
+ * `api()`, `searchTools()`, `describeTool()`, `describeNamespace()` and the rest: lookup and ranked search over the
+ * script's nested tools and their namespaces. `api()` and the ranking come from xpi-codemode's shared discovery. The
+ * catalog is built on the first call that needs it, so scripts that look nothing up do not pay for it.
  */
 function createDiscoveryGlobals(
 	tools: readonly AgentTool<any>[],
 	samples: ReadonlyMap<string, string>,
 	options: CodemodeToolOptions,
 ): CodemodeTool[] {
-	const ranker = new Bm25Ranker();
+	let built: DiscoveryCatalog | undefined;
+	const catalog = (): DiscoveryCatalog => {
+		if (built) return built;
+		const guidelines = options.getToolGuidelines?.();
+		const namespaceList = new Map<string, ToolNamespace>();
+		built = {
+			tools: tools.map((tool) => {
+				const namespace = options.getToolNamespace?.(tool.name);
+				if (namespace && !namespaceList.has(namespace.name)) namespaceList.set(namespace.name, namespace);
+				return { ...toCodemodeDeclaration(tool, guidelines?.get(tool.name)), namespace: namespace?.name };
+			}),
+			namespaces: [...namespaceList.values()],
+		};
+		return built;
+	};
 	const entry = (name: string) => ({ name: toCodemodeIdentifier(name), description: samples.get(name) ?? "" });
 	const namespaceOf = (tool: AgentTool<any>) => options.getToolNamespace?.(tool.name);
 	// Every entry a script may look up, in the order of the description. Tools declared in full in the description
@@ -1161,13 +1185,16 @@ function createDiscoveryGlobals(
 				if (namespace !== undefined && namespace !== null && typeof namespace !== "string") {
 					throw new Error("searchTools() namespace must be a string");
 				}
-				const documents = tools.flatMap((tool) => {
-					const toolNamespace = options.getToolNamespace?.(tool.name);
-					if (namespace && (!toolNamespace || !isNamespaceName(toolNamespace, namespace))) return [];
-					return [createToolSearchDocument(tool, toolNamespace)];
-				});
-				return ranker.rank(query, documents, limit).map((match) => entry(match.name));
+				const within = namespace
+					? catalog().namespaces.filter((candidate) => isNamespaceName(candidate, namespace))
+					: undefined;
+				return searchCatalog(catalog(), query, limit, within).map((tool) => entry(tool.name));
 			},
+		},
+		{
+			name: "api",
+			spread: true,
+			execute: (args) => discover(catalog(), "api", args as unknown[]),
 		},
 		{
 			name: "describeTool",
@@ -1305,6 +1332,7 @@ function createDiscoveryGlobals(
 function createModelGlobals(
 	models: CodemodeModelRuntime,
 	toolCallId: string,
+	sessionId: string | undefined,
 	calls: CodemodeNestedCall[],
 	publish: () => void,
 	addUsage: (usage: Usage, provider: string, model: string) => void,
@@ -1394,7 +1422,7 @@ function createModelGlobals(
 		},
 		"models.classify": (args, { signal }) =>
 			runModelCall("models.classify", "classifier", args as unknown[], checkClassifierContext, (resolved, context) =>
-				models.classify(resolved, context, { signal }),
+				models.classify(resolved, context, { signal, ...(sessionId ? { sessionId } : {}) }),
 			),
 		"models.generateImages": (args, { signal }) => {
 			const [, , rawOptions] = args as unknown[];
@@ -1404,7 +1432,11 @@ function createModelGlobals(
 				args as unknown[],
 				(context) => ({ context: checkImagesContext(context), options: checkImagesOptions(rawOptions) }),
 				async (resolved, { context, options }) => {
-					const result = await models.generateImages(resolved, context, { ...options, signal });
+					const result = await models.generateImages(resolved, context, {
+						...options,
+						signal,
+						...(sessionId ? { sessionId } : {}),
+					});
 					addGeneratedImages(result.output.filter((block) => block.type === "image").length);
 					return result;
 				},

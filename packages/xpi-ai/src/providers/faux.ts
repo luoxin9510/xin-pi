@@ -50,6 +50,8 @@ export interface FauxModelDefinition {
 	promptCache?: Model<string>["promptCache"];
 	contextWindow?: number;
 	maxTokens?: number;
+	rank?: number;
+	label?: string;
 }
 
 export type FauxContentBlock = TextContent | ThinkingContent | ToolCall;
@@ -510,6 +512,8 @@ export function createFauxCore(options: RegisterFauxProviderOptions) {
 		...(definition.promptCache ? { promptCache: definition.promptCache } : {}),
 		contextWindow: definition.contextWindow ?? 128000,
 		maxTokens: definition.maxTokens ?? 16384,
+		rank: definition.rank,
+		label: definition.label,
 	})) as [Model<string>, ...Model<string>[]];
 
 	const resolveResponse = async (

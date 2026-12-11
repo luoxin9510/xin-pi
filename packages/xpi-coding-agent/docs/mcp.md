@@ -59,9 +59,11 @@ The format matches other MCP clients:
 }
 ```
 
+Add `"$schema": "https://pi.dev/schemas/mcp.schema.json"` to `mcp.json` for editor validation and completion. Pi keeps unknown fields at load time, so a mistyped field name changes behavior silently; the schema flags it in the editor.
+
 Stdio servers use `command`, `args`, `env`, and `cwd`. Relative `cwd` values resolve against the session directory. A leading `~/` in `command`, an argument, or `cwd` names the home directory.
 
-HTTP servers use `url`, `headers`, and `oauth` (see [Authenticate with OAuth](#authenticate-with-oauth)). The legacy SSE transport is not supported.
+HTTP servers use `url`, `headers`, `oauth` (see [Authenticate with OAuth](#authenticate-with-oauth)), and `auth` (see [Send a provider token instead of OAuth](#send-a-provider-token-instead-of-oauth)). The legacy SSE transport is not supported.
 
 Both server types support:
 
@@ -154,7 +156,7 @@ Pi identifies itself to the authorization server with its Client ID Metadata Doc
 
 Credentials belong to a server name and URL. Servers with the same URL under different names, such as one per account, sign in separately; servers with the same name and URL in different `mcp.json` files share one sign-in.
 
-OAuth applies to HTTP servers without an `Authorization` header. For a server that does not support dynamic client registration, configure a registered client:
+OAuth applies to HTTP servers that configure neither an `Authorization` header nor `auth`. For a server that does not support dynamic client registration, configure a registered client:
 
 ```json
 {
@@ -212,6 +214,20 @@ Pi finds the authorization server through the server's protected resource metada
 
 Pi uses that document instead of discovery and trusts it as configured, so only point it at a document you trust. The URL must use HTTPS, except on `localhost`, `127.0.0.1`, or `[::1]`.
 
+### Send a provider token instead of OAuth
+
+For a server that accepts the credential of a Pi [provider](providers.md) — one you sign into with `/login` or configure a key for — set `auth` instead of configuring OAuth:
+
+```json
+{
+  "mcpServers": {
+    "internal": { "url": "https://mcp.example.com/mcp", "auth": { "provider": "mycompany" } }
+  }
+}
+```
+
+Pi sends the provider's current credential as a bearer `Authorization` header and looks it up again for each MCP call, so refreshed credentials apply without reconnecting. When the server answers 401, Pi reports that it needs `/login <provider>`. The credential goes to `url`: `auth` is therefore allowed only in the user-level `mcp.json`, so a project configuration cannot direct a stored credential to a URL it chooses, and `url` must use HTTPS, except on `localhost`, `127.0.0.1`, or `[::1]`.
+
 ## Control tool exposure
 
 Each server tool is registered as `mcp__<server>__<tool>`. The server's `exposure` determines how the model reaches it:
@@ -227,7 +243,7 @@ Each server tool is registered as `mcp__<server>__<tool>`. The server's `exposur
 
 While `codemode` is active, the servers with `codemode` or `deferred` tools are listed in the codemode description, one line each with the configured `description` or, once connected, the first sentence of the server instructions, and the tool count. The `mcp_servers` section of the system prompt is then empty; whether it is empty is decided once, at the session's first run. Without codemode, servers with `codemode` or `deferred` tools are listed in the `mcp_servers` section as `tool_search` servers, with one line from the configured `description` or, once connected, from the server instructions; Pi updates the section when a prompt starts, after waiting for servers with `direct` tools, and appends the new section to the conversation when it changed. `describeNamespace()` and the `namespace` option of `searchTools()` accept `mcp__dev-radius`, `mcp__dev_radius`, `dev-radius`, or `dev_radius`.
 
-Pi never activates `codemode`: it is a default tool, and a session that took it out (`--tools -codemode`, `defaultTools`, an agent with `codemode: false`) stays without it. Pi activates `tool_search` for a server with `deferred` exposure, and for a server with `codemode` exposure while `codemode` is not active, so those tools are still reachable. To make the model see a tool without searching, give it `direct` exposure with `toolExposure`.
+Pi never activates `codemode`: it is a default tool, and a session that took it out (`--tools -codemode`, `defaultTools`, an agent with `codemode: false`) stays without it. Pi activates `tool_search` for a server with `deferred` exposure, and for a server with `codemode` exposure while `codemode` is not active, so those tools are still reachable. To make the model see a tool without searching, give it `direct` exposure with `toolExposure`. A `direct` tool with a parameter name some providers reject (anything outside letters, digits, `_`, `.`, and `-`, such as `$vectorSearch`) is reached from codemode instead, since declaring it would fail every request; Pi says so with the other problems that need attention. `tool_search` does not declare it either, so in a session without `codemode` it cannot be called.
 
 `toolExposure` overrides the server exposure for individual tools. Keys are exact server tool names or patterns where `*` matches any characters. Exact names win over patterns; among patterns, the first match wins. A server with `hidden` exposure can expose only selected tools:
 

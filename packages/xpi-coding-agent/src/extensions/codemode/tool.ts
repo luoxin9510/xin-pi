@@ -37,7 +37,7 @@ import { codemodeAddons } from "./addons.ts";
 import { loadCodemodeExecutor } from "./execute.lazy.ts";
 import { codemodeRenderers } from "./renderer.ts";
 import { selectTemplates } from "./template-select.ts";
-import { type CodemodeTemplate, templateDottedName } from "./templates.ts";
+import { type CodemodeTemplate, reachWords, templateDottedName } from "./templates.ts";
 
 export const CODEMODE_TOOL_NAME = "codemode";
 
@@ -1048,17 +1048,18 @@ function watchPendingNamespaces(options: CodemodeToolOptions, sessions: Readonly
 
 /** Script globals that list or look up tools and namespaces, which the script may then call by any name. */
 export const DISCOVERY_GLOBALS =
-	/\b(searchTools|describeNamespace|listNamespaces|describeTool|templateSource|loadSkill|ALL_TOOLS)\b/;
+	/\b(api\s*\(|(searchTools|describeNamespace|listNamespaces|describeTool|templateSource|loadSkill|ALL_TOOLS)\b)/;
 
 /**
  * The tools a script may call (`ToolDefinition.reachesTools`): every tool when it uses a discovery
- * global, else the words of its source, so `tools.mcp__docs__search` and
- * `tools["mcp__docs__" + name]` both name the `mcp__docs` namespace.
+ * global, else the words of its source with dotted chains joined by `__`, as the sandbox resolves
+ * them, so `tools.mcp__docs__search`, `tools.mcp.docs.search` and `tools["mcp__docs__" + name]`
+ * all name the `mcp__docs` namespace.
  */
 function getScriptReach(code: unknown, templates: readonly CodemodeTemplate[] = []): "all" | readonly string[] {
 	if (typeof code !== "string") return [];
 	if (DISCOVERY_GLOBALS.test(code)) return "all";
-	const words = code.match(/\w+/g) ?? [];
+	const words = reachWords(code);
 	// A template that the script names may call tools the script does not: its words count too.
 	const selected = selectTemplates(code, templates);
 	return selected.compiled.length === 0

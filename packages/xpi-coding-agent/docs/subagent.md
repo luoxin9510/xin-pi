@@ -1180,7 +1180,7 @@ What sharing depends on:
 - **Same tools.** Tools come first in a request, so a child with another tool set shares nothing with the others, not
   even the head. Agent types without `tools` / `disallowedTools` in their files share with each other; each distinct
   tool list is its own group.
-- **Same model.** The cache is per model.
+- **Same model.** The cache is per model, and the head ends with a `model` section that names it.
 - **Paths.** A context file inside the project is shown relative to the working directory (`AGENTS.md`,
   `../AGENTS.md`), one under your home as `~/...`. An absolute path would differ in every worktree and break the
   shared head. For the same reason the skills list moves into the tail when a skill lives inside the project.

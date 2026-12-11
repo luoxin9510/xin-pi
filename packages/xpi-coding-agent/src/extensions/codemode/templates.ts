@@ -44,7 +44,7 @@ export interface CodemodeTemplate {
 	/** `user`, `project`, `skill:<name>` or `extension:<name>`. */
 	origin: string;
 	path: string;
-	/** Distinct `\w+` words of the body (everything after the header), for reach analysis. */
+	/** Distinct reach words of the body (everything after the header), see `reachWords`. */
 	words: string[];
 }
 
@@ -369,7 +369,7 @@ export function parseTemplate(input: ParseTemplateInput): ParseTemplateResult {
 		warnings.push(`warning: ${path}: no @param in the params.<name> form; the signature shows (params?)`);
 	}
 	const name = toCodemodeIdentifier(input.fileName);
-	const words = [...new Set(body.match(/\w+/g) ?? [])];
+	const words = [...new Set(reachWords(body))];
 	const template: CodemodeTemplate = {
 		...(input.namespace === undefined ? {} : { namespace: input.namespace }),
 		name,
@@ -388,6 +388,14 @@ export function parseTemplate(input: ParseTemplateInput): ParseTemplateResult {
 		words,
 	};
 	return { template, diagnostics, warnings };
+}
+
+/**
+ * The words of `code` for reach analysis: each word, with dotted chains joined by `__`
+ * (`tools.mcp.docs.search` gives `tools__mcp__docs__search`).
+ */
+export function reachWords(code: string): string[] {
+	return (code.match(/\w+(?:\s*\.\s*\w+)*/g) ?? []).map((chain) => chain.replace(/\s*\.\s*/g, "__"));
 }
 
 /** `ns.name`, or `name` for a template in no namespace. */

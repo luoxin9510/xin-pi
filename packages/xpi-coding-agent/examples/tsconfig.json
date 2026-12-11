@@ -22,6 +22,9 @@
 			"xpi-codemode/cloudflare": [
 				"../../../packages/xpi-codemode/src/cloudflare.ts"
 			],
+			"xpi-codemode/discovery": [
+				"../../../packages/xpi-codemode/src/discovery.ts"
+			],
 			"xpi-codemode/declarations": [
 				"../../../packages/xpi-codemode/src/declarations.ts"
 			],
@@ -42,6 +45,9 @@
 			],
 			"xpi-mcp": [
 				"../../../packages/xpi-mcp/src/index.ts"
+			],
+			"xpi-mcp/config-schema": [
+				"../../../packages/xpi-mcp/src/config-schema.ts"
 			],
 			"xpi-mcp/oauth": [
 				"../../../packages/xpi-mcp/src/oauth/index.ts"

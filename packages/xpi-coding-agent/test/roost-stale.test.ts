@@ -70,7 +70,11 @@ async function sessionStart(event: { reason: string }, hasUI = true) {
 	const ctx = {
 		hasUI,
 		// the methods formatResumeCommand needs: without them the notice carries no command
-		sessionManager: { getSessionFile: () => undefined, isPersisted: () => false, usesDefaultSessionDir: () => true },
+		sessionManager: {
+			getSessionFile: () => undefined,
+			isPersisted: () => false,
+			getCustomSessionDir: () => undefined,
+		},
 		// the foreground role has its own session_start handler, which draws widgets: any other call does nothing
 		ui: new Proxy(
 			{ notify: (message: string, type: string) => notes.push({ message, type }) },

@@ -76,7 +76,7 @@ describe("parseTemplate", () => {
 		expect(t.header.startsWith("/**")).toBe(true);
 		expect(t.header.endsWith("*/")).toBe(true);
 		expect(t.source).toBe(FULL.replace("@example\n * await templates.x()", "@deprecated"));
-		expect(t.words).toContain("mcp__tickets__search");
+		expect(t.words).toContain("tools__mcp__tickets__search");
 		expect(t.words).not.toContain("Triage");
 	});
 
@@ -558,8 +558,8 @@ describe("scanTemplateSources", () => {
 		put(user, "a.js", doc("export default async function f() { return tools.mcp__x__a(); }"));
 		put(user, "b.js", doc("export default async function f() { return tools.mcp__x__b(); }"));
 		const words = templateWordsReach(scan({ userDir: user }).templates);
-		expect(words).toContain("mcp__x__a");
-		expect(words).toContain("mcp__x__b");
+		expect(words).toContain("tools__mcp__x__a");
+		expect(words).toContain("tools__mcp__x__b");
 		expect(new Set(words).size).toBe(words.length);
 	});
 });

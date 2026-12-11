@@ -85,6 +85,11 @@ const BUDGETS = {
 		"./daemon": { maxFiles: 30, forbid: ["roost/src/host/", "roost/src/cli.ts"] },
 		"./host": { maxFiles: 25, forbid: ["roost/src/daemon/", "roost/src/cli.ts"] },
 	},
+	"packages/xpi-mcp": {
+		// The config schema's builders load only through ./config-schema: the root imports its types, never its values.
+		// The root's 18 files: the client, its transports and protocol, the config validator, and the tool helpers.
+		".": { maxFiles: 18, forbid: ["packages/xpi-schema/src/", "mcp/src/config-schema.ts"] },
+	},
 	"packages/xpi-codemode": {
 		// Node and Bun users never load the Cloudflare entry, which imports the `cloudflare:workers` built-in.
 		".": { maxFiles: 12, forbid: ["codemode/src/cloudflare.ts"] },

@@ -28,7 +28,13 @@
 
 import { join, resolve } from "node:path";
 import type { TSchema } from "typebox";
-import { createMcpToolName, mcpNamespace, mcpServerSummary } from "xpi-mcp";
+import {
+	createMcpToolName,
+	isMcpInputSchemaDeclarable,
+	type Tool as McpTool,
+	mcpNamespace,
+	mcpServerSummary,
+} from "xpi-mcp";
 import type { SelectItem } from "xpi-tui";
 import { getAgentDir } from "../../config.ts";
 import type {
@@ -64,7 +70,7 @@ import {
 import { loadMcpRuntime } from "./runtime.lazy.ts";
 import type * as McpRuntime from "./runtime.ts";
 import type { McpServerConnection, McpServerLog, McpTransportFactory } from "./runtime.ts";
-import { createMcpToolDefinition, createMcpToolRenderers, type McpToolDetails } from "./tools.ts";
+import { createMcpToolDefinition, createMcpToolRenderers, type McpToolDetails, toToolExposure } from "./tools.ts";
 import { type McpMenu, type McpUi, showMcpManager } from "./ui.ts";
 
 export type { McpTransportFactory } from "./runtime.ts";
@@ -145,6 +151,14 @@ function configuredExposures(entry: McpServerEntry): Set<McpExposure> {
 	return new Set([exposureOf(entry), ...Object.values(entry.config.toolExposure ?? {})]);
 }
 
+/**
+ * Whether a tool configured `direct` has parameter names providers reject. Declared, it would make every request
+ * fail, so it gets tool exposure `codemode`: callable from scripts, never declared, not even by tool_search.
+ */
+function isDemoted(entry: McpServerEntry, tool: McpTool): boolean {
+	return getMcpToolExposure(entry.config, tool.name) === "direct" && !isMcpInputSchemaDeclarable(tool.inputSchema);
+}
+
 /** Whether some of the server's tools are declared to the model, so the first prompt waits for them. */
 function hasDirectTools(entry: McpServerEntry): boolean {
 	return configuredExposures(entry).has("direct");
@@ -223,12 +237,18 @@ export function renderServersSection(
 
 /**
  * Whether a call that reaches `reach` (see `ToolDefinition.reachesTools`) needs the server: it
- * reaches every tool, or one of its words contains the server's namespace.
+ * reaches every tool, or one of its words contains the server's namespace, compared without case
+ * and punctuation as codemode resolves members (`tools.MCP__Docs__search` calls `mcp__docs__search`).
  */
 function reachesServer(reach: "all" | readonly string[], server: string): boolean {
 	if (reach === "all") return true;
-	const namespace = mcpNamespace(server);
-	return reach.some((word) => word.includes(namespace));
+	const namespace = comparable(mcpNamespace(server));
+	return reach.some((word) => comparable(word).includes(namespace));
+}
+
+/** A name without case and punctuation, as codemode compares member names. */
+function comparable(name: string): string {
+	return name.toLowerCase().replace(/[^a-z0-9]/g, "");
 }
 
 /** Short state for lists and the startup report. `withError` appends the first line of a failure. */
@@ -460,7 +480,9 @@ export function createMcpExtension(options: McpExtensionOptions = {}): Extension
 					server,
 					tool,
 					name: assignName(tool.name, `${server}\0${tool.name}`),
-					exposure: getMcpToolExposure(entry.config, tool.name),
+					exposure: isDemoted(entry, tool)
+						? "codemode"
+						: toToolExposure(getMcpToolExposure(entry.config, tool.name)),
 					namespace,
 					timeoutMs: connection.timeoutMs,
 					getClient: async () => {
@@ -540,11 +562,13 @@ export function createMcpExtension(options: McpExtensionOptions = {}): Extension
 		 * them as for `deferred` tools; `deferred` tools use tool_search even when codemode is active.
 		 */
 		const ensureDiscoveryActive = (ctx: ExtensionContext) => {
-			// From the config, so the tool is active before the servers connect. Resource tools share
-			// their server's exposure.
+			// From the config, so the tool is active before the servers connect, and from connected
+			// servers' demoted tools. Resource tools share their server's exposure.
 			const exposures = new Set<McpExposure>();
 			for (const server of servers) {
-				if (isEnabled(server)) for (const exposure of configuredExposures(server.entry)) exposures.add(exposure);
+				if (!isEnabled(server)) continue;
+				for (const exposure of configuredExposures(server.entry)) exposures.add(exposure);
+				if (server.connection?.tools.some((tool) => isDemoted(server.entry, tool))) exposures.add("codemode");
 			}
 			if (!exposures.has("codemode") && !exposures.has("deferred")) return;
 			// Only a tool of these names that declares `reachesTools` can reach MCP tools; another
@@ -680,6 +704,12 @@ export function createMcpExtension(options: McpExtensionOptions = {}): Extension
 				const state = server.connection?.state;
 				if (state === "needs-auth" || state === "failed")
 					lines.push(`${server.entry.name}: ${describeState(server)}`);
+				const demoted = (server.connection?.tools ?? []).filter((tool) => isDemoted(server.entry, tool));
+				if (demoted.length > 0) {
+					lines.push(
+						`${server.entry.name}: ${demoted.map((tool) => tool.name).join(", ")} only reachable from codemode (parameter names providers reject)`,
+					);
+				}
 			}
 			if (lines.length === 0) return;
 			ctx.ui.notify(
@@ -1222,6 +1252,8 @@ export function createMcpExtension(options: McpExtensionOptions = {}): Extension
 		// appends the section to the conversation when it changed, for example after a server connected.
 		pi.on("before_agent_start", async (event, ctx) => {
 			await waitForDirectServers(ctx);
+			// A connected server's demoted tools need codemode.
+			ensureDiscoveryActive(ctx);
 			const { sections } = event.systemPromptOptions;
 			// Read once: the section appearing or vanishing mid-session would rewrite the cached prefix.
 			reachedByCodemode ??= pi.getActiveTools().includes("codemode");

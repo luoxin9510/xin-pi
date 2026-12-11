@@ -34,7 +34,7 @@ export function reloadNotice(o: {
  */
 function resumeCommandOf(ctx: ExtensionContext): string | undefined {
 	const sm = ctx.sessionManager as unknown as Partial<ResumableSession>;
-	if (typeof sm.isPersisted !== "function" || typeof sm.usesDefaultSessionDir !== "function") return undefined;
+	if (typeof sm.isPersisted !== "function" || typeof sm.getCustomSessionDir !== "function") return undefined;
 	return formatResumeCommand(sm as ResumableSession);
 }
 

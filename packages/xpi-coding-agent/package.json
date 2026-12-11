@@ -91,6 +91,7 @@
 		"xpi-mcp": "1.24.0",
 		"xpi-relay": "1.24.0",
 		"xpi-roost": "1.24.0",
+		"xpi-schema": "1.24.0",
 		"xpi-tui": "1.24.0",
 		"xpi-web": "1.24.0",
 		"@types/cross-spawn": "6.0.6",

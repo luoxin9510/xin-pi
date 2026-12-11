@@ -1,7 +1,7 @@
 {
   "schemaVersion": 6,
   "generatedAt": "2026-12-02T06:26:05.650Z",
-  "structureHash": "de63d5a63e4707b2a7f133881f1f384ff8387943da258699d2fdca978e1c509e",
+  "structureHash": "814913fd78e9c6f36710111a5127ecebc248b632cada5b74b80fa1c8ed7645d4",
   "files": {
     "amazon-bedrock.json": "00721d6c43f11de25ed1e055c9c22b434e30f9e3abe617e1ae411ec85258b79d",
     "ant-ling.json": "269c370e70cfa3005fe5b0fb185159fbc38b5888153549485375894072d8f40a",
@@ -16,7 +16,7 @@
     "github-copilot.json": "e4d22725efc73e485a0858d4aa39ffc2f29c70b08677c5ed576f8bcb96482d19",
     "google-vertex.json": "a5f2f49fdadc30b3cb2ddce430c7b1b03dfdfaa697f8933befe633a546d14a0d",
     "google.json": "3d3008a548e0697ce03f281fa3c52c1e7263efa284869532c36df071cbcb3161",
-    "groq.json": "a87d9c93e3d924d57fbde5c24262238e62afd6d49a566db37f036749afa68dd9",
+    "groq.json": "5cd7b747747777c59be483ec9fe35b93cb72e69e6e13407e4d855c65e870e95b",
     "huggingface.json": "cfb0d33626301ad6e7e43390f528fa2e393fba37b4f5937c6a178b99dcb66c4c",
     "kimi-coding.json": "35e1b6ec63ac244f753b18a3756d41745f4daad4d263b4942a87e55ed50c5e30",
     "meta.json": "974e0a6c98cdcf1ec668eeda4c54c4d4669438fa68e57d570ba7c9b262addede",
@@ -30,7 +30,7 @@
     "openai.json": "1e83d11e22e77cb8dc2c10ae7e68981a93a52352816474856d0e64cf696eda6d",
     "opencode-go.json": "ee7f2c5cc3bc8fffca147928beb96e03a544c0ee2f8603ee300b03835185f990",
     "opencode.json": "106d7ea2169cfd9852a2b8d42e14f4f66f0f34287d42924025626819bf53a477",
-    "openrouter.json": "0bbacbfe2643c2c8a04613b665bb1479268f49b81292dc9d9bd99908a4dd6404",
+    "openrouter.json": "7a41efb79395a22802622d6fbcc58e2bf5167913a2a0cb1e73e94c43c46cd5a1",
     "qwen-token-plan-cn.json": "1fb34772585f6acba267898907d36d57174ee47955851a18e840780cd10c1ed3",
     "qwen-token-plan-individual-cn.json": "f55f9da56dc300a5ee48ac619ca0763fd2927bf46c70fa3d835a8aa0d763b2b4",
     "qwen-token-plan-individual.json": "8b422794134ca1f07e4e9d8cb46520f561c5e062cb7c2c5998cd2775e360d00a",

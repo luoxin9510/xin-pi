@@ -279,8 +279,9 @@ the last commit below):
 | #92, #93 | picks from the fork point to `d36266e06` (2026-11-13, v1.5.2 and main) | one commit per item |
 | this port (2026-11-29) | everything in our packages from `d36266e06` to `b9aae3596` (v1.6.0, v1.6.1, v1.7.0 and main of 2026-11-29), plus the code commits of the earlier range that #92 and #93 had not taken | one squashed commit; the upstream SHAs are in its message |
 | #216 (2026-12-05) | `f9570df6c` (DeepSeek mid-conversation system messages move from `deepseek-v4-pro` to `deepseek-flash`, closes #12658; the committed data snapshot got that one flag moved and its manifest hash updated, instead of a full refresh), `21c0fea6e` (`cross-spawn` 7.1.2, GHSA-ghv9-86vm-4v8m), `1808cda60` (`minimatch` 11.0.9, GHSA-cf2h-pxjq-68xw, GHSA-hqmv-qgp3-jx75, GHSA-c859-jr93-m5j4) | lockfile and `install-lock` regenerated; changelog entries not taken (xin-pi keeps none); partial pick: the next survey still starts after `b9aae3596` |
+| this port (2026-12-11) | everything in our packages from `b9aae3596` to `85d8aa110` (v1.8.0, v1.9.0, v1.9.1) | one commit per upstream commit, each naming its upstream SHA; the three #216 picks were already in |
 
-Left out on purpose in the last port: upstream's apps and packages we removed (p2, p3, chord, durable, env), release and
+Left out on purpose in the 2026-11-29 port: upstream's apps and packages we removed (p2, p3, chord, durable, env), release and
 changelog commits, the reverted first MCP `2026-07-28` attempt and the reverted "notices on by default", the
 preferred-partner rows and tests of `/login` (`683a7a868`, not in xin-pi), `cacheWarming` defaulting to `"idle"`
 (`7bcc15c92`), the self-update code and tests (`e72551e19`, `e3fa711f4`'s test; xpi does not update itself), and the
@@ -289,6 +290,24 @@ open for a Windows-tested port.
 Adapted rather than taken as is: retry and overflow patterns went into `xpi-ai/src/utils/error-kind.ts`; the resume
 command (`--agent-dir`, OSC 7577) lives in `coding-agent/src/utils/resume-command.ts` so builtin:roost can use it;
 `cacheWarming` keeps xin-pi's `"streaming"` default and `codemode` stays a default tool in the docs.
+
+Left out on purpose in the 2026-12-11 port: model catalog and test churn for upstream's live catalog (new or retired
+models, prices, Google AI Ultra, OpenCode/Baseten decision models, the `supportsTemperature` commit and its revert), the
+Radius intro and its default model, the skill docs note that pi ignores `allowed-tools` (`30cbe55a2`; xin-pi reads it),
+the Bun self-update shebang fix (`152dcc78f`), `b178f4d37` (Radius setting and a Copilot model our snapshot still has),
+the Subscriptions docs page (`8a35b0d44`; it describes pi's own plans), upstream's root-level commits outside our
+packages (p2, p3, p4, p4-mac, p4-windows, chord, durable, env and contributor-approval work), and the p2/p4/durable
+halves of the codemode commits. From `4d1a0f0fa` only the lazy discovery catalog and the
+dotted-name server wait were taken: xin-pi freezes the codemode description at the first request and announces later
+namespaces with the `codemode-namespaces` message, so the namespace list does not move into the system prompt, and the
+`on`/`only` branches of `3b308631d` have no counterpart. Adapted: the new retry and overflow patterns went into
+`error-kind.ts`; the custom session directory goes through `utils/resume-command.ts` and roost's stale check; the
+`model` section of the system prompt is the last section of the shared head when a prompt tail is set; `api()` sits
+beside xin-pi's own discovery globals in codemode scripts; the OpenRouter data snapshot's chat image models were moved
+to `openrouter-chat-images` by hand (manifest hashes updated), and models that only offer `/images` arrive with the
+next refresh; the Groq snapshot's models were set to
+`supportsStrictMode: false` by hand to match upstream `4240517b5`; `autoEnableCodemode` was left out of the `mcp.json` schema,
+because xin-pi has no such setting; the Windows bash command variable is `XPI_BASH_COMMAND`.
 
 Dry run of the procedure (2026-11-09, recorded in ticket 07): upstream had no commits after the fork point, so the
 upstream commit `566344046` (a 3-line retry-pattern fix in `packages/ai`) was reverted in our tree on a throwaway branch,
@@ -484,7 +503,7 @@ preloaded skills, memory, working directory, date). The main agent's prompt has 
 - `src/core/system-prompt.ts`: `BuildSystemPromptOptions.tail` puts a last section `<instructions>` after the project
   context and moves `cwd` behind the head; `buildSystemPromptCacheBreakpoints()` names the last head section and the
   last section. A skill that lives inside the project is listed with an absolute path, so with a tail the `skills`
-  section follows `cwd` whenever such a skill exists. `projectRoot` and `displayContextPath()`: a context file inside
+  section follows `cwd` whenever such a skill exists. The `model` section (upstream `9a71cb569`) is the last head section, before `cwd`: children that share a head share the model too. `projectRoot` and `displayContextPath()`: a context file inside
   the project is shown relative to cwd (`AGENTS.md`, `../AGENTS.md`), one under home as `~/...`, never as an absolute
   project path. This also changes the main agent's `<project_instructions path>` lines.
 - `src/core/resource-loader.ts`: `DefaultResourceLoaderOptions.systemPromptTail` (text or a file path) and
