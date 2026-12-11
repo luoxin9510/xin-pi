@@ -295,7 +295,9 @@ Left out on purpose in the 2026-12-11 port: model catalog and test churn for ups
 models, prices, Google AI Ultra, OpenCode/Baseten decision models, the `supportsTemperature` commit and its revert), the
 Radius intro and its default model, the skill docs note that pi ignores `allowed-tools` (`30cbe55a2`; xin-pi reads it),
 the Bun self-update shebang fix (`152dcc78f`), `b178f4d37` (Radius setting and a Copilot model our snapshot still has),
-and the p2/p4/durable halves of the codemode commits. From `4d1a0f0fa` only the lazy discovery catalog and the
+the Subscriptions docs page (`8a35b0d44`; it describes pi's own plans), upstream's root-level commits outside our
+packages (p2, p3, p4, p4-mac, p4-windows, chord, durable, env and contributor-approval work), and the p2/p4/durable
+halves of the codemode commits. From `4d1a0f0fa` only the lazy discovery catalog and the
 dotted-name server wait were taken: xin-pi freezes the codemode description at the first request and announces later
 namespaces with the `codemode-namespaces` message, so the namespace list does not move into the system prompt, and the
 `on`/`only` branches of `3b308631d` have no counterpart. Adapted: the new retry and overflow patterns went into
@@ -303,7 +305,9 @@ namespaces with the `codemode-namespaces` message, so the namespace list does no
 `model` section of the system prompt is the last section of the shared head when a prompt tail is set; `api()` sits
 beside xin-pi's own discovery globals in codemode scripts; the OpenRouter data snapshot's chat image models were moved
 to `openrouter-chat-images` by hand (manifest hashes updated), and models that only offer `/images` arrive with the
-next refresh.
+next refresh; the Groq snapshot's models were set to
+`supportsStrictMode: false` by hand to match upstream `4240517b5`; `autoEnableCodemode` was left out of the `mcp.json` schema,
+because xin-pi has no such setting; the Windows bash command variable is `XPI_BASH_COMMAND`.
 
 Dry run of the procedure (2026-11-09, recorded in ticket 07): upstream had no commits after the fork point, so the
 upstream commit `566344046` (a 3-line retry-pattern fix in `packages/ai`) was reverted in our tree on a throwaway branch,
