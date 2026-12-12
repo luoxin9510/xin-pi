@@ -330,7 +330,10 @@ on GitHub); every example except the samples (`examples/extensions/hello.ts`, `e
 `custom-provider-gitlab-duo`, `gondolin`) and the Gondolin section of `containerization.md`; the 3D logo and Armin easter
 eggs, the Earendil announcement and the `/arminsayshi` and `/dementedelves` commands (the plain-text header logo stays);
 the `xpi-evals` package (the memory and delegation evals under `packages/xpi-coding-agent/test` stay; `/upstream` reports
-upstream `packages/evals` as removed); the Windows, Termux and NVIDIA RTX docs.
+upstream `packages/evals` as removed); the Windows, Termux and NVIDIA RTX docs. Public API removed with them: the
+`ArminComponent` export, `getChangelogPath`, `SourceInfo.changelogPath`, `PiManifest.changelogPath` and the changelog
+getters and setters of `SettingsManager`; a package manifest that still sets `changelogPath` loads and the field is
+ignored. Old settings files that still hold the removed changelog keys load unchanged (unknown keys are kept).
 
 Dry run of the procedure (2026-11-09, recorded in ticket 07): upstream had no commits after the fork point, so the
 upstream commit `566344046` (a 3-line retry-pattern fix in `packages/ai`) was reverted in our tree on a throwaway branch,
