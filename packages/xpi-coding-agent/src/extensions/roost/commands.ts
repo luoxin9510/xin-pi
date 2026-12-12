@@ -30,7 +30,6 @@ const CORE: Record<string, How> = {
 	copy: { how: "screen" },
 	name: { how: "hub", args: "optional" },
 	session: { how: "screen" },
-	changelog: { how: "screen" },
 	hotkeys: { how: "screen" },
 	fork: { how: "picker" },
 	clone: { how: "screen" },

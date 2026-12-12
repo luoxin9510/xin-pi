@@ -52,7 +52,6 @@ Review a session before exporting or sharing it. Sessions can contain prompts, t
 | `/codemode-template list` | List the templates by source, with their paths and the diagnostics of the last scan |
 | `/reload` | Reload keybindings, extensions, skills, templates, themes, and context files |
 | `/hotkeys` | Show active keyboard shortcuts |
-| `/changelog` | Show changelog entries |
 | `/quit` | Quit Pi |
 
 ## Subagents and workflows

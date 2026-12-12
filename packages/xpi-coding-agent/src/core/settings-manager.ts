@@ -715,20 +715,6 @@ export class SettingsManager {
 		return drained;
 	}
 
-	getLastChangelogVersion(): string | undefined {
-		return this.settings.lastChangelogVersion;
-	}
-
-	setLastChangelogVersion(version: string): void {
-		this.globalSettings.lastChangelogVersion = version;
-		this.markModified("lastChangelogVersion");
-		this.save();
-	}
-
-	getExtensionChangelogVersion(key: string): string | undefined {
-		return this.settings.extensionChangelogVersions?.[key];
-	}
-
 	/**
 	 * One key of the `"roost"` section in the user's settings (the hub's grouping, a saved preset); `undefined` removes
 	 * it. Other keys of the section, and keys written by another xpi meanwhile, are kept.
@@ -739,15 +725,6 @@ export class SettingsManager {
 		else roost[key] = value;
 		this.globalSettings.roost = roost as Settings["roost"];
 		this.markModified("roost", key);
-		this.save();
-	}
-
-	setExtensionChangelogVersion(key: string, version: string): void {
-		this.globalSettings.extensionChangelogVersions = {
-			...(this.globalSettings.extensionChangelogVersions ?? {}),
-			[key]: version,
-		};
-		this.markModified("extensionChangelogVersions", key);
 		this.save();
 	}
 
@@ -1109,16 +1086,6 @@ export class SettingsManager {
 	setNpmCommand(command: string[] | undefined): void {
 		this.globalSettings.npmCommand = command ? [...command] : undefined;
 		this.markModified("npmCommand");
-		this.save();
-	}
-
-	getCollapseChangelog(): boolean {
-		return this.settings.collapseChangelog ?? SETTINGS_DEFAULTS.collapseChangelog;
-	}
-
-	setCollapseChangelog(collapse: boolean): void {
-		this.globalSettings.collapseChangelog = collapse;
-		this.markModified("collapseChangelog");
 		this.save();
 	}
 
