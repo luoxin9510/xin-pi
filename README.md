@@ -193,11 +193,12 @@ We treat npm dependency changes as reviewed code changes.
 - Direct external dependencies are pinned to exact versions. Internal workspace packages remain version-ranged.
 - `.npmrc` sets `save-exact=true` and `min-release-age=2` to avoid same-day dependency releases during npm resolution.
 - `package-lock.json` is the dependency ground truth. Pre-commit blocks accidental lockfile commits unless `PI_ALLOW_LOCKFILE_CHANGE=1` is set.
+- Platform support is macOS and Linux; Windows-specific code in shared source is kept only to ease porting upstream commits.
 - `npm run check` verifies pinned direct deps, native TypeScript import compatibility, and the generated coding-agent install lock.
 - The upstream installer installed from `packages/xpi-coding-agent/install-lock/`, generated from the root lockfile, to pin transitive deps. The npm package does not pin transitive deps.
 - Local release smoke tests (`npm run release:local`) build and pack with the same scripts the release workflow uses. npm is published by hand from the self-contained tarball `npm run xpi:pack` writes; publishing the package folder directly is refused.
 - Local release installs and the documented npm install use `--ignore-scripts`. xpi does not update itself.
-- CI installs with `npm ci --ignore-scripts`, and a scheduled GitHub workflow runs `npm audit --omit=dev` plus `npm audit signatures --omit=dev`.
+- CI installs with `npm ci --ignore-scripts`, and `npm run check:audit` runs `scripts/npm-audit.mjs` (`npm audit --omit=dev` with reviewed exceptions) locally; there is no scheduled GitHub audit workflow.
 - Install lock generation has an explicit allowlist for dependency lifecycle scripts; new lifecycle-script deps fail checks until reviewed.
 
 ## License
