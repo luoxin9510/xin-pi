@@ -1,6 +1,6 @@
 # Examples
 
-Example code for the pi-coding-agent SDK, process integration, and extensions.
+Small samples for the pi-coding-agent SDK, process integration, and extensions. The rest of the upstream example set was removed from xin-pi; the docs describe the APIs.
 
 ## CLI integration
 
@@ -15,22 +15,14 @@ node examples/rpc-client.ts "Explain this repository"
 ## Directories
 
 ### [sdk/](sdk/)
-Programmatic usage via `createAgentSession()`. Shows how to customize models, prompts, tools, extensions, and session management.
+`01-minimal.ts`: programmatic usage via `createAgentSession()`.
 
 ### [extensions/](extensions/)
-Example extensions demonstrating:
-- Lifecycle event handlers (tool interception, safety gates, context modifications)
-- Custom tools (todo lists, questions, subagents, output truncation)
-- Commands and keyboard shortcuts
-- Custom UI (footers, headers, editors, overlays)
-- Git integration (checkpoints, auto-commit)
-- System prompt modifications and custom compaction
-- External integrations (SSH, file watchers, system theme sync)
-- Custom providers (Anthropic with custom streaming, GitLab Duo)
+`hello.ts` is the smallest extension (one custom tool). The other files are kept because tests import them.
 
 ## Documentation
 
-- [SDK Examples](sdk/README.md)
+- [SDK](../docs/sdk.md)
 - [CLI Integration](../docs/cli-integration.md)
-- [Extensions Documentation](../docs/extensions.md)
-- [Skills Documentation](../docs/skills.md)
+- [Extensions](../docs/extensions.md)
+- [RPC](../docs/rpc.md)

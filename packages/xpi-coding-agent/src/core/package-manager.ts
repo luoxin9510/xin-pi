@@ -33,7 +33,7 @@ function getEnv(): NodeJS.ProcessEnv {
 	}
 }
 
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import type { Readable } from "node:stream";
 import ignore from "ignore";
 import { minimatch } from "minimatch";
@@ -42,7 +42,6 @@ import { CONFIG_DIR_NAME } from "../config.ts";
 import { spawnProcess, spawnProcessSync, waitForChildProcess } from "../utils/child-process.ts";
 import { type GitSource, parseGitUrl } from "../utils/git.ts";
 import {
-	canonicalizePath,
 	getPathComparisonKey,
 	isLocalPath,
 	markPathIgnoredByCloudSync,
@@ -100,7 +99,6 @@ export interface PathMetadata {
 	scope: SourceScope;
 	origin: "package" | "top-level";
 	baseDir?: string;
-	changelogPath?: string;
 	packageRoot?: string;
 }
 
@@ -729,34 +727,9 @@ function collectResourceFiles(dir: string, resourceType: ResourceType): string[]
 }
 
 // A `pi` object counts as an explicit resource manifest only when it lists resources. Packages whose
-// `pi` object holds only metadata (changelogPath, gallery image/video) still use directory auto-discovery.
+// `pi` object holds only metadata (gallery image/video) still use directory auto-discovery.
 function hasManifestResourceFields(manifest: PiManifest): boolean {
 	return RESOURCE_TYPES.some((resourceType) => manifest[resourceType] !== undefined);
-}
-
-function isPathInside(parent: string, child: string): boolean {
-	const relativePath = relative(parent, child);
-	return (
-		relativePath !== "" && relativePath !== ".." && !relativePath.startsWith(`..${sep}`) && !isAbsolute(relativePath)
-	);
-}
-
-function resolvePackageChangelogPath(packageRoot: string, manifest: PiManifest | null): string | undefined {
-	const changelogPath = manifest?.changelogPath ?? "CHANGELOG.md";
-	if (!changelogPath) return undefined;
-
-	const resolvedPath = resolve(packageRoot, changelogPath);
-	if (!existsSync(resolvedPath)) return undefined;
-
-	const canonicalPackageRoot = canonicalizePath(packageRoot);
-	const canonicalChangelogPath = canonicalizePath(resolvedPath);
-	if (!isPathInside(canonicalPackageRoot, canonicalChangelogPath)) return undefined;
-
-	try {
-		return statSync(resolvedPath).isFile() ? resolvedPath : undefined;
-	} catch {
-		return undefined;
-	}
 }
 
 function matchesAnyPattern(filePath: string, patterns: string[], baseDir: string): boolean {
@@ -2460,13 +2433,6 @@ export class DefaultPackageManager implements PackageManager {
 		metadata: PathMetadata,
 	): boolean {
 		const manifest = readPiManifest(join(packageRoot, "package.json"));
-		const changelogPath = resolvePackageChangelogPath(packageRoot, manifest);
-		if (changelogPath) {
-			metadata.changelogPath = changelogPath;
-		} else {
-			delete metadata.changelogPath;
-		}
-
 		if (filter) {
 			for (const resourceType of RESOURCE_TYPES) {
 				const patterns = filter[resourceType];

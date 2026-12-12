@@ -1079,12 +1079,6 @@ const WebSettingsSchema = Type.Object(
 export const SettingsSchema = Type.Object(
 	{
 		$schema: Type.Optional(Type.String({ description: "JSON Schema reference." })),
-		lastChangelogVersion: Type.Optional(Type.String()),
-		extensionChangelogVersions: Type.Optional(
-			Type.Record(Type.String(), Type.String(), {
-				description: "Last seen changelog version per extension package.",
-			}),
-		),
 		defaultProvider: Type.Optional(Type.String()),
 		defaultModel: Type.Optional(Type.String()),
 		defaultThinkingLevel: Type.Optional(ModelThinkingLevelSchema),
@@ -1162,12 +1156,6 @@ export const SettingsSchema = Type.Object(
 				minItems: 1,
 				description:
 					'Command `pi update` runs to update Pi itself, in argv form such as ["mise", "use", "-g", "npm:{packageName}@{version}"]. Placeholders: {packageName}, {version}, {installSpec}. XPI_SELF_UPDATE_COMMAND takes precedence. Global setting only.',
-			}),
-		),
-		collapseChangelog: Type.Optional(
-			Type.Boolean({
-				description: "Show the condensed changelog after update; use /changelog for the full changelog.",
-				default: SETTINGS_DEFAULTS.collapseChangelog,
 			}),
 		),
 		enableAnalytics: Type.Optional(

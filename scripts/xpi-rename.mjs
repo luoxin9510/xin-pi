@@ -25,7 +25,6 @@ export const PACKAGES = [
 	{ oldName: "@earendil-works/pi-mcp", oldDir: "mcp", newName: "xpi-mcp" },
 	{ oldName: "@earendil-works/pi-schema", oldDir: "schema", newName: "xpi-schema" },
 	{ oldName: "@earendil-works/pi-telemetry", oldDir: "telemetry", newName: "xpi-telemetry" },
-	{ oldName: "@earendil-works/pi-evals", oldDir: "evals", newName: "xpi-evals" },
 ];
 
 /** Other names renamed as plain words. The install-lock package name is derived from the coding-agent name. */

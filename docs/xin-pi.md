@@ -19,7 +19,7 @@ relative to the repo root; `coding-agent/` stands for `packages/xpi-coding-agent
   stays the shared `~/.pi/agent` (and `.pi/` in projects); override the agent dir with `XPI_CODING_AGENT_DIR` and the
   session dir with `XPI_CODING_AGENT_SESSION_DIR`.
 - Packages are unscoped `xpi-*`, directory name equal to package name: `xpi-ai`, `xpi-agent-core`, `xpi-tui`,
-  `xpi-coding-agent`, `xpi-codemode`, `xpi-mcp`, `xpi-schema`, `xpi-telemetry`, `xpi-evals`, `xpi-roost`, `xpi-relay`, `xpi-graph`, `xpi-web`. All share one
+  `xpi-coding-agent`, `xpi-codemode`, `xpi-mcp`, `xpi-schema`, `xpi-telemetry`, `xpi-roost`, `xpi-relay`, `xpi-graph`, `xpi-web`. All share one
   version. Only `xpi-coding-agent` (the CLI, a self-contained bundle) is published to npm; see [Releasing](#releasing).
 - `xpi-roost` (private) is pi-roost's daemon, PTY host and library, ported for background sessions (specs:
   `.scratch/xpi-roost/01-roost-core.md`, and `02-schedules.md` for schedules and the login service). It imports nothing
@@ -233,7 +233,7 @@ relative to the repo root; `coding-agent/` stands for `packages/xpi-coding-agent
   from it by `scripts/coding-agent-publish.mjs`: `main` and the `"."` import point at the
   self-contained `dist/bundle/index.js`, and the declaration files of the workspace packages it refers to are copied into
   `dist/vendor/<package>/` with every `xpi-*` specifier in the `.d.ts` files rewritten to a relative path. The repository's
-  own `package.json` keeps the unbundled `dist/index.js`, so workspace consumers (`xpi-evals`, tests) are unchanged.
+  own `package.json` keeps the unbundled `dist/index.js`, so workspace consumers (tests) are unchanged.
   `npm run xpi:pack` and `npm run release:local` both pack this way; `release:local` imports the SDK from an isolated
   npm install. Type checking a consumer needs `skipLibCheck: true`: the declarations also refer to packages that are not
   installed (provider SDKs, the MCP SDK, `marked`) and import JSON without import attributes. Checked with a clean
@@ -319,6 +319,21 @@ next refresh; the Groq snapshot's models were set to
 because xin-pi has no such setting; the Windows bash command variable is `XPI_BASH_COMMAND`.
 
 Not taken in the 2026-12-12 picks (open for a later survey): codemode pending namespaces (`d3a56cf94`, `pi.registerPendingNamespace()`; touches xin-pi's own `execute.ts` and `mcp/index.ts`), the cache-miss check that compares served model IDs (`d71e7d693`), the Anthropic `claudeCodeToolNames` option (`4377bdf8c`) and llama.cpp thinking levels from the chat template (`266d816b6`, `6e65e748c`). Also not taken: the Qwen Token Plan thinking fix (`1685f685f`). Skipped: new models (left to the data refresh), the Radius intro switch, and the env, durable and plugins packages xin-pi does not have.
+
+Removed on 2026-12-12 (upstream clutter; a later port skips upstream commits that only touch these): the `CHANGELOG.md` files
+of every package and the "What's New" display with `/changelog`, the `collapseChangelog`, `lastChangelogVersion` and
+`extensionChangelogVersions` settings and the package `changelogPath` metadata (`/upstream` still reads upstream's changelog
+on GitHub); every example except the samples (`examples/extensions/hello.ts`, `examples/sdk/01-minimal.ts`,
+`examples/rpc-client.ts`) and the ones a test imports (`custom-compaction`, `git-merge-and-resolve`,
+`input-transform-streaming`, `jev-router`, `trigger-compact`, `built-in-tool-renderer`, `minimal-mode`, `plan-mode/`,
+`subagent/`), with the four example workspace packages (`with-deps`, `custom-provider-anthropic`,
+`custom-provider-gitlab-duo`, `gondolin`) and the Gondolin section of `containerization.md`; the 3D logo and Armin easter
+eggs, the Earendil announcement and the `/arminsayshi` and `/dementedelves` commands (the plain-text header logo stays);
+the `xpi-evals` package (the memory and delegation evals under `packages/xpi-coding-agent/test` stay; `/upstream` reports
+upstream `packages/evals` as removed); the Windows, Termux and NVIDIA RTX docs. Public API removed with them: the
+`ArminComponent` export, `getChangelogPath`, `SourceInfo.changelogPath`, `PiManifest.changelogPath` and the changelog
+getters and setters of `SettingsManager`; a package manifest that still sets `changelogPath` loads and the field is
+ignored. Old settings files that still hold the removed changelog keys load unchanged (unknown keys are kept).
 
 Dry run of the procedure (2026-11-09, recorded in ticket 07): upstream had no commits after the fork point, so the
 upstream commit `566344046` (a 3-line retry-pattern fix in `packages/ai`) was reverted in our tree on a throwaway branch,

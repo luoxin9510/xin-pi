@@ -27,7 +27,6 @@
 		"examples",
 		"schemas",
 		"containerization.md",
-		"CHANGELOG.md",
 		"README.upstream.md"
 	],
 	"scripts": {

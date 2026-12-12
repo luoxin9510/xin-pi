@@ -10,11 +10,10 @@ export const PACKAGE_MAP: Record<string, string> = {
 	mcp: "xpi-mcp",
 	schema: "xpi-schema",
 	telemetry: "xpi-telemetry",
-	evals: "xpi-evals",
 };
 
 /** Packages that xin-pi deleted (apps/* are removed too). */
-export const REMOVED_PACKAGES = new Set(["chord", "durable", "env"]);
+export const REMOVED_PACKAGES = new Set(["chord", "durable", "env", "evals"]);
 
 export interface Mapped {
 	/** The path in xin-pi; unset when the file lives in something xin-pi removed. */

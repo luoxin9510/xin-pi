@@ -6,7 +6,6 @@ export interface PiManifest {
 	skills?: string[];
 	prompts?: string[];
 	themes?: string[];
-	changelogPath?: string;
 }
 
 const RESOURCE_FIELDS = ["extensions", "skills", "prompts", "themes"] as const;
@@ -28,11 +27,6 @@ export function readPiManifest(packageJsonPath: string): PiManifest | null {
 			if (Array.isArray(entries) && entries.every((entry) => typeof entry === "string")) {
 				manifest[field] = entries;
 			}
-		}
-
-		const changelogPath = pkg.pi.changelogPath;
-		if (typeof changelogPath === "string") {
-			manifest.changelogPath = changelogPath;
 		}
 
 		return manifest;

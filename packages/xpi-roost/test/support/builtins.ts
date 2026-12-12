@@ -38,7 +38,6 @@ export const BUILTINS: BuiltinCommand[] = [
 	{ name: "copy", description: "Copy last agent message to clipboard", how: "screen" },
 	{ name: "name", description: "Set session display name", how: "hub", args: "optional" },
 	{ name: "session", description: "Show session info and stats", how: "screen" },
-	{ name: "changelog", description: "Show changelog entries", how: "screen" },
 	{ name: "hotkeys", description: "Show all keyboard shortcuts", how: "screen" },
 	{ name: "fork", description: "Create a new fork from a previous user message", how: "picker" },
 	{ name: "clone", description: "Duplicate the current session at the current position", how: "screen" },

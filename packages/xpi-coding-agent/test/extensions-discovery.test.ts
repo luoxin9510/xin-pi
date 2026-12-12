@@ -406,8 +406,32 @@ describe("extensions discovery", () => {
 	});
 
 	it("resolves dependencies from extension's own node_modules", async () => {
-		// Load extension that has its own package.json and node_modules with 'ms' package
-		const extPath = path.resolve(__dirname, "../examples/extensions/with-deps");
+		// Extension directory with its own package.json and node_modules holding a local 'dep-fixture' package
+		const extPath = path.join(tempDir, "with-deps");
+		fs.mkdirSync(path.join(extPath, "node_modules", "dep-fixture"), { recursive: true });
+		fs.writeFileSync(
+			path.join(extPath, "node_modules", "dep-fixture", "package.json"),
+			JSON.stringify({ name: "dep-fixture", version: "1.0.0", type: "module", main: "index.js" }),
+		);
+		fs.writeFileSync(path.join(extPath, "node_modules", "dep-fixture", "index.js"), "export default () => 42;\n");
+		fs.writeFileSync(
+			path.join(extPath, "package.json"),
+			JSON.stringify({ name: "with-deps", type: "module", pi: { extensions: ["./index.ts"] } }),
+		);
+		fs.writeFileSync(
+			path.join(extPath, "index.ts"),
+			`import dep from "dep-fixture";
+export default function (pi) {
+	pi.registerTool({
+		name: "parse_duration",
+		label: "Parse Duration",
+		description: "Uses the extension's own dependency",
+		parameters: { type: "object", properties: {} },
+		execute: async () => ({ content: [{ type: "text", text: String(dep()) }], details: {} }),
+	});
+}
+`,
+		);
 
 		const result = await discoverAndLoadExtensions([extPath], tempDir, tempDir);
 
