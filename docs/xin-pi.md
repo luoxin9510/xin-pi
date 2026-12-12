@@ -14,8 +14,7 @@ relative to the repo root; `coding-agent/` stands for `packages/xpi-coding-agent
   (`scripts/npm-audit.mjs` stays; run it with `npm run check:audit`). The win32 branches in shared source (`shell.ts`,
   `paths.ts`, keybindings and so on) and the win32 cases inside shared test files are kept on purpose: they are conflict
   hot spots when porting upstream commits, and deleting them only raises the porting cost. Without the win32 native
-  module the clipboard falls back to the existing no-helper path. `scripts/build-binaries.sh` and `release.yml` still
-  list Windows targets (they belong to the Bun binary work), so a Windows binary build no longer finds its native helper.
+  module the clipboard falls back to the existing no-helper path.
 - Command `xpi` (`bin.xpi` and `piConfig.name: "xpi"` in `packages/xpi-coding-agent/package.json`). The config directory
   stays the shared `~/.pi/agent` (and `.pi/` in projects); override the agent dir with `XPI_CODING_AGENT_DIR` and the
   session dir with `XPI_CODING_AGENT_SESSION_DIR`.
