@@ -19,7 +19,7 @@ relative to the repo root; `coding-agent/` stands for `packages/xpi-coding-agent
   stays the shared `~/.pi/agent` (and `.pi/` in projects); override the agent dir with `XPI_CODING_AGENT_DIR` and the
   session dir with `XPI_CODING_AGENT_SESSION_DIR`.
 - Packages are unscoped `xpi-*`, directory name equal to package name: `xpi-ai`, `xpi-agent-core`, `xpi-tui`,
-  `xpi-coding-agent`, `xpi-codemode`, `xpi-mcp`, `xpi-schema`, `xpi-telemetry`, `xpi-evals`, `xpi-roost`, `xpi-relay`, `xpi-graph`, `xpi-web`. All share one
+  `xpi-coding-agent`, `xpi-codemode`, `xpi-mcp`, `xpi-schema`, `xpi-telemetry`, `xpi-roost`, `xpi-relay`, `xpi-graph`, `xpi-web`. All share one
   version. Only `xpi-coding-agent` (the CLI, a self-contained bundle) is published to npm; see [Releasing](#releasing).
 - `xpi-roost` (private) is pi-roost's daemon, PTY host and library, ported for background sessions (specs:
   `.scratch/xpi-roost/01-roost-core.md`, and `02-schedules.md` for schedules and the login service). It imports nothing
@@ -233,7 +233,7 @@ relative to the repo root; `coding-agent/` stands for `packages/xpi-coding-agent
   from it by `scripts/coding-agent-publish.mjs`: `main` and the `"."` import point at the
   self-contained `dist/bundle/index.js`, and the declaration files of the workspace packages it refers to are copied into
   `dist/vendor/<package>/` with every `xpi-*` specifier in the `.d.ts` files rewritten to a relative path. The repository's
-  own `package.json` keeps the unbundled `dist/index.js`, so workspace consumers (`xpi-evals`, tests) are unchanged.
+  own `package.json` keeps the unbundled `dist/index.js`, so workspace consumers (tests) are unchanged.
   `npm run xpi:pack` and `npm run release:local` both pack this way; `release:local` imports the SDK from an isolated
   npm install. Type checking a consumer needs `skipLibCheck: true`: the declarations also refer to packages that are not
   installed (provider SDKs, the MCP SDK, `marked`) and import JSON without import attributes. Checked with a clean

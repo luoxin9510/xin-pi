@@ -4,7 +4,7 @@
 // - "." (and main) point at dist/bundle/index.js, which inlines the workspace packages;
 // - the declaration files of the workspace packages it refers to are copied into dist/vendor/<package>/, and every
 //   "xpi-*" specifier in the package's .d.ts files is rewritten to a relative path, so types resolve without them.
-// The repository's own package.json is never changed: workspace consumers (xpi-evals, tests) keep the unbundled entry.
+// The repository's own package.json is never changed: workspace consumers (tests) keep the unbundled entry.
 
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
