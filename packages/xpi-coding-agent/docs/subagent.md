@@ -899,7 +899,7 @@ their `phase()` titles.
 ### Built-in workflows
 
 xpi ships workflows in `src/extensions/subagent/builtin/workflows/` (`dist/extensions/subagent/builtin/workflows/` in a
-build; the standalone binary reads them from `dist/` next to the executable, like the built-in agents). They are listed
+build; the same files as the built-in agents). They are listed
 by `/workflows` with source `builtin` and run as `/<name>` like any saved workflow. To change one, save a file with the
 same name in `.pi/workflows/` or `~/.pi/agent/workflows/`: it hides the built-in one. The only one today is `review`.
 

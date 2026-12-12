@@ -52,8 +52,7 @@ describe("where roost cannot run", () => {
 });
 
 describe("the daemon's and the host's entry files", () => {
-	it("none in a standalone binary; next to the bundle's chunk; xpi-roost's built files unbundled", () => {
-		expect(resolveRoostEntries("bun-binary", "file:///B:/~BUN/root/config.js")).toBeUndefined();
+	it("next to the bundle's chunk; xpi-roost's built files unbundled", () => {
 		expect(resolveRoostEntries("bundled-node", "file:///app/chunks/config.js")).toEqual({
 			daemonEntry: "/app/chunks/roost-daemon.js",
 			hostEntry: "/app/chunks/roost-host.js",

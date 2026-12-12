@@ -154,11 +154,11 @@ stays reachable; the other NAT64 ranges (`64:ff9b:1::/48`) are refused whole. Th
 - Behind a proxy (the `httpProxy` setting or `HTTP_PROXY` / `HTTPS_PROXY`), the name is still resolved and checked
   locally before the request, but the proxy then connects on its own: the proxy is the final boundary there. On a
   fake-IP machine the local answer is in `198.18/15`, which is allowed.
-- In the standalone binaries (built with Bun) the connect-time check does not run: Bun's built-in `undici` ignores the
+- Under Bun the connect-time check does not run: Bun's built-in `undici` ignores the
   dispatcher. Every URL and every redirect is still resolved and checked before the request, as upstream pi-web-access
   does, but a name that answers differently at connect time is not caught. The npm package (Node) has the full check.
 
-Requests use xpi's HTTP dispatcher settings (`httpProxy`, the proxy variables, `NO_PROXY`; in the binaries Bun's own
+Requests use xpi's HTTP dispatcher settings (`httpProxy`, the proxy variables, `NO_PROXY`; under Bun, Bun's own
 `fetch` applies the proxy variables, and `httpIdleTimeoutMs` does not apply). There is no `web.proxy` and
 no per-call `proxy` parameter: a proxy the model could choose (for example one on `127.0.0.1`) would bypass these rules.
 

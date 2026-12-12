@@ -510,8 +510,7 @@ processes (M78).
 `roost-host.js`, next to its chunks; `getRoostEntries()` (`src/config.ts`) finds them, or `xpi-roost/daemon` and
 `xpi-roost/host` when unbundled. `@xterm/*` is inlined into the host; node-pty stays external, an `optionalDependencies`
 entry of `xpi-coding-agent` (a regular dependency of `xpi-roost`) that only the host imports (the build fails
-otherwise), allowed to run its install script (it compiles on Linux; decision 8). A standalone binary has no Node
-runtime for the daemon and says roost needs the npm installation.
+otherwise), allowed to run its install script (it compiles on Linux; decision 8). (xpi no longer ships standalone binaries.)
 
 ## Tests
 
@@ -600,4 +599,4 @@ templates, subagent auto-close.
 | A preset's `worktree`, `agent`, `fanout` fields | M27 | decision 6 |
 | `lib/pi-resolve.ts`, `lib/pi-commands.ts`, `extensions/index.ts`, `spikes/`, `evals/`, `stress/` | | decision 6 (not ported) |
 | `roost.json` and the `PI_ROOST_*`, `PI_JOB_ID`, `PI_DAEMON_SOCK` names | | decision 9; item 8 |
-| Roost in the standalone binaries, Windows | | decisions 8, 10; items 7, 9 |
+| Roost on Windows (standalone binaries were dropped 2026-12-12) | | decisions 8, 10; items 7, 9 |

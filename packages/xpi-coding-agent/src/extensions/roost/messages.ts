@@ -14,7 +14,7 @@ export const WINDOWS_MESSAGE =
 	"xpi roost: background sessions are not supported on Windows (they need Unix pseudo-terminals and sockets). Use macOS or Linux, for example WSL.";
 
 export const BINARY_MESSAGE =
-	"xpi roost: background sessions need the npm installation of xpi: they run as Node processes with the native module node-pty, which a standalone binary does not carry. Install it with: npm install -g xpi-coding-agent";
+	"xpi roost: background sessions need the npm installation of xpi: this installation does not carry the roost entry points. Install it with: npm install -g xpi-coding-agent";
 
 /** Why roost cannot run here at all, or undefined (a missing node-pty is not such a reason). */
 export function roostUnavailable(o: {
