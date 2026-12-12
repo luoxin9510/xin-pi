@@ -1942,6 +1942,31 @@ describe("B1, B2: roost state-machine audit", () => {
 		expect((await find(client, id))?.pid).toBe(first);
 	});
 
+	it("B1: a wait that a taken reply held back lets the worker go once the reply's window is over", async () => {
+		process.env.ROOST_TOOK_REPLY_MS = "1500";
+		const { client } = await startDaemon();
+		const a = args("sleep 30");
+		writeFileSync(a.sessionFile, "{}\n");
+		const { id } = await client.request("dispatch", a);
+		await waitFor(async () => (await find(client, id))?.pid);
+		await waitFor(() => readState(id)?.hostToken);
+		await waitFor(() => hostControl(id, "status").catch(() => undefined));
+		const { conn, got } = await ackingWorker(id);
+		const token = readState(id)?.jobToken as string;
+		await conn.request("report", { id, token, report: report({}) });
+		const sent = Date.now();
+		await client.request("reply", { id, text: "/name renamed" });
+		await waitFor(() => got.includes("/name renamed"));
+		// the command starts no run; the only report after it is the wait, and none comes after that
+		await conn.request("report", { id, token, report: waitReport(Date.now() + 60_000) });
+		const gone = await waitFor(async () => {
+			const r = await find(client, id);
+			return r?.reaped && !r.pid ? r : undefined;
+		}, 5000);
+		expect(Date.now() - sent).toBeGreaterThanOrEqual(1500);
+		expect(gone).toMatchObject({ state: "working", waitingFor: "wake" });
+	});
+
 	it("B1: a reply that starts no run (/name) holds the worker up only for a while", async () => {
 		process.env.ROOST_REAP_MINUTES = "0.005"; // 300 ms
 		process.env.ROOST_REAP_CHECK_MS = "50";

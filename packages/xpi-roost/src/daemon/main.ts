@@ -698,13 +698,18 @@ function noteWake(id: string, wake: WakeInfo | null, tries = 0): void {
 	// due now (a worker just started for it, about to wake or check): let it act first
 	if (wake.next <= Date.now()) return;
 	if (wake.every !== undefined && wake.every < LET_GO_EVERY_MS) return;
-	if (stopping.has(id) || reaping.has(id) || tookReplyRecently(id) || pinnedJob(id) || pendingReplies(id).length > 0)
-		return;
-	if (starting.has(id) || respawning.has(id)) {
-		// its start is still finishing (the report came first): decide again once it has, for the same wait
+	if (stopping.has(id) || reaping.has(id) || pinnedJob(id) || pendingReplies(id).length > 0) return;
+	// B1: a reply it took may start a run (decide again once its window is over); its start is still finishing (the
+	// report came first): decide again once it has, for the same wait
+	const after = tookReplyRecently(id)
+		? (tookReply.get(id) as number) + TOOK_REPLY_MS - Date.now()
+		: starting.has(id) || respawning.has(id)
+			? 250
+			: 0;
+	if (after > 0) {
 		const later = setTimeout(() => {
 			if (!shuttingDown && roster.has(id) && readState(id)?.wakeAt === wake.next) noteWake(id, wake);
-		}, 250);
+		}, after);
 		later.unref?.();
 		return;
 	}
