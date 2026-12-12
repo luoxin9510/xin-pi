@@ -63,7 +63,7 @@ export function createSyntheticSourceInfo(
 		scope?: SourceScope;
 		origin?: SourceOrigin;
 		baseDir?: string;
-		},
+	},
 ): SourceInfo {
 	return {
 		path,
