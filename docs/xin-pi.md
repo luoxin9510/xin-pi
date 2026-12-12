@@ -8,8 +8,8 @@ relative to the repo root; `coding-agent/` stands for `packages/xpi-coding-agent
 ## Product line
 
 - Platform support: macOS and Linux. 2026-12-12: removed the Windows peripherals (the `packages/xpi-tui/native/win32`
-  helper and its `build:native:win32` scripts, `xpi-test.bat`/`xpi-test.ps1`, and the Windows-only tests
-  `bash-close-hang-windows`, `powershell-config`, `powershell-tool`, `6596-taskkill-enoent`), the browser smoke check
+  helper and its `build:native:win32` scripts, `xpi-test.bat`/`xpi-test.ps1`, and `bash-close-hang-windows`, the one test
+  that runs only on Windows), the browser smoke check
   (`check:browser-smoke`, its entries and the pre-commit branch) and the GitHub `npm-audit.yml` workflow
   (`scripts/npm-audit.mjs` stays; run it with `npm run check:audit`). The win32 branches in shared source (`shell.ts`,
   `paths.ts`, keybindings and so on) and the win32 cases inside shared test files are kept on purpose: they are conflict
@@ -254,7 +254,8 @@ relative to the repo root; `coding-agent/` stands for `packages/xpi-coding-agent
 
 xin-pi does not merge upstream. The `upstream` remote stays for reading. The fork point is
 `git merge-base main upstream/main`. Upstream commits that only touch Windows peripherals (the removed `native/win32`,
-Windows-only tests, `xpi-test.bat`/`.ps1`) are SKIP; win32 branches in shared files still port normally.
+`bash-close-hang-windows`, `xpi-test.bat`/`.ps1`) are SKIP; win32 branches in shared files and their mocked tests (such as
+`powershell-config`, `6596-taskkill-enoent`, which run on every platform) still port normally.
 
 1. Ask for the list: run `/upstream` in xpi (details below). It fetches, lists upstream commits since the fork point, flags
    files changed on both sides, and recommends PORT / ADAPT / SKIP for each. Read-only.
