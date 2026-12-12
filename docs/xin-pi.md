@@ -320,6 +320,18 @@ because xin-pi has no such setting; the Windows bash command variable is `XPI_BA
 
 Not taken in the 2026-12-12 picks (open for a later survey): codemode pending namespaces (`d3a56cf94`, `pi.registerPendingNamespace()`; touches xin-pi's own `execute.ts` and `mcp/index.ts`), the cache-miss check that compares served model IDs (`d71e7d693`), the Anthropic `claudeCodeToolNames` option (`4377bdf8c`) and llama.cpp thinking levels from the chat template (`266d816b6`, `6e65e748c`). Also not taken: the Qwen Token Plan thinking fix (`1685f685f`). Skipped: new models (left to the data refresh), the Radius intro switch, and the env, durable and plugins packages xin-pi does not have.
 
+Removed on 2026-12-12 (upstream clutter; a later port skips upstream commits that only touch these): the `CHANGELOG.md` files
+of every package and the "What's New" display with `/changelog`, the `collapseChangelog`, `lastChangelogVersion` and
+`extensionChangelogVersions` settings and the package `changelogPath` metadata (`/upstream` still reads upstream's changelog
+on GitHub); every example except the samples (`examples/extensions/hello.ts`, `examples/sdk/01-minimal.ts`,
+`examples/rpc-client.ts`) and the ones a test imports (`custom-compaction`, `git-merge-and-resolve`,
+`input-transform-streaming`, `jev-router`, `trigger-compact`, `built-in-tool-renderer`, `minimal-mode`, `plan-mode/`,
+`subagent/`), with the four example workspace packages (`with-deps`, `custom-provider-anthropic`,
+`custom-provider-gitlab-duo`, `gondolin`) and the Gondolin section of `containerization.md`; the 3D logo and Armin easter
+eggs, the Earendil announcement and the `/arminsayshi` and `/dementedelves` commands (the plain-text header logo stays);
+the `xpi-evals` package (the memory and delegation evals under `packages/xpi-coding-agent/test` stay; `/upstream` reports
+upstream `packages/evals` as removed); the Windows, Termux and NVIDIA RTX docs.
+
 Dry run of the procedure (2026-11-09, recorded in ticket 07): upstream had no commits after the fork point, so the
 upstream commit `566344046` (a 3-line retry-pattern fix in `packages/ai`) was reverted in our tree on a throwaway branch,
 then ported with the steps above. The renamed patch applied cleanly, `xpi-rename --check` was clean, the package's
