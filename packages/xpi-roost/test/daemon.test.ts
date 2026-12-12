@@ -48,6 +48,7 @@ const ENV_NAMES = [
 	"ROOST_CLEANUP_CHECK_MS",
 	"ROOST_STOP_WAIT_MS",
 	"ROOST_SCHEDULE_TICK_MS",
+	"ROOST_TOOK_REPLY_MS",
 ];
 const saved = Object.fromEntries(ENV_NAMES.map((k) => [k, process.env[k]]));
 
@@ -1819,5 +1820,167 @@ describe("spec 02: a session that waits lets go of its process", () => {
 		expect(readState(id)?.wakeAt).toBe(at);
 		await (await asWorker()).request("report", { id, token: readState(id)?.jobToken as string, report: working });
 		await waitFor(() => readState(id)?.wakeAt === undefined);
+	});
+});
+
+describe("B1, B2: roost state-machine audit", () => {
+	const report = (over: Record<string, unknown>) => ({
+		state: "done" as const,
+		status: "idle" as const,
+		waitingFor: null,
+		summary: null,
+		question: null,
+		choices: [],
+		tool: null,
+		error: null,
+		name: null,
+		model: null,
+		...over,
+	});
+	const waitReport = (at: number) =>
+		report({ state: "working", status: "waiting", waitingFor: "wake", wake: { at, next: at, reason: "later" } });
+
+	/** A worker that acknowledges every reply at once, before any run (as worker.ts does). */
+	async function ackingWorker(id: string): Promise<{ conn: DaemonClient; got: string[] }> {
+		const conn = await asWorker();
+		const got: string[] = [];
+		conn.onEvent((e) => {
+			if (e.event !== "deliver" || e.id !== id) return;
+			got.push(e.text);
+			void conn.request("ack", { id, token: readState(id)?.jobToken as string, seq: e.seq }).catch(() => {});
+		});
+		return { conn, got };
+	}
+
+	it("B1: a reply that comes while the worker is let go waits, and the session starts again for it", async () => {
+		const { client } = await startDaemon();
+		const a = args("sleep 30");
+		writeFileSync(a.sessionFile, "{}\n");
+		const { id } = await client.request("dispatch", a);
+		const first = await waitFor(async () => (await find(client, id))?.pid);
+		// its start is over and its host answers (a report before that defers the let-go, or the let-go is called off
+		// for a host not answering yet, and the reply rightly reaches the worker first)
+		await waitFor(() => readState(id)?.hostToken);
+		await waitFor(() => hostControl(id, "status").catch(() => undefined));
+		const { conn } = await ackingWorker(id);
+		// due in a minute: noteWake lets the worker go (terminate-idle is on its way when the report is answered)
+		await conn.request("report", {
+			id,
+			token: readState(id)?.jobToken as string,
+			report: waitReport(Date.now() + 60_000),
+		});
+		const r = await client.request("reply", { id, text: "are you there?" });
+		expect(r.delivered).toBe(false);
+		expect(r.saved).toBe(true);
+		// not lost: the session starts again for it, long before its wake
+		const back = await waitFor(async () => {
+			const row = await find(client, id);
+			return row?.pid && row.pid !== first ? row : undefined;
+		}, 5000);
+		expect(back.state).toBe("working");
+		expect(readState(id)?.pendingReplies).toEqual([{ seq: 1, text: "are you there?" }]);
+	});
+
+	it("B1: a let-go the host refuses (a terminal attached) gives the held reply to the worker", async () => {
+		const { client } = await startDaemon();
+		const a = args("sleep 30");
+		writeFileSync(a.sessionFile, "{}\n");
+		const { id } = await client.request("dispatch", a);
+		const first = await waitFor(async () => (await find(client, id))?.pid);
+		const sock = await waitFor(() => connectHost(id, { role: "attach", cols: 80, rows: 24 }).catch(() => undefined));
+		const { conn, got } = await ackingWorker(id);
+		await conn.request("report", {
+			id,
+			token: readState(id)?.jobToken as string,
+			report: waitReport(Date.now() + 60_000),
+		});
+		await client.request("reply", { id, text: "hello" });
+		await waitFor(() => got.includes("hello"));
+		await waitFor(() => (readState(id)?.pendingReplies as unknown[] | undefined)?.length === 0);
+		expect((await find(client, id))?.pid).toBe(first);
+		sock.destroy();
+	});
+
+	it("B1: a worker that took a reply is not reaped before it reports the run", async () => {
+		process.env.ROOST_REAP_MINUTES = "0.005"; // 300 ms
+		process.env.ROOST_REAP_CHECK_MS = "50";
+		const { client } = await startDaemon();
+		const { id } = await client.request("dispatch", args("sleep 30"));
+		await waitFor(async () => (await find(client, id))?.pid);
+		const { conn, got } = await ackingWorker(id);
+		const token = readState(id)?.jobToken as string;
+		await conn.request("report", { id, token, report: report({ summary: "all done" }) });
+		expect(await client.request("reply", { id, text: "one more" })).toEqual({ delivered: true, saved: false });
+		await waitFor(() => got.includes("one more"));
+		await waitFor(() => (readState(id)?.pendingReplies as unknown[] | undefined)?.length === 0);
+		// acked, its run not started yet: well past the idle time, still up
+		await new Promise((r) => setTimeout(r, 900));
+		expect((await find(client, id))?.reaped).toBe(false);
+		expect((await find(client, id))?.pid).toBeTruthy();
+		// the run went and ended: idle again, reaped as before
+		await conn.request("report", { id, token, report: report({ state: "working", status: "busy" }) });
+		await conn.request("report", { id, token, report: report({ summary: "answered" }) });
+		await waitFor(async () => (await find(client, id))?.reaped);
+	});
+
+	it("B1: a wait report that comes after the worker took a reply, before its run, does not let it go", async () => {
+		const { client } = await startDaemon();
+		const a = args("sleep 30");
+		writeFileSync(a.sessionFile, "{}\n");
+		const { id } = await client.request("dispatch", a);
+		const first = await waitFor(async () => (await find(client, id))?.pid);
+		await waitFor(() => readState(id)?.hostToken);
+		const { conn, got } = await ackingWorker(id);
+		const token = readState(id)?.jobToken as string;
+		await conn.request("report", { id, token, report: report({}) });
+		expect(await client.request("reply", { id, text: "and then?" })).toEqual({ delivered: true, saved: false });
+		await waitFor(() => got.includes("and then?"));
+		await waitFor(() => (readState(id)?.pendingReplies as unknown[] | undefined)?.length === 0);
+		// a report the worker had computed before the reply (its wait still pending) lands after the ack
+		await conn.request("report", { id, token, report: waitReport(Date.now() + 60_000) });
+		await new Promise((r) => setTimeout(r, 600));
+		expect((await find(client, id))?.pid).toBe(first);
+	});
+
+	it("B1: a reply that starts no run (/name) holds the worker up only for a while", async () => {
+		process.env.ROOST_REAP_MINUTES = "0.005"; // 300 ms
+		process.env.ROOST_REAP_CHECK_MS = "50";
+		process.env.ROOST_TOOK_REPLY_MS = "1500";
+		const { client } = await startDaemon();
+		const { id } = await client.request("dispatch", args("sleep 30"));
+		await waitFor(async () => (await find(client, id))?.pid);
+		const { conn, got } = await ackingWorker(id);
+		const token = readState(id)?.jobToken as string;
+		await conn.request("report", { id, token, report: report({}) });
+		const sent = Date.now();
+		await client.request("reply", { id, text: "/name renamed" });
+		await waitFor(() => got.includes("/name renamed"));
+		await conn.request("report", { id, token, report: report({ name: "renamed" }) });
+		await waitFor(async () => (await find(client, id))?.reaped);
+		expect(Date.now() - sent).toBeGreaterThanOrEqual(1500);
+	});
+
+	it("B2: a start that fails leaves an ended, failed row, not a working row with no process", async () => {
+		const { proc, client } = await startDaemon();
+		const { id } = await client.request("dispatch", args("true"));
+		await waitFor(async () => (await find(client, id))?.endedAt);
+		proc.kill("SIGKILL");
+		await waitFor(() => exited(proc));
+		// a daemon that cannot start a host: spawnHost throws
+		delete process.env.ROOST_HOST_ENTRY;
+		const again = await startDaemon();
+		const r = await again.client.request("reply", { id, text: "go on" });
+		expect(r).toMatchObject({ saved: true });
+		expect(r.error).toMatch(/ROOST_HOST_ENTRY/);
+		const row = await find(again.client, id);
+		expect(row).toMatchObject({ state: "failed", pid: null });
+		expect(row?.endedAt).toBeTypeOf("number");
+		expect(row?.error).toMatch(/could not start it/);
+		// the reply is kept for a later start
+		expect(readState(id)?.pendingReplies).toEqual([{ seq: 1, text: "go on" }]);
+		// the respawn op too
+		await expect(again.client.request("respawn", { id })).rejects.toMatchObject({ code: "no_host" });
+		expect(readState(id)).toMatchObject({ state: "failed" });
+		expect(readState(id)?.endedAt).toBeTypeOf("number");
 	});
 });

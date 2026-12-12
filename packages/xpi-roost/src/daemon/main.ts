@@ -155,8 +155,16 @@ const recs = new Map<string, JobRecord>();
 const roster = new Map<string, HostRef>();
 const starting = new Set<string>();
 const stopping = new Set<string>();
-/** DM-4: being stopped for idleness; the row keeps its state. */
+/** DM-4: being stopped for idleness; the row keeps its state. Replies are not delivered meanwhile (B1). */
 const reaping = new Set<string>();
+/**
+ * B1: when the worker acknowledged a reply it has not reported a run for. Its ack comes before the turn starts, so for
+ * TOOK_REPLY_MS after it (or until it reports working and busy, or ends) it is not reaped or let go while waiting. A
+ * reply that starts no run (/name, a handled command) holds it only that long.
+ */
+const tookReply = new Map<string, number>();
+const TOOK_REPLY_MS = Number(roostEnv("TOOK_REPLY_MS")) || 30_000;
+const tookReplyRecently = (id: string) => Date.now() - (tookReply.get(id) ?? Number.NEGATIVE_INFINITY) < TOOK_REPLY_MS;
 const respawning = new Set<string>();
 const conns = new Set<Conn>();
 /**
@@ -492,6 +500,7 @@ function finalize(id: string, why: string, opts: { startup?: boolean } = {}): vo
 	roster.delete(id);
 	workerConns.delete(id);
 	starting.delete(id);
+	tookReply.delete(id);
 	const st = readState(id);
 	if (!st) {
 		reaping.delete(id);
@@ -689,7 +698,8 @@ function noteWake(id: string, wake: WakeInfo | null, tries = 0): void {
 	// due now (a worker just started for it, about to wake or check): let it act first
 	if (wake.next <= Date.now()) return;
 	if (wake.every !== undefined && wake.every < LET_GO_EVERY_MS) return;
-	if (stopping.has(id) || reaping.has(id) || pinnedJob(id) || pendingReplies(id).length > 0) return;
+	if (stopping.has(id) || reaping.has(id) || tookReplyRecently(id) || pinnedJob(id) || pendingReplies(id).length > 0)
+		return;
 	if (starting.has(id) || respawning.has(id)) {
 		// its start is still finishing (the report came first): decide again once it has, for the same wait
 		const later = setTimeout(() => {
@@ -703,7 +713,7 @@ function noteWake(id: string, wake: WakeInfo | null, tries = 0): void {
 	// the host refuses when a terminal is attached; a host not answering yet (just started) is asked again a few times
 	void terminateIfIdle(id).then((ok) => {
 		if (ok) return;
-		reaping.delete(id);
+		unreap(id);
 		if (tries >= 4) return;
 		// the same process only: a restart meanwhile brings a worker that reports for itself
 		const host = roster.get(id)?.hostPid;
@@ -1230,7 +1240,14 @@ async function respawn(
 					? (typeof st?.crashRestarts === "number" ? st.crashRestarts : 0) + (opts.crash ? 1 : 0)
 					: 0,
 		});
-		await startHost(rec);
+		try {
+			await startHost(rec);
+		} catch (err) {
+			// B2: the row was written as started: it ends here, not a working row with no process. Pending replies stay;
+			// a wait the daemon was to wake is dropped with it (the session file keeps the wait: the next start finds it)
+			endWaiting(id, "failed", `could not start it: ${(err as Error).message}`);
+			throw err;
+		}
 		if (!shell) supersedeOthers(id);
 		log("info", "respawn", { id, crash: !!opts.crash, restart: !!opts.restart, prompt: !!prompt });
 		return { id, started: true };
@@ -1329,7 +1346,7 @@ function reapable(id: string, now: number, minutes: number): number | undefined 
 	const st = readState(id);
 	if (!st || st.pinned === true || st.state === "working") return undefined;
 	if (st.waitingFor === "dialog" || (st.status !== "idle" && st.status !== "waiting")) return undefined;
-	if (pendingReplies(id).length > 0) return undefined;
+	if (pendingReplies(id).length > 0 || tookReplyRecently(id)) return undefined;
 	const since = typeof st.stateSince === "number" ? st.stateSince : st.updatedAt;
 	return now - since < minutes * 60_000 ? undefined : since;
 }
@@ -1350,6 +1367,16 @@ async function terminateIfIdle(id: string): Promise<boolean> {
 	} catch {
 		return false;
 	}
+}
+
+/**
+ * B1: a reap or let-go called off with the worker still up: the replies held back meanwhile go to it now. A host that
+ * did not answer (terminateIfIdle false on an error) counts as not reaped too.
+ */
+function unreap(id: string): void {
+	if (!reaping.delete(id)) return;
+	const conn = workerConns.get(id);
+	if (roster.has(id) && conn && !conn.sock.destroyed) flushPending(id, conn);
 }
 
 /** DM-4: stop workers that have been idle, unattached and unpinned for reapIdleMinutes. */
@@ -1376,11 +1403,11 @@ async function reapIdle(): Promise<void> {
 			stopping.has(id) ||
 			reapable(id, Date.now(), minutes) === undefined
 		) {
-			reaping.delete(id);
+			unreap(id);
 			continue;
 		}
 		log("info", "reap", { id, idleMinutes: Math.round((now - since) / 60_000) });
-		if (!(await terminateIfIdle(id))) reaping.delete(id);
+		if (!(await terminateIfIdle(id))) unreap(id);
 	}
 }
 
@@ -1438,6 +1465,7 @@ function acknowledge(args: { id?: unknown; token?: unknown; seq?: unknown } | un
 	// replies are acknowledged up to a seq
 	// not durable: an ack lost in a crash means the reply is sent again, and dropped by seq
 	updateState(id, { pendingReplies: pendingReplies(id).filter((r) => r.seq > acked) }, false);
+	if (roster.has(id)) tookReply.set(id, Date.now());
 }
 
 function deliverEvent(id: string, r: PendingReply): Event {
@@ -1491,9 +1519,12 @@ async function reply(args: { id?: unknown; text?: unknown; mode?: unknown } | un
 	if (recs.get(id)?.kind === "shell")
 		throw new OpError("unsupported", "a shell job takes no replies; attach to type into it");
 	const conn = workerConns.get(id);
-	const connected = live && !!conn && !conn.sock.destroyed;
-	// PK-5: commands only make sense live; plain replies wait for the worker.
-	if (live && !connected && text.startsWith("/")) return { delivered: false, saved: false };
+	// B1: a worker being reaped or let go may be gone before it runs the reply: it waits, and finalize starts the
+	// session again for it (or the worker gets it if it stays)
+	const connected = live && !!conn && !conn.sock.destroyed && !reaping.has(id);
+	// PK-5: commands only make sense live; plain replies wait for the worker. While it is being reaped or let go a
+	// command waits too: it reaches this worker if it stays, or the next one (B1).
+	if (live && !connected && !reaping.has(id) && text.startsWith("/")) return { delivered: false, saved: false };
 	const pending = pendingReplies(id);
 	if (pending.length >= MAX_PENDING)
 		throw new OpError("full", `${MAX_PENDING} replies are already waiting for this session`);
@@ -1639,6 +1670,7 @@ function acceptReport(
 			: {}),
 	});
 	if (before !== r.state) log("info", "state", { id, from: before, to: r.state, waitingFor: r.waitingFor ?? null });
+	if (r.state === "working" && r.status === "busy") tookReply.delete(id);
 	pushJob(id);
 	if (wake || waits(st)) noteWake(id, wake);
 }
