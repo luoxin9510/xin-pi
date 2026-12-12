@@ -24,7 +24,7 @@ export type PackageCommand = "install" | "remove" | "update" | "list";
 type UpdateTarget = { type: "all" } | { type: "self" } | { type: "extensions"; source?: string } | { type: "models" };
 
 /** What `xpi update` says about updating xpi itself. */
-export const SELF_UPDATE_DISABLED = `${APP_NAME} does not update itself: reinstall it the way it was installed (npm install -g xpi-coding-agent@latest, a newer release binary, or a rebuild from source)`;
+export const SELF_UPDATE_DISABLED = `${APP_NAME} does not update itself: reinstall it the way it was installed (npm install -g xpi-coding-agent@latest, or a rebuild from source)`;
 
 const MANAGED_INSTALL_MARKER = "managed-install.json";
 const MANAGED_RELEASE_VERSION_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;

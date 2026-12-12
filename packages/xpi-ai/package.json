@@ -43,10 +43,6 @@
 			"types": "./dist/bedrock-provider.d.ts",
 			"import": "./dist/bedrock-provider.js"
 		},
-		"./bun-oauth": {
-			"types": "./dist/bun-oauth.d.ts",
-			"import": "./dist/bun-oauth.js"
-		},
 		"./lazy-bedrock-provider": {
 			"types": "./dist/lazy-bedrock-provider.d.ts",
 			"import": "./dist/lazy-bedrock-provider.js"

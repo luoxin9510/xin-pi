@@ -293,8 +293,8 @@ Add `--local` or `-l` to `install`, `remove`, `uninstall`, or `config` to use pr
 
 ### Update packages and model catalogs
 
-xpi does not update itself. To get a newer xpi, reinstall it the way it was installed: `npm install -g xpi-coding-agent@latest`,
-a newer [release binary](https://github.com/luoxin9510/xin-pi/releases), or a rebuild from source. `pi update` without a
+xpi does not update itself. To get a newer xpi, reinstall it the way it was installed: `npm install -g xpi-coding-agent@latest`
+or a rebuild from source. `pi update` without a
 target says so and exits with status 1.
 
 | Task | Command |
@@ -406,8 +406,7 @@ After an upgrade, or a rebuild at the same version, the running daemon still has
 Requirements:
 
 - macOS or Linux. On Windows the commands exit with a message (use WSL).
-- The npm installation of xpi. A standalone binary has no Node runtime for the daemon and says to install xpi with
-  `npm install -g xpi-coding-agent`.
+- The npm installation of xpi (`npm install -g xpi-coding-agent`).
 - node-pty, an optional dependency installed with xpi, for each session's process. When it is missing
   (`--omit=optional`, `--ignore-scripts`, or a failed compile on Linux, which needs python3, make and a C++ compiler),
   `respawn` and `attach` to a session that is not running say how to reinstall it. The other commands still work, so

@@ -560,8 +560,7 @@ starts a session on a file another xpi has open.
 
 - **macOS or Linux.** On Windows `--bg`, `/agents`, `/bg` and `xpi roost` say background sessions are not supported
   (use WSL).
-- **The npm installation of xpi** (`npm install -g xpi-coding-agent`). A standalone binary has no Node runtime for the
-  daemon and says so.
+- **The npm installation of xpi** (`npm install -g xpi-coding-agent`).
 - **node-pty**, an optional dependency installed with xpi. On Linux it compiles during the install and needs python3,
   make and a C++ compiler. Without it `--bg`, `/bg`, `/bg-fork`, `xpi roost respawn` and attaching to a session that
   is not running say how to reinstall it.

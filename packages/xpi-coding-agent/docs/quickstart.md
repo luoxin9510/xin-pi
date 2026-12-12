@@ -12,8 +12,7 @@ This is xin-pi's distribution of Pi; its command is `xpi`. Install it from npm (
 npm install -g --ignore-scripts xpi-coding-agent
 ```
 
-It needs no dependency lifecycle scripts. Or download a standalone binary (no Node.js needed) for your platform from
-the [releases page](https://github.com/luoxin9510/xin-pi/releases), unpack it, and put `xpi` on your `PATH`. Or run it
+It needs no dependency lifecycle scripts. Or run it
 from a source checkout: see [the repository README](https://github.com/luoxin9510/xin-pi#getting-started).
 
 The installers of upstream pi (`pi.dev/install.sh`, its Nix flake) install upstream pi, not this distribution.
@@ -111,5 +110,5 @@ If you installed from npm, run:
 npm uninstall -g xpi-coding-agent
 ```
 
-If you downloaded a binary, delete it. Neither removes configuration, credentials, sessions, or installed Pi packages
+Neither removes configuration, credentials, sessions, or installed Pi packages
 from `~/.pi/agent/`.

@@ -72,8 +72,8 @@ npm install -g xpi-coding-agent
 xpi
 ```
 
-Each [GitHub Release](https://github.com/luoxin9510/xin-pi/releases) also carries standalone `xpi` binaries
-(`xpi-<platform>.tar.gz` / `.zip`, with `SHA256SUMS`). npm is published by hand and can be behind the latest release.
+Each [GitHub Release](https://github.com/luoxin9510/xin-pi/releases) carries the source archive (with `SHA256SUMS`);
+there are no standalone binaries since 2026-12-12. npm is published by hand and can be behind the latest release.
 
 Or run it from source:
 

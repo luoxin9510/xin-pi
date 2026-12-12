@@ -81,8 +81,7 @@ npm install -g xpi-coding-agent
 xpi
 ```
 
-Node.js 22.19 or newer. Standalone binaries are attached to each
-[GitHub Release](https://github.com/luoxin9510/xin-pi/releases). `xpi` reads its settings, auth and sessions from `~/.pi/agent` (shared with pi). Environment
+Node.js 22.19 or newer. `xpi` reads its settings, auth and sessions from `~/.pi/agent` (shared with pi). Environment
 variables use the `XPI_` prefix (for example `XPI_CODING_AGENT_DIR`).
 
 ## Documentation

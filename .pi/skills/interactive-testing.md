@@ -16,4 +16,4 @@ tmux send-keys -t xpi-test Escape               # special keys (also C-o for ctr
 tmux kill-session -t xpi-test
 ```
 
-For release smoke tests, start the tmux session with `-c /tmp` and replace `./xpi-test.sh` with the absolute path to the release binary. Test both Node and Bun binaries separately, submit a prompt, and wait for the model reply; startup alone is not a passing smoke test.
+For release smoke tests, start the tmux session with `-c /tmp` and replace `./xpi-test.sh` with the absolute path to the installed `xpi`. Submit a prompt, and wait for the model reply; startup alone is not a passing smoke test.

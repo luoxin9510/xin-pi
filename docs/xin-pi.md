@@ -35,7 +35,7 @@ relative to the repo root; `coding-agent/` stands for `packages/xpi-coding-agent
   dispatched in `coding-agent/src/main.ts` next to `xpi mcp`, through `src/extensions/roost/cli.lazy.ts`. The commands
   live in `xpi-roost/src/cli.ts` (`runRoostCli`); `src/extensions/roost/cli.ts` supplies the agent directory, the entry
   files (`getRoostEntries()` in `config.ts`), the detach key (a matcher over the user's `app.suspend` binding: the
-  library has no key of its own) and the messages for Windows and a standalone binary. Without node-pty only what
+  library has no key of its own) and the message for Windows. Without node-pty only what
   starts a session process is refused (`respawn`, `attach` to a session that is not running: xpi-roost's
   `ptyInstalled`). The daemon runs as `node <roost-daemon.js>`.
 - Bundle: `scripts/build-coding-agent-bundle.mjs` builds `roost-daemon.js` and `roost-host.js` from xpi-roost's built
@@ -198,7 +198,7 @@ relative to the repo root; `coding-agent/` stands for `packages/xpi-coding-agent
     released at `session_shutdown` (DM-8: the daemon refuses to start a session on a locked file). It imports only
     `xpi-roost/session` (files and the environment) and `messages.ts`: an ordinary start connects to nothing; the lock
     costs one `ps` for the process's start time (about 2 ms) and one small file. `--bg "<task>"` and `--bg-name`
-    (`background.ts`, loaded only with the flag; the flag's `validate` gives the Windows, binary and node-pty messages
+    (`background.ts`, loaded only with the flag; the flag's `validate` gives the Windows and node-pty messages
     before the start): the task goes to the daemon as a `dispatch` with `buildLaunch` and the `"roost"` settings
     (`launchSettings` reads the files: the extension API's merged settings would let a project's environment keys
     through), then xpi exits and prints the hint. In a session the daemon started (`isRoostSession`: the host's
@@ -220,8 +220,6 @@ relative to the repo root; `coding-agent/` stands for `packages/xpi-coding-agent
     change: `SettingsManager.setRoostSetting`. User docs: [roost.md](../packages/xpi-coding-agent/docs/roost.md).
 - `coding-agent/package.json`: `copy-assets` also copies `src/extensions/subagent/builtin/*.md` to
   `dist/extensions/subagent/builtin` and `builtin/workflows/*.js` to `dist/extensions/subagent/builtin/workflows`.
-  `scripts/build-binaries.sh` copies `dist/extensions/subagent/builtin` next to the standalone executable (where
-  `BUILTIN_DIR` looks when there is no `src/`).
 - `review.js` keeps its pure helpers between `// BEGIN helpers` and `// END helpers`; a workflow file cannot import, so
   `test/subagent/faults/review-workflow.test.ts` evaluates that section from the file itself and also runs the whole body
   with a fake `agent()` against a temp repository. The real-haiku check is `test/subagent/real/23-review.test.ts`.
@@ -245,7 +243,7 @@ relative to the repo root; `coding-agent/` stands for `packages/xpi-coding-agent
   `--help`, `--list-models` from another directory with `XPI_CODING_AGENT_DIR` set to a temp dir).
 - `npm run build` removes `packages/xpi-coding-agent/dist` first, so files of deleted sources are never packed.
 - Self-update is disabled: `xpi update --self` (and plain `xpi update`) says to reinstall xpi the way it was installed
-  (npm, a release binary, or a rebuild from source) and exits 1; `xpi update --extensions|--models|--all` work as before. The latest-version check never runs, so
+  (npm or a rebuild from source) and exits 1; `xpi update --extensions|--models|--all` work as before. The latest-version check never runs, so
   there is no update notice (`XPI_SKIP_VERSION_CHECK` is moot). `XPI_SELF_UPDATE_COMMAND` / `selfUpdateCommand` are unused.
 - Extensions written for upstream pi import `@earendil-works/*`. There are no compatibility aliases (decision 29): such an
   extension may fail to load until it is translated, see the next section.
@@ -361,9 +359,9 @@ One version for every package. Two steps, each from an up-to-date `main`:
 1. `npm run release:patch` (or `release:minor`, `release:major`): `scripts/release.mjs bump` puts every package on the
    new version, refreshes the lockfile and the coding-agent install lock, and opens a PR from `release-vX.Y.Z`.
 2. After that PR is merged and CI on `main` passed, `npm run release:tag` tags `main` `vX.Y.Z` and pushes only that tag.
-   The tag starts `.github/workflows/release.yml`: a source tarball, six Bun-compiled `xpi` binaries
-   (`xpi-<platform>.tar.gz` / `.zip`), `SHA256SUMS`, a smoke test on three operating systems, then the GitHub Release
-   with generated notes.
+   The tag starts `.github/workflows/release.yml`: a source tarball and `SHA256SUMS`, then the GitHub Release
+   with generated notes. There are no standalone Bun binaries (decision 2026-12-12: releases no longer build them;
+   `scripts/build-binaries.sh`, the `bun-binary` CI job, `--bun` of `release:local` and `src/bun/` were removed).
 
 npm is not published by either step or by CI. The owner publishes by hand (2FA), from the repository root:
 `npm run xpi:pack && npm publish ./dist-pack/xpi-coding-agent-<version>.tgz --access public`. So npm can be behind the latest GitHub Release. Publishing the package folder directly is refused by its
@@ -389,7 +387,7 @@ step.
 The other workflow is `ci.yml` (the scheduled `npm-audit.yml` was removed on 2026-12-12; `npm run check:audit` runs the same script locally). `ci.yml` runs, in parallel on every PR and
 push to `main`: `build-check` (build and `npm run check`), `test` (four parallel jobs: `coding-agent-node` runs
 `test:subagent` and `test:upstream`, `coding-agent-vitest` runs `vitest --run`, together what `npm run test` of the
-package runs; then `roost` and `other`), `mcp-conformance`, and `bun-binary`. On pushes to `main` only, a
+package runs; then `roost` and `other`), and `mcp-conformance`. On pushes to `main` only, a
 `package-install` job runs `npm run check:package-install` (packs each package, installs it into a clean consumer with
 `--ignore-scripts`, smoke-tests it; it rebuilds node-pty in the consumer). It is part of the ci.yml run on main, so a red
 `package-install` blocks `release:tag` like any other job; when it failed on the npm registry (each consumer installs
@@ -401,10 +399,9 @@ lifecycle step allowed in CI, also run by `check:package-install` in its consume
 `coding-agent-node` / `coding-agent-vitest` split must stay in step with the `test` script in
 `packages/xpi-coding-agent/package.json` (`test:subagent`, `test:upstream`, `vitest --run`; JSON allows no comment
 there): change one, change the other.
-`bun-binary` follows the release path for `linux-x64` only (source archive, `scripts/build-binaries.sh` from
-the extracted archive, then `--help`, `--version` and `scripts/smoke-test-codemode-binary.mjs`), so a change that
-breaks `bun build --compile` fails the PR instead of the release. Keep it in step with the `build` and `smoke-test`
-jobs of `release.yml`.
+
+Decision (2026-12-12): releases no longer build Bun standalone binaries. xpi runs on Node; the npm package and the
+local tarball are the only ways to install it.
 
 ## Core changes: codemode background controller
 

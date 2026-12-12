@@ -619,8 +619,7 @@ The options below come with the unit. Each says how to turn it off.
   answer in `198.18.0.0/15`, which the network rules allow. GitHub URLs need `git` or `gh`: on Linux and macOS they are
   usually there (`brew install gh` on macOS); on Windows they are often missing, and then a GitHub URL is fetched as a page
   with a note. A clone goes under `<agent dir>/web/github`; a stale one is recognised through `/proc` on Linux and
-  `kill(pid, 0)` elsewhere. Windows: pages work the same. **Bun binaries** (all platforms): linkedom's optional
-  `require("canvas")` is left external (`--external canvas` in `scripts/build-binaries.sh`); the network rules are the
+  `kill(pid, 0)` elsewhere. Windows: pages work the same. **Under Bun** (xpi no longer ships Bun binaries): the network rules are the
   pre-request and per-redirect checks only (no DNS rebinding check), as upstream.
 - **Guide**: [Porting the web tools](web-porting.md) (the package API, the extension files, host capabilities, what to
   rewrite, verification, bundling) and [Web search and fetch](web.md) (the user docs).
