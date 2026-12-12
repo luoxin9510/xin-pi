@@ -7,6 +7,15 @@ relative to the repo root; `coding-agent/` stands for `packages/xpi-coding-agent
 
 ## Product line
 
+- Platform support: macOS and Linux. 2026-12-12: removed the Windows peripherals (the `packages/xpi-tui/native/win32`
+  helper and its `build:native:win32` scripts, `xpi-test.bat`/`xpi-test.ps1`, and the Windows-only tests
+  `bash-close-hang-windows`, `powershell-config`, `powershell-tool`, `6596-taskkill-enoent`), the browser smoke check
+  (`check:browser-smoke`, its entries and the pre-commit branch) and the GitHub `npm-audit.yml` workflow
+  (`scripts/npm-audit.mjs` stays; run it with `npm run check:audit`). The win32 branches in shared source (`shell.ts`,
+  `paths.ts`, keybindings and so on) and the win32 cases inside shared test files are kept on purpose: they are conflict
+  hot spots when porting upstream commits, and deleting them only raises the porting cost. Without the win32 native
+  module the clipboard falls back to the existing no-helper path. `scripts/build-binaries.sh` and `release.yml` still
+  list Windows targets (they belong to the Bun binary work), so a Windows binary build no longer finds its native helper.
 - Command `xpi` (`bin.xpi` and `piConfig.name: "xpi"` in `packages/xpi-coding-agent/package.json`). The config directory
   stays the shared `~/.pi/agent` (and `.pi/` in projects); override the agent dir with `XPI_CODING_AGENT_DIR` and the
   session dir with `XPI_CODING_AGENT_SESSION_DIR`.
@@ -244,7 +253,8 @@ relative to the repo root; `coding-agent/` stands for `packages/xpi-coding-agent
 ## Keeping up with pi
 
 xin-pi does not merge upstream. The `upstream` remote stays for reading. The fork point is
-`git merge-base main upstream/main`.
+`git merge-base main upstream/main`. Upstream commits that only touch Windows peripherals (the removed `native/win32`,
+Windows-only tests, `xpi-test.bat`/`.ps1`) are SKIP; win32 branches in shared files still port normally.
 
 1. Ask for the list: run `/upstream` in xpi (details below). It fetches, lists upstream commits since the fork point, flags
    files changed on both sides, and recommends PORT / ADAPT / SKIP for each. Read-only.
@@ -375,7 +385,7 @@ for that PR, which is intended. The workflow also skips the push, and so a new C
 the same data. The repository setting "Allow GitHub Actions to create and approve pull requests" must be on for the PR
 step.
 
-The other workflows are `ci.yml` and `npm-audit.yml` (scheduled audit). `ci.yml` runs, in parallel on every PR and
+The other workflow is `ci.yml` (the scheduled `npm-audit.yml` was removed on 2026-12-12; `npm run check:audit` runs the same script locally). `ci.yml` runs, in parallel on every PR and
 push to `main`: `build-check` (build and `npm run check`), `test` (four parallel jobs: `coding-agent-node` runs
 `test:subagent` and `test:upstream`, `coding-agent-vitest` runs `vitest --run`, together what `npm run test` of the
 package runs; then `roost` and `other`), `mcp-conformance`, and `bun-binary`. On pushes to `main` only, a
@@ -754,7 +764,7 @@ paused and removed with `xpi roost schedule`, then the daemon is stopped.
 
 The codemode controller is exercised through `codemodeStandIn` in `test/subagent/helpers.ts` (a stand-in `codemode` tool
 whose scripts are JS functions, driving `beginCodemodeScript` the way `executeCodemode` does) in the fault suite, and
-through the real tool in `parent/` and `tui/`. Root-level checks: `npm run check` (lint, format, types, entry graphs,
+through the real tool in `parent/` and `tui/`. Root-level checks: `npm run check` (lint, format, pinned and runtime deps, TS imports, types, entry graphs,
 install lock, generated schemas and relay docs, roost's command table) and `node scripts/xpi-rename.mjs --check`.
 
 ## `/upstream`: what upstream pi has that xin-pi does not
