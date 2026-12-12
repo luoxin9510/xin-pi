@@ -25,14 +25,13 @@ describe.skipIf(process.platform === "win32")("issue #11613 bash timeout after t
 		return (error as Error).message;
 	}
 
-	// The writer loop deliberately has no sleep: the tool stops waiting once stdio is silent for its grace window,
-	// and sleep durations are not reliable (macOS sleep 0.02 takes ~160 ms). Continuous output holds on any load.
+	// The background writer is a Node timer, not `sleep` in a loop: the tool stops waiting once stdio has been silent for
+	// its grace window (100 ms), and `sleep 0.02` can take ~160 ms on macOS. A 10 ms timer keeps a wide margin and writes
+	// little enough that the shell's "boom" stays in the reported output.
 	it("reports the shell's exit code when background processes kept writing until the timeout", async () => {
-		const message = await runExpectingTimeout(
-			"(while true; do echo tick; done) & sleep 0.2; echo boom >&2; exit 3",
-			1,
-		);
-		// The writer never pauses, so the tool output is truncated to its tail and "boom" is not asserted here.
+		const writer = `${JSON.stringify(process.execPath)} -e 'setInterval(() => console.log("tick"), 10)'`;
+		const message = await runExpectingTimeout(`${writer} & sleep 0.2; echo boom >&2; exit 3`, 1);
+		expect(message).toContain("boom");
 		expect(message).toMatch(
 			/Command timed out after 1 seconds\. The shell exited with code 3 after 0\.\d seconds, but background processes it started kept writing output until the timeout\.$/,
 		);
