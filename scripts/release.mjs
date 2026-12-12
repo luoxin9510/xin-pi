@@ -8,7 +8,7 @@
  *
  *   node scripts/release.mjs tag
  *     After that PR is merged and CI on main passed: tags main's head vX.Y.Z (the version in its package.json)
- *     and pushes only that tag. The tag starts .github/workflows/release.yml, which builds the binaries and
+ *     and pushes only that tag. The tag starts .github/workflows/release.yml, which builds the source archive and
  *     publishes the GitHub Release.
  *
  * npm is not published by either step or by CI: the owner publishes the self-contained tarball by hand (2FA); the tag
@@ -189,7 +189,7 @@ function tag() {
 	// Only this tag: the local clone also holds upstream pi's tags.
 	run("git", ["push", "origin", `refs/tags/${tagName}`]);
 	console.log(`
-Pushed ${tagName}. The release workflow builds the binaries and publishes the GitHub Release:
+Pushed ${tagName}. The release workflow builds the source archive and publishes the GitHub Release:
   gh run list --repo ${repo} --workflow release.yml
   https://github.com/${repo}/releases/tag/${tagName}
 

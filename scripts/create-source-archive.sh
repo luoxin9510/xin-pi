@@ -101,7 +101,6 @@ tar -tzf "$temporary_archive" > "$manifest"
 required_paths=(
     "package.json"
     "package-lock.json"
-    "scripts/build-binaries.sh"
     "packages/xpi-ai/src/models.generated.ts"
     "packages/xpi-ai/src/providers/data/.manifest.json"
     "packages/xpi-tui/native/napi.h"
