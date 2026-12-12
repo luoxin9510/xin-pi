@@ -280,6 +280,7 @@ the last commit below):
 | this port (2026-11-29) | everything in our packages from `d36266e06` to `b9aae3596` (v1.6.0, v1.6.1, v1.7.0 and main of 2026-11-29), plus the code commits of the earlier range that #92 and #93 had not taken | one squashed commit; the upstream SHAs are in its message |
 | #216 (2026-12-05) | `f9570df6c` (DeepSeek mid-conversation system messages move from `deepseek-v4-pro` to `deepseek-flash`, closes #12658; the committed data snapshot got that one flag moved and its manifest hash updated, instead of a full refresh), `21c0fea6e` (`cross-spawn` 7.1.2, GHSA-ghv9-86vm-4v8m), `1808cda60` (`minimatch` 11.0.9, GHSA-cf2h-pxjq-68xw, GHSA-hqmv-qgp3-jx75, GHSA-c859-jr93-m5j4) | lockfile and `install-lock` regenerated; changelog entries not taken (xin-pi keeps none); partial pick: the next survey still starts after `b9aae3596` |
 | this port (2026-12-11) | everything in our packages from `b9aae3596` to `85d8aa110` (v1.8.0, v1.9.0, v1.9.1) | one commit per upstream commit, each naming its upstream SHA; the three #216 picks were already in |
+| this port (2026-12-12) | picks from `85d8aa110` to `23b38e60d` (v1.10.0): `70c123c53` (TUI wrap, truncate and compositing skip `Intl.Segmenter` for standalone characters, Greek and Cyrillic included), `c4c99adbc` (regular-mode frames reuse unchanged rows above the screen), `ab248388f` (`before_agent_start` and `getSystemPromptOptions()` name the current model after a switch), `ef78485a9` (context files, extensions and the file mutation queue dedupe by real path and platform casing) | one commit per upstream commit, each naming its upstream SHA; changelog entries not taken; partial pick: the next survey still starts after `85d8aa110` |
 
 Left out on purpose in the 2026-11-29 port: upstream's apps and packages we removed (p2, p3, chord, durable, env), release and
 changelog commits, the reverted first MCP `2026-07-28` attempt and the reverted "notices on by default", the
@@ -308,6 +309,8 @@ to `openrouter-chat-images` by hand (manifest hashes updated), and models that o
 next refresh; the Groq snapshot's models were set to
 `supportsStrictMode: false` by hand to match upstream `4240517b5`; `autoEnableCodemode` was left out of the `mcp.json` schema,
 because xin-pi has no such setting; the Windows bash command variable is `XPI_BASH_COMMAND`.
+
+Not taken in the 2026-12-12 picks (open for a later survey): codemode pending namespaces (`d3a56cf94`, `pi.registerPendingNamespace()`; touches xin-pi's own `execute.ts` and `mcp/index.ts`), the cache-miss check that compares served model IDs (`d71e7d693`), the Anthropic `claudeCodeToolNames` option (`4377bdf8c`) and llama.cpp thinking levels from the chat template (`266d816b6`, `6e65e748c`). Also not taken: the Qwen Token Plan thinking fix (`1685f685f`). Skipped: new models (left to the data refresh), the Radius intro switch, and the env, durable and plugins packages xin-pi does not have.
 
 Dry run of the procedure (2026-11-09, recorded in ticket 07): upstream had no commits after the fork point, so the
 upstream commit `566344046` (a 3-line retry-pattern fix in `packages/ai`) was reverted in our tree on a throwaway branch,
